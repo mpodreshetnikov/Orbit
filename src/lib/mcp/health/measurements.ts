@@ -2,6 +2,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { measurementQuery } from "@/lib/health/measurement-query";
 import type { Database } from "@/types/database";
 import { getMeasurementTrend, type MeasurementTrend } from "@/types/measurement-trend";
+import { normalizeMeasurementCategory } from "@/types/measurement-summary";
 import { sortByMeasurementOrder } from "@/types/measurement-order";
 import type { MeasurementCategory } from "@/types";
 
@@ -54,12 +55,6 @@ interface RawMeasurementRow {
     category: string;
     sort_order: number;
   } | null;
-}
-
-const CATEGORIES: MeasurementCategory[] = ["basic", "body", "limbs", "vital"];
-
-function normalizeCategory(value: string): MeasurementCategory {
-  return (CATEGORIES as string[]).includes(value) ? (value as MeasurementCategory) : "basic";
 }
 
 /**
@@ -130,7 +125,7 @@ export async function listMeasurements(
       name_ru: catalog.name_ru,
       unit_en: catalog.unit_en,
       unit_ru: catalog.unit_ru,
-      category: normalizeCategory(catalog.category),
+      category: normalizeMeasurementCategory(catalog.category),
       sort_order: catalog.sort_order,
       // Rows arrive newest-first, so the first one seen is the latest.
       latest_value: row.value,
