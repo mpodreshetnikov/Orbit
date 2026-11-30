@@ -87,7 +87,10 @@ describe("use-measurements", () => {
     });
 
     const { usePersonMeasurements } = await import("./use-measurements");
-    const { result } = renderHookWithQueryClient(() => usePersonMeasurements("p1", "weight"));
+    const search = "  WEIGHT  ";
+    const { result, queryClient } = renderHookWithQueryClient(() =>
+      usePersonMeasurements("p1", search),
+    );
 
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     expect(result.current.data).toHaveLength(1);
@@ -99,6 +102,9 @@ describe("use-measurements", () => {
       }),
     );
     expect(result.current.data?.[0].history.map((h) => h.id)).toEqual(["m-2", "m-1"]);
+    expect(queryClient.getQueryData(["person-measurements", "p1", search])).toEqual(
+      result.current.data,
+    );
   });
 
   it("orders left/right pairs together using the catalog sort_order", async () => {
@@ -155,9 +161,9 @@ describe("use-measurements", () => {
     expect(result.current.data?.[0].sort_order).toBe(1);
   });
 
-  it("returns empty list when no measurements exist", async () => {
+  it("returns empty list when no measurement data is returned", async () => {
     const builder = createQueryBuilder({
-      data: [],
+      data: null,
       error: null,
     });
     createClientMock.mockReturnValue({
@@ -169,6 +175,28 @@ describe("use-measurements", () => {
 
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     expect(result.current.data).toEqual([]);
+  });
+
+  it("surfaces a list query error", async () => {
+    createClientMock.mockReturnValue({
+      from: vi.fn(() => createQueryBuilder({ data: null, error: { message: "List unavailable" } })),
+    });
+
+    const { usePersonMeasurements } = await import("./use-measurements");
+    const { result } = renderHookWithQueryClient(() => usePersonMeasurements("p1"));
+
+    await waitFor(() => expect(result.current.error?.message).toBe("List unavailable"));
+  });
+
+  it.each([
+    [null, "weight"],
+    ["p1", null],
+  ])("keeps the history query idle without both inputs (%s, %s)", async (personId, code) => {
+    const { useSingleMeasurementHistory } = await import("./use-measurements");
+    const { result } = renderHookWithQueryClient(() => useSingleMeasurementHistory(personId, code));
+
+    expect(result.current.fetchStatus).toBe("idle");
+    expect(createClientMock).not.toHaveBeenCalled();
   });
 
   it("returns null for missing measurement catalog code", async () => {
@@ -189,40 +217,135 @@ describe("use-measurements", () => {
     expect(result.current.data).toBeNull();
   });
 
-  it("returns empty history shell when catalog exists but has no rows", async () => {
-    const catalogBuilder = createQueryBuilder({
-      data: {
-        id: "cat-1",
+  it.each([{ data: null }, { data: [] }])(
+    "returns an empty history shell for $data",
+    async ({ data }) => {
+      const catalogBuilder = createQueryBuilder({
+        data: {
+          id: "cat-1",
+          code: "weight",
+          name_ru: "Вес",
+          name_en: "Weight",
+          unit_ru: "кг",
+          unit_en: "kg",
+          category: "body",
+          sort_order: 4,
+        },
+        error: null,
+      });
+      const rowsBuilder = createQueryBuilder({
+        data,
+        error: null,
+      });
+      createClientMock.mockReturnValue({
+        from: vi.fn((table: string) =>
+          table === "measurement_catalog" ? catalogBuilder : rowsBuilder,
+        ),
+      });
+
+      const { useSingleMeasurementHistory } = await import("./use-measurements");
+      const { result } = renderHookWithQueryClient(() =>
+        useSingleMeasurementHistory("p1", "weight"),
+      );
+
+      await waitFor(() => expect(result.current.isSuccess).toBe(true));
+      expect(result.current.data).toEqual({
         code: "weight",
+        catalog_id: "cat-1",
         name_ru: "Вес",
         name_en: "Weight",
         unit_ru: "кг",
         unit_en: "kg",
         category: "body",
-      },
-      error: null,
-    });
-    const rowsBuilder = createQueryBuilder({
-      data: [],
-      error: null,
-    });
-    createClientMock.mockReturnValue({
-      from: vi.fn((table: string) =>
-        table === "measurement_catalog" ? catalogBuilder : rowsBuilder,
-      ),
-    });
+        sort_order: 4,
+        latest_value: 0,
+        latest_date: "",
+        measurement_count: 0,
+        history: [],
+      });
+    },
+  );
+
+  it.each([
+    ["measurement_catalog", "Catalog unavailable"],
+    ["measurements", "History unavailable"],
+  ])("surfaces errors from %s", async (failedTable, message) => {
+    const from = vi.fn((table: string) =>
+      table === failedTable
+        ? createQueryBuilder({ data: null, error: { code: "XX000", message } })
+        : createQueryBuilder({ data: { id: "cat-1" }, error: null }),
+    );
+    createClientMock.mockReturnValue({ from });
 
     const { useSingleMeasurementHistory } = await import("./use-measurements");
     const { result } = renderHookWithQueryClient(() => useSingleMeasurementHistory("p1", "weight"));
 
-    await waitFor(() => expect(result.current.isSuccess).toBe(true));
-    expect(result.current.data).toEqual(
-      expect.objectContaining({
-        code: "weight",
-        measurement_count: 0,
-        history: [],
-      }),
+    await waitFor(() => expect(result.current.error?.message).toBe(message));
+    expect(from.mock.calls).toEqual(
+      failedTable === "measurement_catalog"
+        ? [["measurement_catalog"]]
+        : [["measurement_catalog"], ["measurements"]],
     );
+  });
+
+  it("returns the newest value and full history in chronological order", async () => {
+    const newest = measurementRow({ notes: "After exercise" });
+    const oldest = measurementRow({
+      id: "m-2",
+      value: 79,
+      measured_at: "2026-01-01T00:00:00.000Z",
+      created_at: "2026-01-01T12:00:00.000Z",
+    });
+    const catalog = createQueryBuilder({
+      data: { id: "cat-1", ...newest.measurement_catalog },
+      error: null,
+    });
+    const rows = createQueryBuilder({ data: [newest, oldest], error: null });
+    createClientMock.mockReturnValue({
+      from: vi.fn((table: string) => (table === "measurement_catalog" ? catalog : rows)),
+    });
+
+    const { useSingleMeasurementHistory } = await import("./use-measurements");
+    const { result, queryClient } = renderHookWithQueryClient(() =>
+      useSingleMeasurementHistory("p1", "weight"),
+    );
+
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(result.current.data).toEqual({
+      code: "weight",
+      catalog_id: "cat-1",
+      name_ru: "Вес",
+      name_en: "Weight",
+      unit_ru: "кг",
+      unit_en: "kg",
+      category: "basic",
+      sort_order: 1,
+      latest_value: 80,
+      latest_date: "2026-01-02T00:00:00.000Z",
+      measurement_count: 2,
+      history: [
+        {
+          id: "m-2",
+          value: 79,
+          measured_at: "2026-01-01T00:00:00.000Z",
+          created_at: "2026-01-01T12:00:00.000Z",
+          notes: null,
+        },
+        {
+          id: "m-1",
+          value: 80,
+          measured_at: "2026-01-02T00:00:00.000Z",
+          created_at: "2026-01-02T00:00:00.000Z",
+          notes: "After exercise",
+        },
+      ],
+    });
+    expect(catalog.eq).toHaveBeenCalledExactlyOnceWith("code", "weight");
+    expect(rows.eq.mock.calls).toEqual([
+      ["person_id", "p1"],
+      ["catalog_id", "cat-1"],
+    ]);
+    expect(queryClient.getQueryData(historyKey)).toEqual(result.current.data);
   });
 
   it("creates measurement and invalidates person queries", async () => {
