@@ -1,4 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { measurementQuery } from "@/lib/health/measurement-query";
 import type { Database } from "@/types/database";
 import { getMeasurementTrend, type MeasurementTrend } from "@/types/measurement-trend";
 import { sortByMeasurementOrder } from "@/types/measurement-order";
@@ -12,9 +13,7 @@ import type { MeasurementCategory } from "@/types";
  * uploaded documents and live in `record_observations`.
  *
  * These take a Supabase client as their first argument so they can run under
- * the caller's own RLS. The equivalent browser-side logic lives in
- * `src/hooks/use-measurements.ts`; it cannot be reused here because it is
- * bound to the browser client and React Query.
+ * the caller's own RLS.
  */
 
 export interface MeasurementPoint {
@@ -79,14 +78,12 @@ export async function listMeasurements(
     historyLimit?: number;
   },
 ): Promise<MeasurementSummaryRow[]> {
-  let query = supabase
-    .from("measurements")
-    .select(
-      `id, catalog_id, value, measured_at, notes,
+  let query = measurementQuery(
+    supabase,
+    params.personId,
+    `id, catalog_id, value, measured_at, notes,
        measurement_catalog ( code, name_ru, name_en, unit_ru, unit_en, category, sort_order )`,
-    )
-    .eq("person_id", params.personId)
-    .order("measured_at", { ascending: false });
+  );
 
   // `from` and `to` are instants, and deciding which instants bound the local
   // days a caller means is the caller's job -- the same division of labour as
