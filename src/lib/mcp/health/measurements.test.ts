@@ -45,6 +45,25 @@ function supabaseReturning(rows: unknown[] | null, error: { message: string } | 
 }
 
 describe("listMeasurements", () => {
+  it.each(["body", "limbs", "vital"])(
+    "preserves the catalog category %s in the summary",
+    async (category) => {
+      const { client } = supabaseReturning([
+        {
+          id: "m1",
+          catalog_id: "c1",
+          value: 78,
+          measured_at: "2026-03-01T08:00:00Z",
+          notes: null,
+          measurement_catalog: catalog({ category }),
+        },
+      ]);
+
+      const summaries = await listMeasurements(client, { personId: "p-1" });
+      expect(summaries.map((summary) => summary.category)).toEqual([category]);
+    },
+  );
+
   it("returns an empty result for a successful response with null data", async () => {
     const { client } = supabaseReturning(null);
     await expect(listMeasurements(client, { personId: "p-1" })).resolves.toEqual([]);

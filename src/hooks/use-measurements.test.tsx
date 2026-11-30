@@ -399,6 +399,39 @@ describe("use-measurements", () => {
     expect(queryClient.getQueryState(otherPersonKey)?.isInvalidated).toBe(false);
   });
 
+  it("rejects creation without an authenticated user before contacting the table", async () => {
+    const from = vi.fn();
+    createClientMock.mockReturnValue({
+      auth: { getUser: vi.fn().mockResolvedValue({ data: { user: null } }) },
+      from,
+    });
+    const { useCreateMeasurement } = await import("./use-measurements");
+    const { result } = renderHookWithQueryClient(useCreateMeasurement);
+
+    await act(async () => {
+      await expect(
+        result.current.mutateAsync({ person_id: "p1", catalog_id: "cat-1", value: 80 }),
+      ).rejects.toThrow("User not authenticated");
+    });
+    expect(from).not.toHaveBeenCalled();
+  });
+
+  it("rejects creation with the insert error", async () => {
+    const builder = createQueryBuilder({ data: null, error: { message: "Insert denied" } });
+    createClientMock.mockReturnValue({
+      auth: { getUser: vi.fn().mockResolvedValue({ data: { user: { id: "user-1" } } }) },
+      from: vi.fn(() => builder),
+    });
+    const { useCreateMeasurement } = await import("./use-measurements");
+    const { result } = renderHookWithQueryClient(useCreateMeasurement);
+
+    await act(async () => {
+      await expect(
+        result.current.mutateAsync({ person_id: "p1", catalog_id: "cat-1", value: 80 }),
+      ).rejects.toThrow("Insert denied");
+    });
+  });
+
   it("updates measurement and invalidates queries", async () => {
     const updated = {
       id: "m-1",
@@ -435,6 +468,19 @@ describe("use-measurements", () => {
     expect(queryClient.getQueryState(otherPersonKey)?.isInvalidated).toBe(false);
   });
 
+  it("rejects an update with the update error", async () => {
+    const builder = createQueryBuilder({ data: null, error: { message: "Update denied" } });
+    createClientMock.mockReturnValue({ from: vi.fn(() => builder) });
+    const { useUpdateMeasurement } = await import("./use-measurements");
+    const { result } = renderHookWithQueryClient(useUpdateMeasurement);
+
+    await act(async () => {
+      await expect(
+        result.current.mutateAsync({ id: "m-1", personId: "p1", updates: { value: 79 } }),
+      ).rejects.toThrow("Update denied");
+    });
+  });
+
   it("deletes measurement and invalidates queries", async () => {
     const builder = createQueryBuilder({ data: null, error: null });
     createClientMock.mockReturnValue({
@@ -459,5 +505,22 @@ describe("use-measurements", () => {
     expect(queryClient.getQueryState(measurementsKey)?.isInvalidated).toBe(true);
     expect(queryClient.getQueryState(historyKey)?.isInvalidated).toBe(true);
     expect(queryClient.getQueryState(otherPersonKey)?.isInvalidated).toBe(false);
+  });
+
+  it("rejects deletion and keeps the cached measurements valid on a delete error", async () => {
+    const builder = createQueryBuilder({ data: null, error: { message: "Delete denied" } });
+    createClientMock.mockReturnValue({ from: vi.fn(() => builder) });
+    const { useDeleteMeasurement } = await import("./use-measurements");
+    const { result, queryClient } = renderHookWithQueryClient(useDeleteMeasurement);
+    queryClient.setQueryData(measurementsKey, []);
+    queryClient.setQueryData(historyKey, { history: [] });
+
+    await act(async () => {
+      await expect(result.current.mutateAsync({ id: "m-1", personId: "p1" })).rejects.toThrow(
+        "Delete denied",
+      );
+    });
+    expect(queryClient.getQueryState(measurementsKey)?.isInvalidated).toBe(false);
+    expect(queryClient.getQueryState(historyKey)?.isInvalidated).toBe(false);
   });
 });
