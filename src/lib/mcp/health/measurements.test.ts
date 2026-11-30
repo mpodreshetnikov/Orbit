@@ -21,7 +21,7 @@ function catalog(overrides: Partial<Record<string, unknown>> = {}) {
  * ranges, so every builder method returns the builder and the promise resolves
  * at await time.
  */
-function supabaseReturning(rows: unknown[]) {
+function supabaseReturning(rows: unknown[] | null, error: { message: string } | null = null) {
   const calls: Record<string, unknown[][]> = {};
   const record =
     (name: string) =>
@@ -36,8 +36,8 @@ function supabaseReturning(rows: unknown[]) {
     gte: record("gte"),
     lte: record("lte"),
     order: record("order"),
-    then: (resolve: (value: { data: unknown[]; error: null }) => unknown) =>
-      resolve({ data: rows, error: null }),
+    then: (resolve: (value: { data: typeof rows; error: typeof error }) => unknown) =>
+      resolve({ data: rows, error }),
   } as unknown as Record<string, unknown> & PromiseLike<unknown>;
 
   const from = vi.fn().mockReturnValue(builder);
@@ -45,6 +45,37 @@ function supabaseReturning(rows: unknown[]) {
 }
 
 describe("listMeasurements", () => {
+  it.each(["body", "limbs", "vital"])(
+    "preserves the catalog category %s in the summary",
+    async (category) => {
+      const { client } = supabaseReturning([
+        {
+          id: "m1",
+          catalog_id: "c1",
+          value: 78,
+          measured_at: "2026-03-01T08:00:00Z",
+          notes: null,
+          measurement_catalog: catalog({ category }),
+        },
+      ]);
+
+      const summaries = await listMeasurements(client, { personId: "p-1" });
+      expect(summaries.map((summary) => summary.category)).toEqual([category]);
+    },
+  );
+
+  it("returns an empty result for a successful response with null data", async () => {
+    const { client } = supabaseReturning(null);
+    await expect(listMeasurements(client, { personId: "p-1" })).resolves.toEqual([]);
+  });
+
+  it("reports a query error instead of returning an empty result", async () => {
+    const { client } = supabaseReturning(null, { message: "Measurement read denied" });
+    await expect(listMeasurements(client, { personId: "p-1" })).rejects.toThrow(
+      "Failed to load measurements: Measurement read denied",
+    );
+  });
+
   it("groups rows by catalog code and reports the newest value as latest", async () => {
     // Rows arrive newest-first, matching the query's ordering.
     const { client } = supabaseReturning([
@@ -134,6 +165,8 @@ describe("listMeasurements", () => {
     await listMeasurements(client, { personId: "p-1" });
 
     expect(calls.eq).toContainEqual(["person_id", "p-1"]);
+    expect(calls.gte).toBeUndefined();
+    expect(calls.lte).toBeUndefined();
   });
 
   it("applies the range instants it is given without reinterpreting them", async () => {
@@ -175,9 +208,11 @@ describe("listMeasurements", () => {
       },
     ]);
 
-    const summaries = await listMeasurements(client, { personId: "p-1", codes: ["waist"] });
+    const summaries = await listMeasurements(client, { personId: "p-1", codes: ["WAIST"] });
 
     expect(summaries.map((summary) => summary.code)).toEqual(["waist"]);
+    const unfiltered = await listMeasurements(client, { personId: "p-1", codes: [] });
+    expect(unfiltered.map((summary) => summary.code)).toEqual(["weight", "waist"]);
   });
 
   it("matches the search term against code and both language names", async () => {
@@ -188,7 +223,7 @@ describe("listMeasurements", () => {
         value: 78,
         measured_at: "2026-03-01T08:00:00Z",
         notes: null,
-        measurement_catalog: catalog(),
+        measurement_catalog: catalog({ code: "mass", category: "unknown", name_en: "Weight" }),
       },
       {
         id: "m2",
@@ -207,13 +242,39 @@ describe("listMeasurements", () => {
     ];
 
     for (const [term, expected] of [
-      ["weig", ["weight"]],
-      ["Талия", ["waist"]],
-      ["WAIST", ["waist"]],
+      ["  MASS  ", ["mass"]],
+      ["  WEIG  ", ["mass"]],
+      ["  ТАЛИЯ  ", ["waist"]],
+      ["height", []],
     ] as const) {
       const { client } = supabaseReturning(rows);
       const summaries = await listMeasurements(client, { personId: "p-1", search: term });
       expect(summaries.map((summary) => summary.code)).toEqual(expected);
+    }
+
+    const { client } = supabaseReturning(rows);
+    const [mass] = await listMeasurements(client, { personId: "p-1", search: "mass" });
+    expect(mass.category).toBe("basic");
+  });
+
+  it("skips matching catalog text when the search is whitespace only", async () => {
+    const { client } = supabaseReturning([
+      {
+        id: "m1",
+        catalog_id: "c1",
+        value: 78,
+        measured_at: "2026-03-01T08:00:00Z",
+        notes: null,
+        measurement_catalog: catalog({ code: "mass", category: "body" }),
+      },
+    ]);
+    const lowerCase = vi.spyOn(String.prototype, "toLowerCase");
+    try {
+      const summaries = await listMeasurements(client, { personId: "p-1", search: "  \t " });
+      expect(lowerCase.mock.contexts).not.toContain("mass");
+      expect(summaries.map(({ code, category }) => [code, category])).toEqual([["mass", "body"]]);
+    } finally {
+      lowerCase.mockRestore();
     }
   });
 
