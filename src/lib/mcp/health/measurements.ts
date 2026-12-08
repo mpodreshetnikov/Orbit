@@ -1,6 +1,8 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { measurementQuery } from "@/lib/health/measurement-query";
 import type { Database } from "@/types/database";
 import { getMeasurementTrend, type MeasurementTrend } from "@/types/measurement-trend";
+import { normalizeMeasurementCategory } from "@/types/measurement-summary";
 import { sortByMeasurementOrder } from "@/types/measurement-order";
 import type { MeasurementCategory } from "@/types";
 
@@ -12,9 +14,7 @@ import type { MeasurementCategory } from "@/types";
  * uploaded documents and live in `record_observations`.
  *
  * These take a Supabase client as their first argument so they can run under
- * the caller's own RLS. The equivalent browser-side logic lives in
- * `src/hooks/use-measurements.ts`; it cannot be reused here because it is
- * bound to the browser client and React Query.
+ * the caller's own RLS.
  */
 
 export interface MeasurementPoint {
@@ -57,12 +57,6 @@ interface RawMeasurementRow {
   } | null;
 }
 
-const CATEGORIES: MeasurementCategory[] = ["basic", "body", "limbs", "vital"];
-
-function normalizeCategory(value: string): MeasurementCategory {
-  return (CATEGORIES as string[]).includes(value) ? (value as MeasurementCategory) : "basic";
-}
-
 /**
  * Latest value plus full history for each measurement type recorded for a
  * person. Grouped in memory because the rows carry their catalog metadata via
@@ -79,14 +73,12 @@ export async function listMeasurements(
     historyLimit?: number;
   },
 ): Promise<MeasurementSummaryRow[]> {
-  let query = supabase
-    .from("measurements")
-    .select(
-      `id, catalog_id, value, measured_at, notes,
+  let query = measurementQuery(
+    supabase,
+    params.personId,
+    `id, catalog_id, value, measured_at, notes,
        measurement_catalog ( code, name_ru, name_en, unit_ru, unit_en, category, sort_order )`,
-    )
-    .eq("person_id", params.personId)
-    .order("measured_at", { ascending: false });
+  );
 
   // `from` and `to` are instants, and deciding which instants bound the local
   // days a caller means is the caller's job -- the same division of labour as
@@ -133,7 +125,7 @@ export async function listMeasurements(
       name_ru: catalog.name_ru,
       unit_en: catalog.unit_en,
       unit_ru: catalog.unit_ru,
-      category: normalizeCategory(catalog.category),
+      category: normalizeMeasurementCategory(catalog.category),
       sort_order: catalog.sort_order,
       // Rows arrive newest-first, so the first one seen is the latest.
       latest_value: row.value,
