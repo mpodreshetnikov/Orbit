@@ -775,7 +775,14 @@ describe("edges of the money tools", () => {
 });
 
 describe("get_money_spending_report", () => {
-  it("summarises period totals, top categories and merchants without the feed", async () => {
+  it("summarises period totals, top categories and merchants without the feed", async ({
+    onTestFinished,
+  }) => {
+    vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-11-15T12:00:00Z") });
+    onTestFinished(() => {
+      vi.useRealTimers();
+    });
+
     const result = await (await handlers()).get("get_money_spending_report")!(REPORT_DEFAULTS, ctx);
 
     expect(result.isError).toBeFalsy();
