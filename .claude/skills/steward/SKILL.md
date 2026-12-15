@@ -1,6 +1,6 @@
 ---
 name: steward
-description: Finish a pull request in this repository and stop, instead of watching it forever or handing over a head nobody reviewed. Use after opening a pull request, when an automated review or a CI result arrives, when deciding whether to request another review after pushing, when asked to watch, monitor, babysit or autofix one, and whenever about to schedule a check-in on an open pull request. Names what a session does instead of waiting: never merge (D10 — only a participant after user confirmation), buy another review when not sure, hand over the merge as the owner's next action, and stop watching once the PR is quiet.
+description: Finish a pull request in this repository and stop, instead of watching it forever or handing over a head nobody reviewed. Use after opening a pull request, when an automated review or a CI result arrives, when deciding whether to request another review after pushing, when asked to watch, monitor, babysit or autofix one, and whenever about to schedule a check-in on an open pull request. Apply D10 delegated merge, review and escalation rules.
 ---
 
 # Steward
@@ -22,9 +22,7 @@ skipped or disabled to reach green, and history on somebody else's branch is sti
 - **Automated Review Policy** — when the review runs, the watermark, when another is worth
   requesting and when it is not, the request budget, how to answer a review by class, and which
   findings are answered on the thread instead of by a push.
-- **The merge decision** — agents never merge (D10). The five readiness conditions and the stop
-  list decide when to *ask the user* to merge from a participant account; what to say when a merge
-  attempt is refused stays the same.
+- **The merge decision** — apply D10 from protected main to the complete diff.
 - **Reviewable Change Size** — the limit, and what to do when a branch is over it.
 
 Read it, then apply it. What this file adds is only the part about the session: which outcome it
@@ -34,12 +32,11 @@ takes, when it stops, what it says instead of waiting, and when it stops watchin
 
 Reach one of the three outcomes in the turn the bar below is met. None of them is waiting:
 
-- **Ready for participant merge** — do **not** press merge (D10). Tell the user the five conditions
-  hold and ask them to merge from a participant GitHub account. After *they* merge, run the
-  acceptance review the registry's `task-registry` skill requires. The task stays `in-progress`
-  until their verdict.
+- **Ready** — workers hand off to Orbit Lead. Lead merges compatible PRs autonomously.
+  Breaking PRs require a verified owner Telegram reply bound to the PR, head and base.
+  Revalidate all five conditions, merge with expected SHA, then verify production and acceptance.
 - **Buy a review** — comment `@codex review`, say in one line what the doubt is, and end the turn.
-- **Hand over** — stop list, budget spent, or any merge decision (agents never merge themselves).
+- **Hand over** — missing authority, exhausted review budget or a concrete owner decision.
 
 Confidence is a claim about evidence, not a mood. If the merge condition "state what would break and
 how you would see it" cannot be answered in one sentence naming a check, a query, a log, a dashboard
@@ -54,7 +51,7 @@ not.
 
 A pull request is decided when all four hold:
 
-1. **CI is green** on the current head, or no check runs on it and you have said so.
+1. **CI is green** on the current head, with all required checks present.
 2. **Every finding is addressed** — fixed and pushed, or answered on its thread with why not — and
    the threads you addressed are resolved.
 3. **No merge conflict** against the base branch.
@@ -115,7 +112,7 @@ Three looks need no event, each **once**, each named out loud:
   unsubscribe. It never re-arms.
 
 None of the three is a standing schedule. "The pull request might get merged" is not among them: a
-merge needs a person, and a person acting is an event.
+review, check completion or approval is an event.
 
 ## Never
 
@@ -128,8 +125,7 @@ merge needs a person, and a person acting is an event.
 - Never push an empty commit, or close and reopen a pull request, to make CI or the reviewer run.
 - Never merge on quiet. Quiet is not one of the five conditions, and a review that has not posted
   yet is not a review that found nothing.
-- Never merge anything as an agent (D10), including off the stop list and including "sure" simple
-  PRs — only a participant account after explicit user confirmation.
+- Never treat a worker handoff or general chat consent as breaking-change approval.
 - Never leave a merge unverified: a merge obliges the production check and the review guide that
   follow it.
 - Never treat a green pull request awaiting a person as unfinished work of yours, once the decision
