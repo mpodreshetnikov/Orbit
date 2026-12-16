@@ -32,9 +32,15 @@ takes, when it stops, what it says instead of waiting, and when it stops watchin
 
 Reach one of the three outcomes in the turn the bar below is met. None of them is waiting:
 
-- **Ready** — workers hand off to Orbit Lead. Lead merges compatible PRs autonomously.
-  Breaking PRs require a verified owner Telegram reply bound to the PR, head and base.
-  Revalidate all five conditions, merge with expected SHA, then verify production and acceptance.
+- **Ready** — workers hand off to Orbit Lead. Under protected main's D10, Lead merges compatible
+  product changes in any domain, including UI, autonomously unless they expand Lead's authority.
+  Breaking changes and any expansion of Lead's authority (including weaker approvals or checks)
+  require Maxim Podreshetnikov's explicit reply in his verified private Telegram chat with Orbit Lead.
+  Verify the sender and bind the reply to the single request for this PR, head and base.
+  Reuse a pending request across retries. A changed head or base invalidates the request and consent.
+  Revalidate all five conditions, including CI, Spec and authorship, then merge with expected head SHA.
+  Verify production and set `review` at acceptance handoff. Return to `in-progress` if acceptance
+  fails in whole or in part.
 - **Buy a review** — comment `@codex review`, say in one line what the doubt is, and end the turn.
 - **Hand over** — missing authority, exhausted review budget or a concrete owner decision.
 
@@ -49,7 +55,7 @@ not.
 
 ## Stop when the bar is met
 
-A pull request is decided when all four hold:
+Use these four checks to prepare the decision. A merge still requires all five D10 conditions.
 
 1. **CI is green** on the current head, with all required checks present.
 2. **Every finding is addressed** — fixed and pushed, or answered on its thread with why not — and
@@ -64,16 +70,16 @@ Waiting is not a step. When the bar is met, take the decision above. When it com
 over", close the loop with the user in one message and stop:
 
 - **Say what is done**, in one or two lines: the pull request link, CI, review state.
-- **Name the next step as an instruction to them**, concretely and singly — "merge #74", "reply here
-  if you want another review round". Not "waiting on review"; a person cannot act on that.
+- **Name the next step as an instruction to them**, concretely and singly — for example,
+  "reply here if you want another review round". Not "waiting on review"; a person cannot act on that.
 - **Say what you will do when they answer**, so the answer is one word rather than a new briefing.
 - **Then end the turn.** No check-in, no re-read "to be sure", no message that reports no change.
 
 That message reaches somebody who has not been watching this session and is running others beside
 it, so it names the task it belongs to rather than assuming they remember. State: the pull request
-link; the CI outcome, or that no check runs on it; the reviewed commit, what has changed since,
+link; the CI outcome and any missing required checks; the reviewed commit, what has changed since,
 whether another review was requested and why or why not, and anything deliberately not addressed
-with the reason; which outcome was taken and which condition or stop-list surface decided it; what a
+with the reason; which outcome was taken and which D10 condition decided it; what a
 human has to do next; and whether you are still subscribed or have already stopped watching.
 
 ## The quiet hour, then detach
@@ -125,7 +131,7 @@ review, check completion or approval is an event.
 - Never push an empty commit, or close and reopen a pull request, to make CI or the reviewer run.
 - Never merge on quiet. Quiet is not one of the five conditions, and a review that has not posted
   yet is not a review that found nothing.
-- Never treat a worker handoff or general chat consent as breaking-change approval.
+- Never substitute task ownership, a worker handoff or general chat consent for Maxim's approval.
 - Never leave a merge unverified: a merge obliges the production check and the review guide that
   follow it.
 - Never treat a green pull request awaiting a person as unfinished work of yours, once the decision

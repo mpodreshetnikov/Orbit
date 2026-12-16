@@ -11,7 +11,7 @@ Registry: `T-261113-o9b` / Project ORB-47. Decisions D5–D16 (2026-11-10).
 | Dual-repo hooks/skills fail-closed       | Orbit `agent-env-check.cjs` (`checkDualRepo`)                           |
 | Human authorship + no agent trailers     | Orbit `human-authorship.cjs`, `.githooks/commit-msg`, CI Quality Gates  |
 | Complex-task Spec + second approve       | Orbit `spec-approve.cjs` (task file holds Spec; no `docs/tasks/specs/`) |
-| Lead merges compatible PRs autonomously  | `docs/QUALITY.md`, steward skill (D10)                                  |
+| Lead merge authority and Maxim approval  | `docs/QUALITY.md`, steward skill (D10)                                  |
 | Coverage floor 80% L/B                   | `src-coverage-threshold` / function threshold (separate PR when split)  |
 
 ## D5 — GitHub settings (prep only; not applied in this change)
