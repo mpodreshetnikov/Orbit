@@ -247,22 +247,55 @@ The budget is per pull request. Rebasing does not reset it, reopening does not r
 
 A finished pull request has three outcomes, and the session picks one rather than handing every branch to a person. Waiting is not among them.
 
-**Agents never merge (D10 / T-261113-o9b).** An agent session does not merge any pull request —
-simple or complex — even when CI is green and the automated review is clean. Merge happens only
-after an explicit user confirmation, and only from a participant GitHub account (Maxim or Igor).
-A simple task may skip the second-participant review, but it still needs that user confirmation
-and a participant merge. The five conditions below are what the _participant_ checks before they
-merge; they are not a licence for the agent to click merge.
+**D10 — delegated merge.** Apply the policy from the protected base. Only Orbit Lead may
+execute a delegated merge into mpodreshetnikov/Orbit main. Workers hand off the PR and evidence.
+Use an authorized GitHub identity, record the acting Lead and decision, and respect branch protection.
 
-**Ready to hand for merge, when all five hold** (then ask the user; do not merge yourself):
+**Classify the full diff** including both paths of renames. Check two questions independently.
 
-1. **CI is green** on the current head.
+- Will existing users and integrations retain their guarantees throughout rollout and rollback?
+  Document consumers, data, permissions and deployment order. Verify mixed versions with targeted checks.
+- Does the change expand Lead's authority, directly or indirectly? This includes weakening approvals,
+  identity verification, required checks, review or branch protection, wherever implemented.
+  Judge the effect under protected main's rules. A PR cannot authorize itself.
+
+If either answer is unknown, investigate, test or stage a compatible transition first.
+Missing evidence blocks execution.
+
+**Autonomous merge.** Lead merges backward-compatible product changes in any domain, including UI,
+when they do not expand Lead's authority and the other four conditions hold. Domain, size and Spec
+requirements alone do not trigger merge approval. All applicable gates still apply, including
+human authorship, participant Spec approval and UI evidence.
+
+**Maxim's approval.** Breaking changes and any expansion of Lead's authority require the same
+approval, even if the expansion is backward compatible. Verify conditions 1, 2, 3 and 5 first.
+Serialize requests per PR. Persist one pending request per head and base pair and reuse it across
+retries. Send it once in Maxim Podreshetnikov's private Telegram chat with Orbit Lead. Include repository, PR link,
+full head and base SHAs, risks (including any new powers), verification and rollback.
+Verify both the chat and sender against trusted identifiers for Maxim. Only his explicit affirmative
+reply to that request counts. Task ownership grants no approval authority. Bind consent to the PR,
+both SHAs and Telegram message IDs. Reject forwards, agent messages, generic consent and revoked or
+reused decisions. A rejection stops the attempt. Resume a pending request only on Maxim's reply.
+A changed head or base invalidates the request and consent.
+Reclassify before requesting fresh approval. No separate approval PR. Spec approval remains independent.
+
+**Execution.** Serialize per PR. Immediately before merging, re-read open, ready state, protected
+base and head, checks, unresolved threads and review. Revalidate all five conditions, including any
+required consent. Use squash with expected head SHA and normal protection, never admin bypass.
+After timeout read merged state before retrying. Verify merged SHA on main and record evidence.
+
+**Five conditions**
+
+1. **CI is green** on the current head, up to date with protected main. Require every check in [Main protection](#main-protection-required-checks) and verify applicable Spec, authorship and UI requirements independently of CI.
 2. **The automated review has run on this branch and been answered** — every finding fixed and pushed or answered on its thread, with the threads resolved — **and the gap between the reviewed commit and this head does not itself earn another pass**, by the two lists above. Answering the last review in place is named in **Do not request one when** as a gap that does not, so the push that answers a review does not lock the branch out of merging; a gap that does earn a pass is the next outcome, not a reason to wait. What this condition refuses is merging past a review that never ran: a review that has not posted yet is not a review that found nothing — #36 was merged on green CI one minute before its review posted a `P1`, and production stood broken for an hour.
 3. **No merge conflict** against the base.
-4. **The change is off the stop list** below.
+4. **D10 permits this merge.** Either the autonomous merge criteria above are met or Maxim's verified approval covers every breaking change and authority expansion for this exact PR, head and base.
 5. **The session can state what would break and how it would see it** — a check, a query, a log, a dashboard, a screen. If the answer is "I would not see it", that is the not-sure branch, not a risk to accept quietly.
 
-What follows a participant merge is not optional: the acceptance review the registry's `task-registry` skill requires — verify the outcome on the production surface with whatever the session can reach, then hand the owner a guide for what the machine could not exercise, and leave the task `in-progress` until they answer. A merge is not a close.
+After merge, run the registry's `task-registry` acceptance review. Verify production, then hand the
+task owner a guide for what the machine could not exercise. Set `review` at handoff. A failed or
+partially failed acceptance returns the task to `in-progress` for fixes and another review.
+A merge is not a close.
 
 **Buy another review, when unsure.** Unsure is a state to spend the budget on, not to escalate. Request a review when any trigger in **Request another review when any of these holds** applies to the gap since the watermark, then re-decide on what comes back.
 
@@ -272,14 +305,17 @@ Once the budget is spent and the doubt remains, it becomes the owner's question 
 
 **A merge that is refused is not a hand-over.** The three outcomes are decisions; being unable to carry one out is a fourth thing and must never be dressed as the third. When the five conditions hold and the merge itself is refused — the API denies it, the session is acting as an identity without the right, the branch cannot be updated — say so in the same message, in those words: what was attempted, what answered, and which identity it was attempted as (`get_me` names it). #82, #83, #86 and #106 sat five to nine days looking like ordinary hand-overs; one session reported the merge endpoint denying it, and the conclusion drawn — that the App could not merge — was wrong, since all three later merged under that same App by their own sessions. A named obstacle is checkable and gets corrected the same day; an unnamed one reads as "waiting for you" and costs a week, whichever diagnosis is right. Name it once, then hand over as below — this is not a licence to retry.
 
-**Hand it over, on the stop list — and always for merge itself.** Three surfaces are never
-agent-merged, and after D10 _no_ surface is agent-merged:
+**Compatibility examples**
 
-1. **Database schema and migrations** — `supabase/db`, anything under the migrations directory. A migration is not undone by reverting the commit.
-2. **Secrets and deploy configuration** — the deploy workflows, environment and hosting configuration. The effect is not in the diff, so no amount of reading it raises confidence.
-3. **The rules agents follow** — `AGENTS.md`, `.agents/skills/` and its generated mirror, this document, and the CI checks that gate them. A rule change alters every future session, including the one deciding whether to merge it, and `AGENTS.md` is on the list for the same reason as the rest: it carries the repository-wide gates every session reads before it starts.
-
-Handing over means naming the merge as the owner's single next action, with the five conditions' state beside it, and then ending the turn — never holding the pull request open on a timer.
+- An optional nullable column with old-client tests, key rotation with overlap and an unchanged
+  financial calculation after refactoring can qualify for autonomous merge.
+- Removing an in-use column, invalidating existing sessions, changing currency units, weakening
+  access controls or requiring existing clients to upgrade breaks an existing guarantee.
+- Check mixed versions during rollout and rollback. A flag only isolates a change if existing
+  users keep the compatible behavior. Reassess activation separately.
+- Prefer an additive migration and verified backfill. Evaluate eventual removal against active
+  consumers and supported versions again. Describe the affected users and required migration
+  in the approval request. Approval cannot waive mandatory checks or authorize unrelated actions.
 
 ### Answer a review by class, not by finding
 
