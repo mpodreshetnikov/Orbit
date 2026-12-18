@@ -1,6 +1,7 @@
 "use client";
 
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { measurementQuery } from "@/lib/health/measurement-query";
 import { createClient } from "@/lib/supabase";
 import {
   MEASUREMENT_LIST_SELECT,
@@ -26,11 +27,7 @@ async function fetchPersonMeasurements(
 ): Promise<MeasurementSummary[]> {
   const supabase = createClient();
 
-  const { data, error } = await supabase
-    .from("measurements")
-    .select(MEASUREMENT_LIST_SELECT)
-    .eq("person_id", personId)
-    .order("measured_at", { ascending: false });
+  const { data, error } = await measurementQuery(supabase, personId, MEASUREMENT_LIST_SELECT);
 
   if (error) {
     throw new Error(error.message);
@@ -76,12 +73,7 @@ async function fetchSingleMeasurementHistory(
   }
 
   // Fetch all measurements of this type for the person
-  const { data, error } = await supabase
-    .from("measurements")
-    .select("*")
-    .eq("person_id", personId)
-    .eq("catalog_id", catalogData.id)
-    .order("measured_at", { ascending: false });
+  const { data, error } = await measurementQuery(supabase, personId, "*", catalogData.id);
 
   if (error) {
     throw new Error(error.message);
