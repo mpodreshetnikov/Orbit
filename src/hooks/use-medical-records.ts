@@ -1,6 +1,7 @@
 "use client";
 
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { medicalRecordQuery } from "@/lib/health/medical-record-query";
 import { createClient } from "@/lib/supabase";
 import type {
   MedicalRecord,
@@ -73,16 +74,7 @@ export function useMedicalRecords(filters: MedicalRecordFilters = {}) {
 async function fetchMedicalRecord(recordId: string): Promise<MedicalRecordWithAttachments | null> {
   const supabase = createClient();
 
-  const { data, error } = await supabase
-    .from("medical_records")
-    .select(
-      `
-      *,
-      attachments:record_attachments(*)
-    `,
-    )
-    .eq("id", recordId)
-    .single();
+  const { data, error } = await medicalRecordQuery(supabase, recordId, "full").single();
 
   if (error) {
     if (error.code === "PGRST116") {

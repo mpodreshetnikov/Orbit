@@ -1,4 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { conditionDetailQuery, conditionMentionsQuery } from "@/lib/health/condition-query";
 import type { Database } from "@/types/database";
 import { isAwaitingClosureReview, isUnverifiedClosure } from "@/types/condition-closure";
 
@@ -52,14 +53,11 @@ export async function getCondition(
   mentions: Array<Record<string, unknown>>;
   checkups: Array<Record<string, unknown>>;
 }> {
-  const { data: condition, error } = await supabase
-    .from("conditions")
-    .select(
-      "id, person_id, name, code, icd_name_en, icd_name_ru, current_status, onset_date, resolved_date, notes, created_at, updated_at",
-    )
-    .eq("id", conditionId)
-    .is("deleted_at", null)
-    .maybeSingle();
+  const { data: condition, error } = await conditionDetailQuery(
+    supabase,
+    conditionId,
+    "id, person_id, name, code, icd_name_en, icd_name_ru, current_status, onset_date, resolved_date, notes, created_at, updated_at",
+  ).maybeSingle();
 
   if (error) {
     throw new Error(`Failed to load diagnosis: ${error.message}`);
@@ -69,14 +67,13 @@ export async function getCondition(
     return { condition: null, mentions: [], checkups: [] };
   }
 
-  const { data: mentions } = await supabase
-    .from("condition_records")
-    .select(
-      `id, record_id, status_in_record, source_anchor, confidence, is_user_verified,
+  const { data: mentions } = await conditionMentionsQuery(
+    supabase,
+    conditionId,
+    `id, record_id, status_in_record, source_anchor, confidence, is_user_verified,
        is_llm_extracted, supporting_obs_code, review_decision,
        medical_records ( id, title, record_date, record_type )`,
-    )
-    .eq("condition_id", conditionId);
+  );
 
   // Screening scheduled because of this diagnosis.
   const { data: checkups } = await supabase.rpc("get_checkups_for_condition", {

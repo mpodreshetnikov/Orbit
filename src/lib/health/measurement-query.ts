@@ -13,3 +13,11 @@ export function measurementQuery<Selection extends string>(
   }
   return query.order("measured_at", { ascending: false });
 }
+
+export function measurementCatalogByCodeQuery<Selection extends string>(
+  supabase: SupabaseClient<Database>,
+  code: string,
+  selection: Selection,
+) {
+  return supabase.from("measurement_catalog").select(selection).eq("code", code);
+}

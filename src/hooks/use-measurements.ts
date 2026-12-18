@@ -1,7 +1,7 @@
 "use client";
 
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
-import { measurementQuery } from "@/lib/health/measurement-query";
+import { measurementCatalogByCodeQuery, measurementQuery } from "@/lib/health/measurement-query";
 import { createClient } from "@/lib/supabase";
 import {
   MEASUREMENT_LIST_SELECT,
@@ -59,11 +59,11 @@ async function fetchSingleMeasurementHistory(
   const supabase = createClient();
 
   // First, get the catalog entry by code
-  const { data: catalogData, error: catalogError } = await supabase
-    .from("measurement_catalog")
-    .select("*")
-    .eq("code", code)
-    .single();
+  const { data: catalogData, error: catalogError } = await measurementCatalogByCodeQuery(
+    supabase,
+    code,
+    "*",
+  ).single();
 
   if (catalogError) {
     if (catalogError.code === "PGRST116") {
