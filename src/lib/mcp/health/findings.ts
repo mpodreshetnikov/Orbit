@@ -1,4 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { findingQuery } from "@/lib/health/finding-query";
 import type { Database } from "@/types/database";
 
 /**
@@ -61,10 +62,7 @@ export async function searchFindings(
     offset: number;
   },
 ): Promise<FindingRow[]> {
-  let query = supabase
-    .from("record_findings")
-    .select(FINDING_SELECT)
-    .eq("person_id", params.personId);
+  let query = findingQuery(supabase, params.personId, FINDING_SELECT, "direct");
 
   if (params.findingCode) query = query.eq("finding_code", params.findingCode);
   if (params.siteCode) query = query.eq("site_code", params.siteCode);
@@ -96,11 +94,10 @@ export async function getFindingHistory(
   supabase: SupabaseClient<Database>,
   params: { personId: string; findingCode: string; siteCode?: string; limit: number },
 ): Promise<FindingRow[]> {
-  let query = supabase
-    .from("record_findings")
-    .select(FINDING_SELECT)
-    .eq("person_id", params.personId)
-    .eq("finding_code", params.findingCode);
+  let query = findingQuery(supabase, params.personId, FINDING_SELECT, "direct").eq(
+    "finding_code",
+    params.findingCode,
+  );
 
   if (params.siteCode) {
     query = query.eq("site_code", params.siteCode);

@@ -1,6 +1,7 @@
 "use client";
 
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { conditionDetailQuery, conditionMentionsQuery } from "@/lib/health/condition-query";
 import { createClient } from "@/lib/supabase";
 import { conditionTimeline, mentionDecidesStatus } from "@/types/condition-summary";
 import { AUTHORITATIVE_STATUS_FILTER } from "@/types/condition-closure";
@@ -119,22 +120,21 @@ async function fetchConditionDetail(conditionId: string): Promise<ConditionDetai
   const supabase = createClient();
 
   // Fetch condition
-  const { data: condition, error: condError } = await supabase
-    .from("conditions")
-    .select("*")
-    .eq("id", conditionId)
-    .is("deleted_at", null)
-    .single();
+  const { data: condition, error: condError } = await conditionDetailQuery(
+    supabase,
+    conditionId,
+    "*",
+  ).single();
 
   if (condError || !condition) {
     return null;
   }
 
   // Fetch condition records with medical record info
-  const { data: records, error: recError } = await supabase
-    .from("condition_records")
-    .select(
-      `
+  const { data: records, error: recError } = await conditionMentionsQuery(
+    supabase,
+    conditionId,
+    `
       id,
       record_id,
       status_in_record,
@@ -151,9 +151,7 @@ async function fetchConditionDetail(conditionId: string): Promise<ConditionDetai
         record_type
       )
     `,
-    )
-    .eq("condition_id", conditionId)
-    .order("created_at", { ascending: false });
+  ).order("created_at", { ascending: false });
 
   if (recError) {
     throw new Error(recError.message);

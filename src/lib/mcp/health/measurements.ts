@@ -1,5 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { measurementQuery } from "@/lib/health/measurement-query";
+import { measurementCatalogByCodeQuery, measurementQuery } from "@/lib/health/measurement-query";
 import type { Database } from "@/types/database";
 import { getMeasurementTrend, type MeasurementTrend } from "@/types/measurement-trend";
 import { normalizeMeasurementCategory } from "@/types/measurement-summary";
@@ -169,11 +169,11 @@ export async function getMeasurementCatalogEntryByCode(
   supabase: SupabaseClient<Database>,
   code: string,
 ): Promise<{ id: string; code: string; name_en: string; unit_en: string } | null> {
-  const { data, error } = await supabase
-    .from("measurement_catalog")
-    .select("id, code, name_en, unit_en")
-    .eq("code", code)
-    .maybeSingle();
+  const { data, error } = await measurementCatalogByCodeQuery(
+    supabase,
+    code,
+    "id, code, name_en, unit_en",
+  ).maybeSingle();
 
   if (error) {
     throw new Error(`Failed to look up measurement type: ${error.message}`);

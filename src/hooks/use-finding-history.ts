@@ -1,6 +1,7 @@
 "use client";
 
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { findingQuery } from "@/lib/health/finding-query";
 import { createClient } from "@/lib/supabase";
 import {
   FINDING_LIST_SELECT,
@@ -26,12 +27,12 @@ async function fetchPersonFindingHistory(
   const supabase = createClient();
 
   // Fetch all findings for active records of this person (history baseline)
-  const { data, error } = await supabase
-    .from("record_findings")
-    .select(FINDING_LIST_SELECT)
-    .eq("medical_records.person_id", personId)
-    .eq("medical_records.status", "active")
-    .order("created_at", { ascending: false });
+  const { data, error } = await findingQuery(
+    supabase,
+    personId,
+    FINDING_LIST_SELECT,
+    "active-records",
+  ).order("created_at", { ascending: false });
 
   if (error) {
     throw new Error(error.message);
@@ -62,11 +63,10 @@ async function fetchSingleFindingHistory(
 ): Promise<FindingSummary | null> {
   const supabase = createClient();
 
-  // Build query
-  let query = supabase
-    .from("record_findings")
-    .select(
-      `
+  let query = findingQuery(
+    supabase,
+    personId,
+    `
       id,
       record_id,
       finding_type_id,
@@ -99,10 +99,8 @@ async function fetchSingleFindingHistory(
         name_en
       )
     `,
-    )
-    .eq("medical_records.person_id", personId)
-    .eq("medical_records.status", "active")
-    .or(`finding_code.eq.${findingCode},finding_type_text.ilike.${findingCode}`);
+    "active-records",
+  ).or(`finding_code.eq.${findingCode},finding_type_text.ilike.${findingCode}`);
 
   // Filter by site if provided
   if (siteCode) {

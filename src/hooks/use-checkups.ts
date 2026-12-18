@@ -1,6 +1,8 @@
 "use client";
 
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { checkupCompletionsQuery, checkupItemQuery } from "@/lib/health/checkup-detail-query";
+import { checkupListQuery } from "@/lib/health/checkup-list-query";
 import { createClient } from "@/lib/supabase";
 import type {
   CheckupItem,
@@ -27,12 +29,7 @@ async function fetchCheckupItems(
 ): Promise<CheckupItem[]> {
   const supabase = createClient();
 
-  let query = supabase
-    .from("checkup_items")
-    .select("*")
-    .eq("person_id", personId)
-    .order("next_due_at", { ascending: true, nullsFirst: false })
-    .order("created_at", { ascending: false });
+  let query = checkupListQuery(supabase, personId, "*").order("created_at", { ascending: false });
 
   if (filters.category) {
     query = query.eq("category", filters.category);
@@ -85,11 +82,7 @@ export function useCheckupItems(personId: string | null, filters: CheckupItemsFi
 async function fetchCheckupItem(itemId: string): Promise<CheckupItem | null> {
   const supabase = createClient();
 
-  const { data, error } = await supabase
-    .from("checkup_items")
-    .select("*")
-    .eq("id", itemId)
-    .single();
+  const { data, error } = await checkupItemQuery(supabase, itemId, "*").single();
 
   if (error) {
     if (error.code === "PGRST116") return null;
@@ -114,11 +107,7 @@ export function useCheckupItem(itemId: string | null) {
 async function fetchCheckupCompletions(itemId: string): Promise<CheckupCompletion[]> {
   const supabase = createClient();
 
-  const { data, error } = await supabase
-    .from("checkup_completions")
-    .select("*")
-    .eq("checkup_item_id", itemId)
-    .order("done_at", { ascending: false });
+  const { data, error } = await checkupCompletionsQuery(supabase, itemId, "*");
 
   if (error) {
     throw new Error(error.message);
