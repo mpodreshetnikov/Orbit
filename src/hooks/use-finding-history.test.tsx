@@ -97,9 +97,15 @@ describe("use-finding-history", () => {
     });
 
     const { usePersonFindingHistory } = await import("./use-finding-history");
-    const { result } = renderHookWithQueryClient(() => usePersonFindingHistory("person-1", "nod"));
+    const { result, queryClient } = renderHookWithQueryClient(() =>
+      usePersonFindingHistory("person-1", "nod"),
+    );
 
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(queryClient.getQueryData(["person-finding-history", "person-1", "nod"])).toEqual(
+      result.current.data,
+    );
+    expect(builder.order).toHaveBeenCalledWith("created_at", { ascending: false });
     expect(result.current.data).toHaveLength(1);
     expect(result.current.data?.[0]).toEqual(
       expect.objectContaining({
@@ -435,4 +441,75 @@ describe("use-finding-history", () => {
       }),
     );
   });
+});
+
+it("sorts by clinical date with an upload fallback and preserves independently measured zeros", async () => {
+  const builder = createQueryBuilder({
+    data: [
+      findingRow({
+        id: "size",
+        medical_records: { record_date: null },
+        created_at: "2026-02-01",
+        size_mm: 0,
+        count: null,
+      }),
+      findingRow({
+        id: "count",
+        medical_records: { record_date: "2026-03-01" },
+        created_at: "2025-01-01",
+        size_mm: null,
+        count: 0,
+      }),
+      findingRow({
+        id: "closed",
+        medical_records: { record_date: null },
+        created_at: "2026-04-01",
+        size_mm: null,
+        count: null,
+        resolution_status: "resolved",
+      }),
+      findingRow({ id: "old", created_at: "2026-09-01", size_mm: 9, count: 5 }),
+    ],
+    error: null,
+  });
+  createClientMock.mockReturnValue({ from: () => builder });
+  const { useSingleFindingHistory } = await import("./use-finding-history");
+  const { result, queryClient } = renderHookWithQueryClient(() =>
+    useSingleFindingHistory("p", "nodule"),
+  );
+  await waitFor(() => expect(result.current.isSuccess).toBe(true));
+  expect(builder.or.mock.calls).toEqual([
+    ["finding_code.eq.nodule,finding_type_text.ilike.nodule"],
+  ]);
+  expect(result.current.data?.history.map((row) => row.id)).toEqual([
+    "closed",
+    "count",
+    "size",
+    "old",
+  ]);
+  expect(
+    queryClient.getQueryData(["single-finding-history", "p", "nodule", undefined]),
+  ).toMatchObject({ latest_size_mm: 0, latest_count: 0, is_resolved: true });
+});
+
+it("leaves unmeasured values empty on an open finding", async () => {
+  const builder = createQueryBuilder({
+    data: [findingRow({ size_mm: null, count: null, resolution_status: "open" })],
+    error: null,
+  });
+  createClientMock.mockReturnValue({ from: () => builder });
+  const { useSingleFindingHistory } = await import("./use-finding-history");
+  const missing = renderHookWithQueryClient(() => useSingleFindingHistory("p", null));
+  expect(missing.result.current.isEnabled).toBe(false);
+  const { result } = renderHookWithQueryClient(() =>
+    useSingleFindingHistory("p", "nodule", "lung"),
+  );
+  await waitFor(() =>
+    expect(result.current.data).toMatchObject({
+      latest_size_mm: null,
+      latest_count: null,
+      is_resolved: false,
+    }),
+  );
+  expect(builder.or).toHaveBeenCalledWith("site_code.eq.lung,body_site_text.ilike.lung");
 });

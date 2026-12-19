@@ -30,6 +30,11 @@ describe("searchFindings", () => {
     await searchFindings(stub.client, { personId: "p-1", limit: 20, offset: 0 });
 
     expect(stub.argsFor("record_findings", "eq")).toEqual([["person_id", "p-1"]]);
+    expect(stub.argsFor("record_findings", "gte")).toEqual([]);
+    expect(stub.argsFor("record_findings", "lte")).toEqual([]);
+    expect(stub.argsFor("record_findings", "order")).toEqual([
+      ["finding_date", { ascending: false, nullsFirst: false }],
+    ]);
     // No join through medical_records is needed here, unlike observations.
     expect(stub.argsFor("record_findings", "select")[0][0]).not.toContain("medical_records");
   });
@@ -90,7 +95,7 @@ describe("searchFindings", () => {
 
   it("searches type, site and description together", async () => {
     const stub = createSupabaseStub({ record_findings: [{ data: [] }] });
-    await searchFindings(stub.client, { personId: "p-1", query: "cyst", limit: 20, offset: 0 });
+    await searchFindings(stub.client, { personId: "p-1", query: "  cyst  ", limit: 20, offset: 0 });
 
     const [[filter]] = stub.argsFor("record_findings", "or");
     expect(filter).toBe(

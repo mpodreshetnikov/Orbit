@@ -96,11 +96,15 @@ describe("use-observation-history", () => {
     });
 
     const { usePersonObservationHistory } = await import("./use-observation-history");
-    const { result } = renderHookWithQueryClient(() =>
+    const { result, queryClient } = renderHookWithQueryClient(() =>
       usePersonObservationHistory("person-1", "glu"),
     );
 
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(queryClient.getQueryData(["person-observation-history", "person-1", "glu"])).toEqual(
+      result.current.data,
+    );
+    expect(builder.order).toHaveBeenCalledWith("created_at", { ascending: false });
     expect(result.current.data).toHaveLength(1);
     expect(result.current.data?.[0]).toEqual(
       expect.objectContaining({
@@ -330,3 +334,43 @@ describe("use-observation-history", () => {
     expect(result.current.data?.history.map((h) => h.id)).toEqual(["fallback-old", "fallback-new"]);
   });
 });
+
+it.each([null, { name_en: "", name_ru: "" }])(
+  "normalizes missing catalog names and orders undated points by upload (%j)",
+  async (catalog) => {
+    const builder = createQueryBuilder({
+      data: [
+        observationRow({
+          id: "new",
+          observation_catalog: catalog,
+          medical_records: { record_date: "2026-08-01" },
+        }),
+        observationRow({
+          id: "old",
+          medical_records: { record_date: null },
+          created_at: "2026-01-01",
+        }),
+        observationRow({
+          id: "middle",
+          medical_records: { record_date: "2026-04-01" },
+          created_at: "2026-12-01",
+        }),
+      ],
+      error: null,
+    });
+    createClientMock.mockReturnValue({ from: () => builder });
+    const { useSingleObservationHistory } = await import("./use-observation-history");
+    const missing = renderHookWithQueryClient(() => useSingleObservationHistory("p", null));
+    expect(missing.result.current.isEnabled).toBe(false);
+    const { result, queryClient } = renderHookWithQueryClient(() =>
+      useSingleObservationHistory("p", "glucose"),
+    );
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(builder.order).toHaveBeenCalledWith("created_at", { ascending: false });
+    expect(result.current.data?.history.map((row) => row.id)).toEqual(["old", "middle", "new"]);
+    expect(queryClient.getQueryData(["single-observation-history", "p", "glucose"])).toMatchObject({
+      catalog_name_en: null,
+      catalog_name_ru: null,
+    });
+  },
+);

@@ -73,6 +73,12 @@ describe("use-conditions", () => {
     await waitFor(() => expect(listHook.result.current.isSuccess).toBe(true));
     await waitFor(() => expect(historyHook.result.current.isSuccess).toBe(true));
 
+    expect(listHook.queryClient.getQueryData(["conditions", "person", "person-1"])).toEqual(
+      listHook.result.current.data,
+    );
+    expect(
+      historyHook.queryClient.getQueryData(["conditions", "person", "person-1", "with-history"]),
+    ).toMatchObject([{ mention_count: 2 }]);
     expect(listHook.result.current.data?.[0]).toEqual(expect.objectContaining({ id: "cond-1" }));
     expect(rpc).toHaveBeenCalledWith("get_person_conditions_with_history", {
       p_person_id: "person-1",
@@ -121,6 +127,10 @@ describe("use-conditions", () => {
     const { result } = renderHookWithQueryClient(() => useConditionDetail("cond-1"));
 
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(conditionRecordsBuilder.order).toHaveBeenCalledWith("created_at", { ascending: false });
+    expect(createClientMock.mock.results[0].value.from).not.toHaveBeenCalledWith(
+      "record_observations",
+    );
     expect(result.current.data).toEqual(
       expect.objectContaining({
         mention_count: 2,
@@ -173,6 +183,8 @@ describe("use-conditions", () => {
     deleteHook.queryClient.setQueryData(listKey, [conditionRow()]);
     deleteHook.queryClient.setQueryData(otherListKey, []);
 
+    const invalidateCreate = vi.spyOn(createHook.queryClient, "invalidateQueries");
+    const invalidate = vi.spyOn(updateHook.queryClient, "invalidateQueries");
     await act(async () => {
       await createHook.result.current.mutateAsync({
         person_id: "person-1",
@@ -188,6 +200,16 @@ describe("use-conditions", () => {
         personId: "person-1",
       });
     });
+    expect(invalidate.mock.calls.map(([filter]) => filter?.queryKey)).toEqual(
+      expect.arrayContaining([
+        ["conditions", "person", "person-1"],
+        ["condition", "cond-1"],
+        ["conditions"],
+      ]),
+    );
+    expect(invalidateCreate.mock.calls.map(([filter]) => filter?.queryKey)).toEqual(
+      expect.arrayContaining([["conditions", "person", "person-1"]]),
+    );
 
     expect(builder.insert).toHaveBeenCalledWith({
       person_id: "person-1",
@@ -233,6 +255,7 @@ describe("use-conditions", () => {
     queryClient.setQueryData(detailKey, conditionRow());
     queryClient.setQueryData(linksKey, [{ id: "cr-1", status_in_record: "active" }]);
 
+    const invalidate = vi.spyOn(queryClient, "invalidateQueries");
     await act(async () => {
       await result.current.mutateAsync({
         id: "cr-1",
@@ -242,7 +265,18 @@ describe("use-conditions", () => {
         icd_name_en: "Asthma",
       });
     });
+    expect(invalidate.mock.calls.map(([filter]) => filter?.queryKey)).toEqual(
+      expect.arrayContaining([
+        ["condition", "cond-1"],
+        ["condition-records", "record", "record-1"],
+        ["conditions"],
+      ]),
+    );
 
+    expect(conditionRecordsBuilder.order).toHaveBeenCalledWith("medical_records(record_date)", {
+      ascending: false,
+    });
+    expect(conditionsBuilder.update).toHaveBeenCalledTimes(2);
     expect(conditionRecordsBuilder.update).toHaveBeenCalledWith({ status_in_record: "resolved" });
     expect(conditionsBuilder.update).toHaveBeenCalledWith({ current_status: "resolved" });
     expect(conditionsBuilder.update).toHaveBeenCalledWith({
@@ -407,6 +441,7 @@ describe("use-conditions", () => {
     queryClient.setQueryData(detailKey, conditionRow({ current_status: "resolved" }));
     queryClient.setQueryData(linksKey, [{ id: "cr-1" }]);
 
+    const invalidate = vi.spyOn(queryClient, "invalidateQueries");
     await act(async () => {
       const removed = await result.current.mutateAsync({
         id: "cr-1",
@@ -414,6 +449,9 @@ describe("use-conditions", () => {
       });
       expect(removed).toEqual({ conditionId: "cond-1" });
     });
+    expect(invalidate.mock.calls.map(([filter]) => filter?.queryKey)).toEqual(
+      expect.arrayContaining([["condition", "cond-1"]]),
+    );
 
     expect(conditionRecordsBuilder.delete).toHaveBeenCalled();
     expect(conditionsBuilder.update).toHaveBeenCalledWith({ current_status: "active" });
@@ -473,6 +511,8 @@ describe("use-conditions", () => {
     createWithRecord.queryClient.setQueryData(linksKey, []);
     linkHook.queryClient.setQueryData(detailKey, conditionRow());
 
+    const invalidateCreate = vi.spyOn(createWithRecord.queryClient, "invalidateQueries");
+    const invalidate = vi.spyOn(linkHook.queryClient, "invalidateQueries");
     await act(async () => {
       const created = await createWithRecord.result.current.mutateAsync({
         person_id: "person-1",
@@ -497,7 +537,31 @@ describe("use-conditions", () => {
         condition_id: "cond-1",
       });
     });
+    expect(invalidate.mock.calls.map(([filter]) => filter?.queryKey)).toEqual(
+      expect.arrayContaining([
+        ["condition", "cond-1"],
+        ["condition-records", "record", "record-1"],
+        ["conditions"],
+      ]),
+    );
+    expect(invalidateCreate.mock.calls.map(([filter]) => filter?.queryKey)).toEqual(
+      expect.arrayContaining([
+        ["conditions", "person", "person-1"],
+        ["condition-records", "record", "record-1"],
+      ]),
+    );
 
+    expect(conditionRecordsBuilder.order).toHaveBeenCalledWith("medical_records(record_date)", {
+      ascending: false,
+    });
+    expect(conditionsBuilder.insert).toHaveBeenCalledWith({
+      person_id: "person-1",
+      name: "Asthma",
+      current_status: "active",
+      code: null,
+      icd_name_en: null,
+      icd_name_ru: null,
+    });
     expect(conditionsBuilder.insert).toHaveBeenCalled();
     expect(conditionRecordsBuilder.insert).toHaveBeenNthCalledWith(
       1,
@@ -505,6 +569,8 @@ describe("use-conditions", () => {
         condition_id: "cond-1",
         record_id: "record-1",
         status_in_record: "active",
+        source_anchor: null,
+        is_llm_extracted: false,
         is_user_verified: true,
         review_decision: "confirmed",
       }),
@@ -515,6 +581,8 @@ describe("use-conditions", () => {
         condition_id: "cond-1",
         record_id: "record-1",
         status_in_record: "resolved",
+        source_anchor: null,
+        is_llm_extracted: false,
         is_user_verified: true,
         review_decision: "confirmed",
       }),
@@ -547,6 +615,10 @@ describe("use-conditions", () => {
 
     await waitFor(() => expect(successHook.result.current.isSuccess).toBe(true));
     await waitFor(() => expect(errorHook.result.current.isError).toBe(true));
+    expect(rpc).toHaveBeenCalledWith("get_record_conditions", { p_record_id: "record-1" });
+    expect(
+      successHook.queryClient.getQueryData(["condition-records", "record", "record-1"]),
+    ).toEqual(successHook.result.current.data);
     expect(successHook.result.current.data).toEqual([
       expect.objectContaining({
         id: "cr-1",
@@ -576,6 +648,7 @@ describe("use-conditions", () => {
     const successHook = renderHookWithQueryClient(() => useCreateConditionRecord());
     const errorHook = renderHookWithQueryClient(() => useCreateConditionRecord());
 
+    const invalidate = vi.spyOn(successHook.queryClient, "invalidateQueries");
     await act(async () => {
       await successHook.result.current.mutateAsync({
         record_id: "record-1",
@@ -583,6 +656,9 @@ describe("use-conditions", () => {
         status_in_record: "active",
       } as CreateConditionRecordInput);
     });
+    expect(invalidate.mock.calls.map(([filter]) => filter?.queryKey)).toEqual(
+      expect.arrayContaining([["condition-records", "record", "record-1"]]),
+    );
 
     await expect(
       errorHook.result.current.mutateAsync({
@@ -624,13 +700,13 @@ describe("use-conditions", () => {
         updates: { source_anchor: "manual" },
         conditionId: "cond-1",
         code: "J44",
-        icd_name_en: null,
+        icd_name_en: "New label",
       });
     });
 
     expect(conditionsBuilder.update).toHaveBeenCalledWith({
       code: "J44",
-      icd_name_en: null,
+      icd_name_en: "New label",
     });
     expect(conditionRecordsBuilder.maybeSingle).not.toHaveBeenCalled();
     expect(queryClient.getQueryState(detailKey)?.isInvalidated).toBe(true);
@@ -659,6 +735,7 @@ describe("use-conditions", () => {
     queryClient.setQueryData(linksKey, [{ id: "cr-1" }]);
     queryClient.setQueryData(detailKey, conditionRow());
 
+    const invalidate = vi.spyOn(queryClient, "invalidateQueries");
     await act(async () => {
       const removed = await result.current.mutateAsync({
         id: "cr-1",
@@ -667,6 +744,7 @@ describe("use-conditions", () => {
       expect(removed).toEqual({ conditionId: null });
     });
 
+    expect(invalidate).not.toHaveBeenCalledWith({ queryKey: ["condition", null] });
     expect(selectSingle).toHaveBeenCalled();
     expect(deleteFn).toHaveBeenCalled();
     expect(deleteEq).toHaveBeenCalledWith("id", "cr-1");
@@ -1118,4 +1196,301 @@ describe("verifying a lab-driven closure", () => {
 
     expect(observationsBuilder.select).not.toHaveBeenCalled();
   });
+});
+
+describe("condition detail evidence", () => {
+  it("joins only cited applied observations by both record and code", async () => {
+    const condition = createQueryBuilder({ data: conditionRow(), error: null });
+    const records = createQueryBuilder({
+      data: [
+        {
+          id: "cited",
+          record_id: "r",
+          supporting_obs_code: "iron",
+          review_decision: "confirmed",
+          medical_records: { title: "Panel", record_type: "lab", record_date: "2026-03-04" },
+        },
+        { id: "uncited", record_id: "s", medical_records: null },
+        {
+          id: "missing",
+          record_id: "t",
+          supporting_obs_code: "missing",
+          medical_records: { title: "", record_type: "", record_date: "" },
+        },
+      ],
+      error: null,
+    });
+    const iron = {
+      record_id: "r",
+      obs_code: "iron",
+      obs_name: "Iron",
+      value_numeric: 0,
+      value_text: null,
+      unit: "u",
+      ref_range_low: 1,
+      ref_range_high: 5,
+      status: "low",
+    };
+    const observations = createQueryBuilder({
+      data: [
+        { ...iron, record_id: "s", value_numeric: 7 },
+        { ...iron, record_id: "s", obs_code: null },
+        { ...iron, obs_code: "other", value_numeric: 8 },
+        iron,
+      ],
+      error: null,
+    });
+    const tables: Record<string, typeof records> = {
+      conditions: condition,
+      condition_records: records,
+      record_observations: observations,
+    };
+    createClientMock.mockReturnValue({ from: (table: string) => tables[table] });
+    const { useConditionDetail } = await import("./use-conditions");
+    const { result, queryClient } = renderHookWithQueryClient(() => useConditionDetail("cond-1"));
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
+    expect(observations.in).toHaveBeenCalledWith("record_id", ["r", "t"]);
+    expect(observations.in).toHaveBeenCalledWith("obs_code", ["iron", "missing"]);
+    expect(observations.eq).toHaveBeenCalledWith("is_applied", true);
+    const cited = result.current.data?.history.find((item) => item.id === "cited");
+    expect(cited?.supporting_observation).toStrictEqual({
+      obs_name: "Iron",
+      value_numeric: 0,
+      value_text: null,
+      unit: "u",
+      ref_range_low: 1,
+      ref_range_high: 5,
+      status: "low",
+    });
+    expect(queryClient.getQueryData(["condition", "cond-1"])).toMatchObject({
+      history: expect.arrayContaining([
+        expect.objectContaining({
+          id: "cited",
+          record_title: "Panel",
+          record_type: "lab",
+          record_date: "2026-03-04",
+          supporting_obs_code: "iron",
+          review_decision: "confirmed",
+        }),
+        expect.objectContaining({
+          id: "uncited",
+          record_title: null,
+          record_type: null,
+          record_date: null,
+          review_decision: null,
+          supporting_obs_code: null,
+          supporting_observation: null,
+        }),
+        expect.objectContaining({
+          id: "missing",
+          record_title: null,
+          record_type: null,
+          record_date: null,
+          supporting_observation: null,
+        }),
+      ]),
+    });
+  });
+
+  it("surfaces observation lookup errors instead of showing missing evidence", async () => {
+    const from = vi
+      .fn()
+      .mockReturnValueOnce(createQueryBuilder({ data: conditionRow(), error: null }))
+      .mockReturnValueOnce(
+        createQueryBuilder({ data: [{ record_id: "r", supporting_obs_code: "a" }], error: null }),
+      )
+      .mockReturnValueOnce(
+        createQueryBuilder({ data: null, error: { message: "evidence unavailable" } }),
+      );
+    createClientMock.mockReturnValue({ from });
+    const { useConditionDetail } = await import("./use-conditions");
+    const { result } = renderHookWithQueryClient(() => useConditionDetail("cond-1"));
+    await waitFor(() => expect(result.current.error?.message).toBe("evidence unavailable"));
+  });
+});
+
+it("propagates read and write errors without advancing dependent operations", async () => {
+  const failure = { data: null, error: { message: "denied" } };
+  const b = createQueryBuilder(failure);
+  createClientMock.mockReturnValue({ from: () => b });
+  const api = await import("./use-conditions");
+  const { result } = renderHookWithQueryClient(() => ({
+    create: api.useCreateCondition(),
+    update: api.useUpdateCondition(),
+    remove: api.useDeleteCondition(),
+    edit: api.useUpdateConditionRecord(),
+    link: api.useLinkConditionToRecord(),
+    unlink: api.useDeleteConditionRecord(),
+  }));
+  await expect(api.fetchPersonConditionRecordHistory("p")).rejects.toThrow("denied");
+  await expect(
+    result.current.create.mutateAsync({ name: "A", person_id: "p", current_status: "active" }),
+  ).rejects.toThrow("denied");
+  b.single.mockClear();
+  await expect(
+    result.current.update.mutateAsync({ id: "c", updates: { name: "B" } }),
+  ).rejects.toThrow("denied");
+  expect(b.single).not.toHaveBeenCalled();
+  await expect(result.current.remove.mutateAsync({ id: "c", personId: "p" })).rejects.toThrow(
+    "denied",
+  );
+  await expect(
+    result.current.link.mutateAsync({
+      condition_id: "c",
+      record_id: "r",
+      status_in_record: "active",
+    }),
+  ).rejects.toThrow("denied");
+  b.single.mockClear();
+  await expect(
+    result.current.edit.mutateAsync({ id: "m", updates: { source_anchor: "manual" } }),
+  ).rejects.toThrow("denied");
+  expect(b.single).not.toHaveBeenCalled();
+  const verify = () =>
+    result.current.edit.mutateAsync({ id: "m", updates: { is_user_verified: true } });
+  await expect(verify()).rejects.toThrow("denied");
+  b.update.mockClear();
+  b.single.mockResolvedValueOnce({
+    data: { record_id: "r", supporting_obs_code: "a", status_in_record: "resolved" },
+    error: null,
+  });
+  await expect(verify()).rejects.toThrow("denied");
+  expect(b.update).not.toHaveBeenCalled();
+  b.single.mockResolvedValueOnce({ data: { condition_id: "c" }, error: null });
+  await expect(result.current.unlink.mutateAsync({ id: "m", recordId: "r" })).rejects.toThrow(
+    "denied",
+  );
+  expect(b.maybeSingle).not.toHaveBeenCalled();
+});
+
+it("distinguishes a failed reread from a successful edit", async () => {
+  const b = createQueryBuilder({ data: null, error: null });
+  b.single.mockResolvedValue({ data: null, error: { message: "reread" } });
+  createClientMock.mockReturnValue({ from: () => b });
+  const api = await import("./use-conditions");
+  const { result } = renderHookWithQueryClient(() => ({
+    update: api.useUpdateCondition(),
+    edit: api.useUpdateConditionRecord(),
+  }));
+  await expect(
+    result.current.update.mutateAsync({ id: "c", updates: { name: "B" } }),
+  ).rejects.toThrow("reread");
+  await expect(
+    result.current.edit.mutateAsync({ id: "m", updates: { source_anchor: "note" } }),
+  ).rejects.toThrow("reread");
+});
+
+it("leaves the parent untouched without an ICD edit or remaining status", async () => {
+  const records = createQueryBuilder({ data: { condition_id: "c", record_id: "r" }, error: null });
+  records.maybeSingle.mockResolvedValue({ data: null, error: null });
+  const parent = createQueryBuilder({ data: null, error: null });
+  createClientMock.mockReturnValue({
+    from: (t: string) => (t === "conditions" ? parent : records),
+  });
+  const { useUpdateConditionRecord, useDeleteConditionRecord } = await import("./use-conditions");
+  const { result } = renderHookWithQueryClient(() => ({
+    edit: useUpdateConditionRecord(),
+    remove: useDeleteConditionRecord(),
+  }));
+  await act(async () => {
+    await result.current.edit.mutateAsync({
+      id: "m",
+      conditionId: "c",
+      updates: { source_anchor: "note" },
+    });
+    await result.current.edit.mutateAsync({
+      id: "m",
+      code: "A",
+      updates: { source_anchor: "note" },
+    });
+    await result.current.edit.mutateAsync({
+      id: "m",
+      conditionId: "c",
+      updates: { status_in_record: "active" },
+    });
+    expect(await result.current.remove.mutateAsync({ id: "m", recordId: "r" })).toEqual({
+      conditionId: "c",
+    });
+  });
+  expect(parent.update).not.toHaveBeenCalled();
+  expect(records.delete).toHaveBeenCalledOnce();
+});
+
+it("stops after a missing condition even when the lookup has no error", async () => {
+  const from = vi.fn(() => createQueryBuilder({ data: null, error: null }));
+  createClientMock.mockReturnValue({ from });
+  const { useConditionDetail } = await import("./use-conditions");
+  const { result } = renderHookWithQueryClient(() => useConditionDetail("missing"));
+  await waitFor(() => expect(result.current.data).toBeNull());
+  expect(from).not.toHaveBeenCalledWith("condition_records");
+});
+
+it("persists manual ICD fields and anchors and surfaces a failed mention insert", async () => {
+  const parent = createQueryBuilder({ data: conditionRow(), error: null });
+  const records = createQueryBuilder({ data: null, error: { message: "mention denied" } });
+  const from = vi.fn((t: string) => (t === "conditions" ? parent : records));
+  createClientMock.mockReturnValue({ from });
+  const { useCreateConditionWithRecord } = await import("./use-conditions");
+  const { result } = renderHookWithQueryClient(() => useCreateConditionWithRecord());
+  const icd = { code: "J45", icd_name_en: "Asthma", icd_name_ru: "Астма" };
+  await expect(
+    result.current.mutateAsync({
+      ...icd,
+      person_id: "person-1",
+      record_id: "r",
+      name: "Asthma",
+      status: "active",
+      source_anchor: "line",
+    }),
+  ).rejects.toThrow("mention denied");
+  expect(parent.insert).toHaveBeenCalledWith(expect.objectContaining(icd));
+  expect(records.insert).toHaveBeenCalledWith(
+    expect.objectContaining({
+      source_anchor: "line",
+      is_llm_extracted: false,
+      condition_id: "cond-1",
+    }),
+  );
+});
+
+it("does not promote a linked mention when the source record is unavailable", async () => {
+  const parent = createQueryBuilder({ data: conditionRow(), error: null });
+  const records = createQueryBuilder({ data: { condition_id: "c", record_id: "r" }, error: null });
+  const missing = createQueryBuilder({ data: null, error: null });
+  createClientMock.mockReturnValue({
+    from: (t: string) =>
+      t === "medical_records" ? missing : t === "conditions" ? parent : records,
+  });
+  const { useLinkConditionToRecord } = await import("./use-conditions");
+  const { result } = renderHookWithQueryClient(() => useLinkConditionToRecord());
+  await act(async () => {
+    const linked = await result.current.mutateAsync({
+      condition_id: "c",
+      record_id: "r",
+      status_in_record: "active",
+      source_anchor: "note",
+    });
+    expect(linked).toMatchObject({ condition_id: "c", record_id: "r" });
+  });
+  expect(records.insert).toHaveBeenCalledWith(
+    expect.objectContaining({ source_anchor: "note", is_llm_extracted: false }),
+  );
+  expect(parent.update).not.toHaveBeenCalled();
+});
+
+it("propagates failure to persist the status derived after deletion", async () => {
+  const parent = createQueryBuilder({ data: null, error: { message: "status denied" } });
+  const records = createQueryBuilder({
+    data: { condition_id: "c", status_in_record: "active" },
+    error: null,
+  });
+  createClientMock.mockReturnValue({
+    from: (t: string) => (t === "conditions" ? parent : records),
+  });
+  const { useDeleteConditionRecord } = await import("./use-conditions");
+  const { result } = renderHookWithQueryClient(() => useDeleteConditionRecord());
+  await expect(result.current.mutateAsync({ id: "m", recordId: "r" })).rejects.toThrow(
+    "status denied",
+  );
+  expect(parent.update).toHaveBeenCalledWith({ current_status: "active" });
 });

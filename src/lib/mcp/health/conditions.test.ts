@@ -49,6 +49,9 @@ describe("getCondition", () => {
     const stub = stubFor([mention()]);
     const detail = await getCondition(stub.client, "cond-1");
 
+    expect(stub.rpc).toHaveBeenCalledWith("get_checkups_for_condition", {
+      p_condition_id: "cond-1",
+    });
     expect(detail.mentions).toHaveLength(1);
     expect(detail.mentions[0].awaiting_confirmation).toBe(true);
     expect(String(detail.mentions[0].not_applied_reason)).toContain("NOT changed");
@@ -103,4 +106,22 @@ describe("getCondition", () => {
     expect(select).toContain("supporting_obs_code");
     expect(select).toContain("review_decision");
   });
+});
+
+it("reports diagnosis read failures before looking up linked checkups", async () => {
+  const stub = createSupabaseStub({ conditions: [{ error: { message: "read denied" } }] });
+  await expect(getCondition(stub.client, "missing")).rejects.toThrow(
+    "Failed to load diagnosis: read denied",
+  );
+  expect(stub.rpc).not.toHaveBeenCalled();
+});
+
+it("does not fetch linked records for an invisible diagnosis", async () => {
+  const stub = createSupabaseStub({ conditions: [{ data: null }] });
+  expect(await getCondition(stub.client, "missing")).toEqual({
+    condition: null,
+    mentions: [],
+    checkups: [],
+  });
+  expect(stub.rpc).not.toHaveBeenCalled();
 });

@@ -44,10 +44,11 @@ describe("use-measurement-catalog", () => {
     });
 
     const { useMeasurementCatalog } = await import("./use-measurement-catalog");
-    const { result } = renderHookWithQueryClient(() => useMeasurementCatalog("wei"));
+    const { result, queryClient } = renderHookWithQueryClient(() => useMeasurementCatalog(" wei "));
 
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     expect(result.current.data).toEqual(rows);
+    expect(queryClient.getQueryData(["measurement-catalog", " wei "])).toEqual(rows);
     expect(builder.order).toHaveBeenCalledWith("category", { ascending: true });
     expect(builder.order).toHaveBeenCalledWith("sort_order", { ascending: true });
     expect(builder.or).toHaveBeenCalledWith(expect.stringContaining("code.ilike.%wei%"));
@@ -169,6 +170,7 @@ describe("use-measurement-catalog", () => {
     const { result, queryClient } = renderHookWithQueryClient(() =>
       useCreateMeasurementCatalogItem(),
     );
+    queryClient.setQueryData(["other"], "untouched");
     const listKey = ["measurement-catalog", "wei"];
     queryClient.setQueryData(listKey, []);
 
@@ -191,6 +193,7 @@ describe("use-measurement-catalog", () => {
       }),
     );
     expect(queryClient.getQueryState(listKey)?.isInvalidated).toBe(true);
+    expect(queryClient.getQueryState(["other"])?.isInvalidated).toBe(false);
   });
 
   it("creates with default sort order and propagates create errors", async () => {
@@ -293,6 +296,7 @@ describe("use-measurement-catalog", () => {
     const { result, queryClient } = renderHookWithQueryClient(() =>
       useDeleteMeasurementCatalogItem(),
     );
+    queryClient.setQueryData(["other"], "untouched");
     const listKey = ["measurement-catalog", "wei"];
     queryClient.setQueryData(listKey, [{ id: "m-1" }]);
 
@@ -303,6 +307,7 @@ describe("use-measurement-catalog", () => {
     expect(builder.delete).toHaveBeenCalled();
     expect(builder.eq).toHaveBeenCalledWith("id", "m-1");
     expect(queryClient.getQueryState(listKey)?.isInvalidated).toBe(true);
+    expect(queryClient.getQueryState(["other"])?.isInvalidated).toBe(false);
   });
 
   it("returns delete errors", async () => {
@@ -317,4 +322,20 @@ describe("use-measurement-catalog", () => {
 
     await expect(result.current.mutateAsync("m-1")).rejects.toThrow("delete failed");
   });
+});
+
+it("caches a successful catalog lookup separately by id and code", async () => {
+  const row = { id: "m", code: "weight" };
+  const builder = createQueryBuilder({ data: row, error: null });
+  createClientMock.mockReturnValue({ from: () => builder });
+  const { useMeasurementCatalogItem, useMeasurementCatalogByCode } =
+    await import("./use-measurement-catalog");
+  const { queryClient } = renderHookWithQueryClient(() => [
+    useMeasurementCatalogItem("m"),
+    useMeasurementCatalogByCode("weight"),
+  ]);
+  await waitFor(() =>
+    expect(queryClient.getQueryData(["measurement-catalog-item", "m"])).toEqual(row),
+  );
+  expect(queryClient.getQueryData(["measurement-catalog-code", "weight"])).toEqual(row);
 });
