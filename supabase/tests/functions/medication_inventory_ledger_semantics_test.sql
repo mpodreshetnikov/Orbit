@@ -1,5 +1,5 @@
 BEGIN;
-SELECT plan(8);
+SELECT plan(25);
 
 -- The ledger records what moved, not what was asked for (T-260901-pou). A dose
 -- taken with automatic decrementing on, the flag then cleared, and the dose
@@ -199,6 +199,69 @@ SELECT is(
   1::bigint,
   'amount edit after flag cleared leaves only the original decrement (plus correction)'
 );
+
+-- Pre-boundary receipts have no proof of movement. Even a genuine old
+-- decrement must be reconciled manually. Use the same ending stock for both.
+CREATE TEMP TABLE legacy_cases AS
+SELECT gen_random_uuid() AS id, op, moved, auto_now, row_number() OVER () AS slot
+FROM unnest(ARRAY['skip', 'undo', 'edit']) op
+CROSS JOIN unnest(ARRAY[false, true]) moved
+CROSS JOIN unnest(ARRAY[false, true]) auto_now;
+
+INSERT INTO public.med_regimens (id, person_id, custom_name, schedule, duration, dose_definition, inventory)
+SELECT c.id, r.person_id, 'Legacy ' || c.slot, r.schedule, r.duration, r.dose_definition,
+       r.inventory || jsonb_build_object('auto_decrement_on_taken', c.moved,
+                                        'current_amount', CASE WHEN c.moved THEN 12 ELSE 10 END)
+FROM legacy_cases c CROSS JOIN public.med_regimens r
+WHERE r.id = 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb';
+
+INSERT INTO public.med_dose_events (id, person_id, regimen_id, scheduled_at, actual_at, planned_intake, status, taken_at)
+SELECT c.id, r.person_id, r.id, now(), now(), r.dose_definition, 'taken', now()
+FROM legacy_cases c JOIN public.med_regimens r USING (id);
+
+-- The old writer inserted this receipt unconditionally.
+INSERT INTO public.med_inventory_transactions (regimen_id, event_id, type, amount, unit)
+SELECT id, id, 'decrement', 2, 'pill' FROM legacy_cases;
+
+UPDATE public.med_regimens r
+SET inventory = r.inventory || jsonb_build_object(
+  'current_amount', (r.inventory->>'current_amount')::numeric - CASE WHEN c.moved THEN 2 ELSE 0 END,
+  'auto_decrement_on_taken', c.auto_now)
+FROM legacy_cases c WHERE r.id = c.id;
+
+SELECT public.mark_dose_skipped(id) FROM legacy_cases WHERE op = 'skip';
+SELECT public.undo_dose_intake(id) FROM legacy_cases WHERE op = 'undo';
+SELECT public.update_dose_event_resolution_details(id, NULL, 1) FROM legacy_cases WHERE op = 'edit';
+
+SELECT is((r.inventory->>'current_amount')::numeric, 10::numeric,
+          format('legacy %s leaves stock alone (moved %s, auto now %s)', c.op, c.moved, c.auto_now))
+FROM legacy_cases c JOIN public.med_regimens r USING (id) ORDER BY c.slot;
+
+SELECT is(count(*), 12::bigint, 'all legacy corrections still change the intake')
+FROM legacy_cases c JOIN public.med_dose_events e USING (id)
+WHERE (c.op = 'skip' AND e.status = 'skipped')
+   OR (c.op = 'undo' AND e.status = 'scheduled')
+   OR (c.op = 'edit' AND e.status = 'taken' AND (e.planned_intake->'intake'->>'amount')::numeric = 1);
+
+SELECT is(count(*), 12::bigint, 'legacy edits add no automatic ledger rows')
+FROM public.med_inventory_transactions t JOIN legacy_cases c ON t.event_id = c.id;
+
+SELECT public.update_regimen_inventory(id, 'correction', 2) FROM legacy_cases WHERE moved;
+SELECT is(count(*), 6::bigint, 'manual reconciliation remains available for old real movements')
+FROM legacy_cases c JOIN public.med_regimens r USING (id)
+WHERE c.moved AND (r.inventory->>'current_amount')::numeric = 12;
+
+-- A new take on the same event must not inherit the historical receipt.
+SELECT public.mark_dose_taken(id) FROM legacy_cases WHERE op = 'undo';
+SELECT is(count(*), 4::bigint, 'retakes apply only the new automatic decrement')
+FROM legacy_cases c JOIN public.med_regimens r USING (id)
+WHERE c.op = 'undo' AND (r.inventory->>'current_amount')::numeric =
+  (CASE WHEN c.moved THEN 12 ELSE 10 END) - (CASE WHEN c.auto_now THEN 2 ELSE 0 END);
+
+SELECT public.undo_dose_intake(id) FROM legacy_cases WHERE op = 'undo';
+SELECT is(count(*), 4::bigint, 'undo restores only the new take')
+FROM legacy_cases c JOIN public.med_regimens r USING (id)
+WHERE c.op = 'undo' AND (r.inventory->>'current_amount')::numeric = CASE WHEN c.moved THEN 12 ELSE 10 END;
 
 SELECT * FROM finish();
 ROLLBACK;

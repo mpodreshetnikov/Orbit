@@ -25,7 +25,7 @@ BEGIN
     RAISE EXCEPTION 'Not authenticated';
   END IF;
 
-  SELECT e.id, e.regimen_id, e.status, e.planned_intake
+  SELECT e.id, e.inventory_intake_id, e.regimen_id, e.status, e.planned_intake
   INTO v_event
   FROM public.med_dose_events e
   WHERE e.id = p_dose_event_id
@@ -46,7 +46,8 @@ BEGIN
     IF v_new_amount <> v_old_amount THEN
       PERFORM 1 FROM public.med_regimens r WHERE r.id = v_event.regimen_id FOR UPDATE;
 
-      -- Outstanding stock attributed to this event on the ledger (T-260901-pou).
+      -- NULL never matches legacy receipts. Those edits must also skip the
+      -- new decrement below, even when automatic tracking is now enabled.
       SELECT COALESCE(
                SUM(
                  CASE t.type
@@ -62,6 +63,7 @@ BEGIN
                  SELECT t.unit
                  FROM public.med_inventory_transactions t
                  WHERE t.event_id = p_dose_event_id
+                   AND t.inventory_intake_id = v_event.inventory_intake_id
                    AND t.type = 'decrement'
                  ORDER BY t.created_at DESC
                  LIMIT 1
@@ -70,11 +72,12 @@ BEGIN
              )
       INTO v_moved, v_unit
       FROM public.med_inventory_transactions t
-      WHERE t.event_id = p_dose_event_id;
+      WHERE t.event_id = p_dose_event_id
+        AND t.inventory_intake_id = v_event.inventory_intake_id;
 
       IF v_moved > 0 THEN
-        INSERT INTO public.med_inventory_transactions (regimen_id, event_id, type, amount, unit, note)
-        VALUES (v_event.regimen_id, p_dose_event_id, 'correction', v_moved, v_unit, 'Edit amount taken');
+        INSERT INTO public.med_inventory_transactions (regimen_id, event_id, inventory_intake_id, type, amount, unit, note)
+        VALUES (v_event.regimen_id, p_dose_event_id, v_event.inventory_intake_id, 'correction', v_moved, v_unit, 'Edit amount taken');
 
         UPDATE public.med_regimens
         SET inventory = jsonb_set(
@@ -109,15 +112,17 @@ BEGIN
           ),
           updated_at = now()
       WHERE id = v_event.regimen_id
+        AND v_event.inventory_intake_id IS NOT NULL
         AND inventory IS NOT NULL
         AND (inventory->>'enabled')::boolean IS TRUE
         AND (inventory->>'auto_decrement_on_taken')::boolean IS TRUE;
 
       IF FOUND THEN
-        INSERT INTO public.med_inventory_transactions (regimen_id, event_id, type, amount, unit, note)
+        INSERT INTO public.med_inventory_transactions (regimen_id, event_id, inventory_intake_id, type, amount, unit, note)
         VALUES (
           v_event.regimen_id,
           p_dose_event_id,
+          v_event.inventory_intake_id,
           'decrement',
           v_new_amount,
           v_unit,

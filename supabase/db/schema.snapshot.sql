@@ -328,7 +328,8 @@ CREATE TABLE "public"."med_dose_events" (
     "note" "text",
     "created_at" timestamp with time zone DEFAULT "now"() NOT NULL,
     "updated_at" timestamp with time zone DEFAULT "now"() NOT NULL,
-    "deleted_at" timestamp with time zone
+    "deleted_at" timestamp with time zone,
+    "inventory_intake_id" "uuid"
 );
 
 
@@ -344,7 +345,8 @@ CREATE TABLE "public"."med_inventory_transactions" (
     "amount" numeric NOT NULL,
     "unit" "text" NOT NULL,
     "note" "text",
-    "created_at" timestamp with time zone DEFAULT "now"() NOT NULL
+    "created_at" timestamp with time zone DEFAULT "now"() NOT NULL,
+    "inventory_intake_id" "uuid"
 );
 
 

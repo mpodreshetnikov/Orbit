@@ -15,6 +15,7 @@ SET search_path = public, pg_temp
 AS $$
 DECLARE
   v_event record;
+  v_intake_id uuid := gen_random_uuid();
   v_amount numeric;
   v_unit text;
 BEGIN
@@ -52,7 +53,9 @@ BEGIN
   PERFORM 1 FROM public.med_regimens r WHERE r.id = v_event.regimen_id FOR UPDATE;
 
   UPDATE public.med_dose_events
+  -- A retake starts a new ledger scope even when no stock moves.
   SET status = 'taken',
+      inventory_intake_id = v_intake_id,
       taken_at = COALESCE(p_taken_at, actual_at, now()),
       note = NULLIF(trim(p_note), ''),
       updated_at = now()
@@ -89,8 +92,8 @@ BEGIN
     AND (inventory->>'auto_decrement_on_taken')::boolean IS TRUE;
 
   IF FOUND THEN
-    INSERT INTO public.med_inventory_transactions (regimen_id, event_id, type, amount, unit, note)
-    VALUES (v_event.regimen_id, p_dose_event_id, 'decrement', v_amount, v_unit, NULLIF(trim(p_note), ''));
+    INSERT INTO public.med_inventory_transactions (regimen_id, event_id, inventory_intake_id, type, amount, unit, note)
+    VALUES (v_event.regimen_id, p_dose_event_id, v_intake_id, 'decrement', v_amount, v_unit, NULLIF(trim(p_note), ''));
   END IF;
 END;
 $$;
