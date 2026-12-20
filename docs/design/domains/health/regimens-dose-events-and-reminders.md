@@ -74,6 +74,12 @@ Reasoning and the rejected alternatives: `ADR-260907-cvj` in the task registry.
 - Cron jobs invoke generation and notification pipelines.
 - Event generation is horizon-based and idempotent-oriented.
 - User actions (`taken`, `skipped`, `undo`) update both event state and inventory transactions.
+- Each new take gets a fresh `inventory_intake_id`, including a retake on the same event.
+  Skip, undo and amount edits reverse only the outstanding movements for that intake in
+  `med_inventory_transactions`. The current automatic setting controls new deductions only.
+- Older intakes lack this identifier. Their decrement rows could be receipts for doses that
+  never reduced stock. Corrections still update the dose, leaving stock and the ledger untouched.
+  If stock did move, reconcile it manually. No historical setting is inferred or backfilled.
 
 ### Health-specific edge cases and failure recovery patterns
 
