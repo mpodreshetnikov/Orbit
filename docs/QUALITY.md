@@ -265,7 +265,7 @@ Missing evidence blocks execution.
 **Autonomous merge.** Lead merges backward-compatible product changes in any domain, including UI,
 when they do not expand Lead's authority and the other four conditions hold. Domain, size and Spec
 requirements alone do not trigger merge approval. All applicable gates still apply, including
-human authorship, participant Spec approval and UI evidence.
+human authorship, assignment, the [D7 readiness check](process-control.md#d7--task-readiness) and UI evidence.
 
 **Maxim's approval.** Breaking changes and any expansion of Lead's authority require the same
 approval, even if the expansion is backward compatible. Verify conditions 1, 2, 3 and 5 first.
@@ -277,7 +277,7 @@ reply to that request counts. Task ownership grants no approval authority. Bind 
 both SHAs and Telegram message IDs. Reject forwards, agent messages, generic consent and revoked or
 reused decisions. A rejection stops the attempt. Resume a pending request only on Maxim's reply.
 A changed head or base invalidates the request and consent.
-Reclassify before requesting fresh approval. No separate approval PR. Spec approval remains independent.
+Reclassify before requesting fresh approval. No separate approval PR. The task-file Spec check remains independent.
 
 **Execution.** Serialize per PR. Immediately before merging, re-read open, ready state, protected
 base and head, checks, unresolved threads and review. Revalidate all five conditions, including any

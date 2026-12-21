@@ -66,14 +66,15 @@ Use these four checks to prepare the decision. A merge still requires all five D
 
 ## What to do instead of waiting
 
-Waiting is not a step. When the bar is met, take the decision above. When it comes out as "hand it
-over", close the loop with the user in one message and stop:
+Return routine results to Lead. Follow `docs/tasks/README.md` in the linked registry,
+[Delegation and continuation](../../../docs/tasks/README.md#delegation-and-continuation).
+Give short context, acceptance criteria, evidence and a deadline. Record the executor's
+ACK, first action and ETA. On timeout reconcile the session, claim and revisions before
+any replacement. Lead rechecks WIP and duplicates when filling a free slot. Never send
+routine questions or reminders to the owner. Workers never self-merge.
 
-- **Say what is done**, in one or two lines: the pull request link, CI, review state.
-- **Name the next step as an instruction to them**, concretely and singly — for example,
-  "reply here if you want another review round". Not "waiting on review"; a person cannot act on that.
-- **Say what you will do when they answer**, so the answer is one word rather than a new briefing.
-- **Then end the turn.** No check-in, no re-read "to be sure", no message that reports no change.
+When the protected policy requires a human decision, name the exact outstanding action
+and what follows the reply. Never repeat a pending D10 request. End the turn.
 
 That message reaches somebody who has not been watching this session and is running others beside
 it, so it names the task it belongs to rather than assuming they remember. State: the pull request

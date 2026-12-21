@@ -133,14 +133,12 @@ owner: ${maxim}
     expect(result.code).toBe("no-spec");
   });
 
-  it("refuses complex task with no second-participant approve", () => {
-    const result = evaluateCodeGate({
-      taskText: complexTask,
-      ownerEmail: maxim,
-      approvals: [{ login: "mpodreshetnikov" }],
+  it("refuses an assignment that disagrees with the task", () => {
+    expect(evaluateCodeGate({ taskText: complexTask, ownerEmail: "workupnow@yandex.ru" })).toEqual({
+      ok: false,
+      code: "foreign-task",
+      message: "spec-approve: REFUSED. Assignment does not match the task owner.",
     });
-    expect(result.ok).toBe(false);
-    expect(result.code).toBe("no-second-approve");
   });
 
   it("refuses when the actor is not the owner (foreign task)", () => {
@@ -148,7 +146,6 @@ owner: ${maxim}
       taskText: complexTask,
       ownerEmail: maxim,
       actorEmail: "alice@example.com",
-      approvals: [{ login: "Kot-kAkos" }],
     });
     expect(result.ok).toBe(false);
     expect(["foreign-task", "not-self"]).toContain(result.code);
@@ -159,26 +156,24 @@ owner: ${maxim}
       taskText: complexTask,
       ownerEmail: maxim,
       isAgentExecutor: true,
-      approvals: [{ login: "Kot-kAkos" }],
     });
     expect(result.ok).toBe(false);
     expect(result.code).toBe("agent-executor");
   });
 
-  it("passes when the other participant approved a complex task with a Spec", () => {
+  it("accepts a complex task with a Spec alone", () => {
     expect(isComplexTask({ depth: "execplan", tags: ["needs-spec"] }, "")).toBe(true);
     expect(hasSpecSection(complexTask)).toBe(true);
     const result = evaluateCodeGate({
       taskText: complexTask,
       ownerEmail: maxim,
       actorEmail: maxim,
-      approvals: [{ login: "Kot-kAkos" }],
     });
     expect(result.ok).toBe(true);
-    expect(result.code).toBe("approved");
+    expect(result.code).toBe("spec-present");
   });
 
-  it("does not require second approve on a simple task", () => {
+  it("retains the simple task path", () => {
     const result = evaluateCodeGate({
       taskText: `---
 id: T-2
