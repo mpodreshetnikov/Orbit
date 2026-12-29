@@ -119,6 +119,9 @@ BEGIN;
 \i functions/money_get_spending_report.sql
 \i functions/money_list_line_item_discrepancies.sql
 
+-- Time
+\i functions/time_access.sql
+
 -- Cron entry point functions
 \i functions/run_med_event_generation_for_all_users.sql
 \i functions/run_money_fx_sync_http.sql

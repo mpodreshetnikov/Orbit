@@ -48,6 +48,9 @@ BEGIN;
 \i triggers/audit_money_line_items_edits.sql
 \i triggers/update_money_category_rules_updated_at.sql
 
+-- Time
+\i triggers/time_access.sql
+
 -- ============================================================================
 -- Checkup triggers
 -- ============================================================================

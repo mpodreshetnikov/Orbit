@@ -1009,6 +1009,228 @@ CREATE TABLE "public"."record_observations" (
 
 
 --
+-- Name: time_agent_grants; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE "public"."time_agent_grants" (
+    "grant_id" "uuid" NOT NULL,
+    "workspace_id" "uuid" NOT NULL,
+    "agent_member_id" "uuid" NOT NULL,
+    "sponsor_member_id" "uuid" NOT NULL,
+    "scopes" "text"[] NOT NULL,
+    "registered_by_member_id" "uuid" NOT NULL,
+    "created_at" timestamp with time zone DEFAULT "now"() NOT NULL,
+    "revoked_at" timestamp with time zone,
+    "revoked_by_member_id" "uuid",
+    "revoke_reason" "text"
+);
+
+
+--
+-- Name: time_audit_events; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE "public"."time_audit_events" (
+    "id" "uuid" DEFAULT "gen_random_uuid"() NOT NULL,
+    "workspace_id" "uuid" NOT NULL,
+    "occurred_at" timestamp with time zone DEFAULT "now"() NOT NULL,
+    "actor_member_id" "uuid",
+    "actor_kind" "text" NOT NULL,
+    "via" "text" NOT NULL,
+    "action" "text" NOT NULL,
+    "target_type" "text" NOT NULL,
+    "target_id" "uuid",
+    "before" "jsonb",
+    "after" "jsonb",
+    "draft_id" "uuid",
+    "request_id" "uuid" DEFAULT "gen_random_uuid"() NOT NULL,
+    CONSTRAINT "time_audit_events_actor_kind_check" CHECK (("actor_kind" = ANY (ARRAY['human'::"text", 'agent'::"text", 'system'::"text"]))),
+    CONSTRAINT "time_audit_events_via_check" CHECK (("via" = ANY (ARRAY['web'::"text", 'mcp'::"text", 'system'::"text", 'calendar_sync'::"text", 'migration'::"text", 'allowlist_sync'::"text", 'db'::"text"])))
+);
+
+
+--
+-- Name: time_member_settings; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE "public"."time_member_settings" (
+    "member_id" "uuid" NOT NULL,
+    "workspace_id" "uuid" NOT NULL,
+    "time_zone" "text",
+    "closed_on_top" boolean DEFAULT false NOT NULL,
+    "show_time_tracking" boolean DEFAULT true NOT NULL,
+    "default_team_id" "uuid",
+    "prefs" "jsonb" DEFAULT '{}'::"jsonb" NOT NULL,
+    "created_at" timestamp with time zone DEFAULT "now"() NOT NULL,
+    "updated_at" timestamp with time zone DEFAULT "now"() NOT NULL,
+    "created_by" "uuid",
+    "updated_by" "uuid",
+    "revision" integer DEFAULT 1 NOT NULL,
+    CONSTRAINT "time_member_settings_prefs_check" CHECK (("jsonb_typeof"("prefs") = 'object'::"text"))
+);
+
+
+--
+-- Name: time_members; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE "public"."time_members" (
+    "id" "uuid" DEFAULT "gen_random_uuid"() NOT NULL,
+    "workspace_id" "uuid" NOT NULL,
+    "kind" "text" DEFAULT 'human'::"text" NOT NULL,
+    "role" "text" DEFAULT 'member'::"text" NOT NULL,
+    "status" "text" DEFAULT 'active'::"text" NOT NULL,
+    "deactivated_at" timestamp with time zone,
+    "deactivated_by" "uuid",
+    "deactivation_reason" "text",
+    "display_name" "text" NOT NULL,
+    "handle" "text" NOT NULL,
+    "avatar_url" "text",
+    "origin" "text" DEFAULT 'manual'::"text" NOT NULL,
+    "email" "text",
+    "auth_user_id" "uuid",
+    "person_id" "uuid",
+    "agent_client_id" "text",
+    "sponsor_member_id" "uuid",
+    "created_at" timestamp with time zone DEFAULT "now"() NOT NULL,
+    "updated_at" timestamp with time zone DEFAULT "now"() NOT NULL,
+    "created_by" "uuid",
+    "updated_by" "uuid",
+    "revision" integer DEFAULT 1 NOT NULL,
+    CONSTRAINT "time_members_check" CHECK ((("kind" = 'agent'::"text") = ("role" = 'agent'::"text"))),
+    CONSTRAINT "time_members_check1" CHECK ((("kind" = 'agent'::"text") = ("origin" = 'agent'::"text"))),
+    CONSTRAINT "time_members_check2" CHECK (
+CASE "kind"
+    WHEN 'human'::"text" THEN (("email" IS NOT NULL) AND ("agent_client_id" IS NULL) AND ("sponsor_member_id" IS NULL))
+    ELSE (("email" IS NULL) AND ("auth_user_id" IS NULL) AND ("person_id" IS NULL) AND ("agent_client_id" IS NOT NULL) AND ("sponsor_member_id" IS NOT NULL))
+END),
+    CONSTRAINT "time_members_display_name_check" CHECK (("btrim"("display_name") <> ''::"text")),
+    CONSTRAINT "time_members_email_check" CHECK ((("email" = "lower"("btrim"("email"))) AND ("email" <> ''::"text"))),
+    CONSTRAINT "time_members_handle_check" CHECK (("handle" ~ '^[a-z0-9._-]{2,32}$'::"text")),
+    CONSTRAINT "time_members_kind_check" CHECK (("kind" = ANY (ARRAY['human'::"text", 'agent'::"text"]))),
+    CONSTRAINT "time_members_origin_check" CHECK (("origin" = ANY (ARRAY['manual'::"text", 'invitation'::"text", 'agent'::"text", 'migration'::"text"]))),
+    CONSTRAINT "time_members_role_check" CHECK (("role" = ANY (ARRAY['owner'::"text", 'admin'::"text", 'member'::"text", 'guest'::"text", 'agent'::"text"]))),
+    CONSTRAINT "time_members_status_check" CHECK (("status" = ANY (ARRAY['active'::"text", 'deactivated'::"text"])))
+);
+
+
+--
+-- Name: time_team_key_history; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE "public"."time_team_key_history" (
+    "workspace_id" "uuid" NOT NULL,
+    "key" "text" NOT NULL,
+    "team_id" "uuid" NOT NULL,
+    "active_from" timestamp with time zone DEFAULT "now"() NOT NULL,
+    "retired_at" timestamp with time zone,
+    CONSTRAINT "time_team_key_history_key_check" CHECK ((("key" ~ '^[A-Z]{2,5}$'::"text") AND ("key" <> ALL (ARRAY['ADR'::"text", 'PRJ'::"text", 'INI'::"text"]))))
+);
+
+
+--
+-- Name: time_team_members; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE "public"."time_team_members" (
+    "team_id" "uuid" NOT NULL,
+    "member_id" "uuid" NOT NULL,
+    "workspace_id" "uuid" NOT NULL,
+    "team_role" "text" DEFAULT 'member'::"text" NOT NULL,
+    "joined_via" "text" DEFAULT 'added'::"text" NOT NULL,
+    "created_at" timestamp with time zone DEFAULT "now"() NOT NULL,
+    "updated_at" timestamp with time zone DEFAULT "now"() NOT NULL,
+    "created_by" "uuid",
+    "updated_by" "uuid",
+    "revision" integer DEFAULT 1 NOT NULL,
+    CONSTRAINT "time_team_members_joined_via_check" CHECK (("joined_via" = ANY (ARRAY['auto'::"text", 'self'::"text", 'added'::"text", 'invitation'::"text", 'break_glass'::"text"]))),
+    CONSTRAINT "time_team_members_team_role_check" CHECK (("team_role" = ANY (ARRAY['team_admin'::"text", 'member'::"text"])))
+);
+
+
+--
+-- Name: time_teams; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE "public"."time_teams" (
+    "id" "uuid" DEFAULT "gen_random_uuid"() NOT NULL,
+    "workspace_id" "uuid" NOT NULL,
+    "key" "text" NOT NULL,
+    "name" "text" NOT NULL,
+    "description" "text",
+    "icon" "text",
+    "color_index" smallint DEFAULT 0 NOT NULL,
+    "is_private" boolean DEFAULT false NOT NULL,
+    "parent_team_id" "uuid",
+    "sort_order" integer DEFAULT 0 NOT NULL,
+    "archived_at" timestamp with time zone,
+    "next_task_number" integer DEFAULT 1 NOT NULL,
+    "estimate_unit" "text" DEFAULT 'minutes'::"text" NOT NULL,
+    "subtask_max_depth" smallint DEFAULT 1 NOT NULL,
+    "subtask_close_policy" "text" DEFAULT 'ask'::"text" NOT NULL,
+    "auto_complete_parent" boolean DEFAULT false NOT NULL,
+    "auto_start_on_timer" boolean DEFAULT true NOT NULL,
+    "auto_archive_after_days" integer,
+    "triage_enabled" boolean DEFAULT false NOT NULL,
+    "time_zone" "text",
+    "created_at" timestamp with time zone DEFAULT "now"() NOT NULL,
+    "updated_at" timestamp with time zone DEFAULT "now"() NOT NULL,
+    "created_by" "uuid",
+    "updated_by" "uuid",
+    "revision" integer DEFAULT 1 NOT NULL,
+    CONSTRAINT "time_teams_auto_archive_after_days_check" CHECK (("auto_archive_after_days" > 0)),
+    CONSTRAINT "time_teams_color_index_check" CHECK ((("color_index" >= 0) AND ("color_index" <= 4))),
+    CONSTRAINT "time_teams_estimate_unit_check" CHECK (("estimate_unit" = ANY (ARRAY['minutes'::"text", 'points_linear'::"text", 'points_fibonacci'::"text", 'points_tshirt'::"text"]))),
+    CONSTRAINT "time_teams_key_check" CHECK ((("key" ~ '^[A-Z]{2,5}$'::"text") AND ("key" <> ALL (ARRAY['ADR'::"text", 'PRJ'::"text", 'INI'::"text"])))),
+    CONSTRAINT "time_teams_name_check" CHECK (("btrim"("name") <> ''::"text")),
+    CONSTRAINT "time_teams_next_task_number_check" CHECK (("next_task_number" >= 1)),
+    CONSTRAINT "time_teams_subtask_close_policy_check" CHECK (("subtask_close_policy" = ANY (ARRAY['ask'::"text", 'cascade'::"text", 'none'::"text"]))),
+    CONSTRAINT "time_teams_subtask_max_depth_check" CHECK ((("subtask_max_depth" >= 1) AND ("subtask_max_depth" <= 8)))
+);
+
+
+--
+-- Name: time_workspaces; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE "public"."time_workspaces" (
+    "id" "uuid" DEFAULT "gen_random_uuid"() NOT NULL,
+    "slug" "text" NOT NULL,
+    "name" "text" NOT NULL,
+    "description" "text",
+    "color_index" smallint DEFAULT 0 NOT NULL,
+    "icon" "text",
+    "mode" "text" DEFAULT 'family'::"text" NOT NULL,
+    "time_zone" "text" DEFAULT 'UTC'::"text" NOT NULL,
+    "default_locale" "text" DEFAULT 'ru'::"text" NOT NULL,
+    "week_start" smallint DEFAULT 1 NOT NULL,
+    "invitations_enabled" boolean DEFAULT false NOT NULL,
+    "invite_policy" "text" DEFAULT 'admins'::"text" NOT NULL,
+    "team_creation_policy" "text" DEFAULT 'admins'::"text" NOT NULL,
+    "guest_access_enabled" boolean DEFAULT false NOT NULL,
+    "auto_join_all_teams" boolean DEFAULT true NOT NULL,
+    "member_time_visibility" "text" DEFAULT 'everyone'::"text" NOT NULL,
+    "default_team_id" "uuid",
+    "deleted_at" timestamp with time zone,
+    "created_at" timestamp with time zone DEFAULT "now"() NOT NULL,
+    "updated_at" timestamp with time zone DEFAULT "now"() NOT NULL,
+    "created_by" "uuid",
+    "updated_by" "uuid",
+    "revision" integer DEFAULT 1 NOT NULL,
+    CONSTRAINT "time_workspaces_check" CHECK ((("mode" <> 'family'::"text") OR ((NOT "invitations_enabled") AND (NOT "guest_access_enabled") AND "auto_join_all_teams" AND ("invite_policy" = 'admins'::"text") AND ("team_creation_policy" = 'admins'::"text")))),
+    CONSTRAINT "time_workspaces_color_index_check" CHECK ((("color_index" >= 0) AND ("color_index" <= 4))),
+    CONSTRAINT "time_workspaces_default_locale_check" CHECK (("default_locale" = ANY (ARRAY['ru'::"text", 'en'::"text"]))),
+    CONSTRAINT "time_workspaces_invite_policy_check" CHECK (("invite_policy" = ANY (ARRAY['admins'::"text", 'members'::"text"]))),
+    CONSTRAINT "time_workspaces_member_time_visibility_check" CHECK (("member_time_visibility" = ANY (ARRAY['everyone'::"text", 'self_and_admins'::"text"]))),
+    CONSTRAINT "time_workspaces_mode_check" CHECK (("mode" = ANY (ARRAY['family'::"text", 'organization'::"text"]))),
+    CONSTRAINT "time_workspaces_name_check" CHECK (("btrim"("name") <> ''::"text")),
+    CONSTRAINT "time_workspaces_slug_check" CHECK (("slug" ~ '^[a-z0-9-]{3,40}$'::"text")),
+    CONSTRAINT "time_workspaces_team_creation_policy_check" CHECK (("team_creation_policy" = ANY (ARRAY['admins'::"text", 'members'::"text"]))),
+    CONSTRAINT "time_workspaces_week_start_check" CHECK (("week_start" = 1))
+);
+
+
+--
 -- Name: user_preferences; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -1578,6 +1800,142 @@ ALTER TABLE ONLY "public"."record_findings"
 
 ALTER TABLE ONLY "public"."record_observations"
     ADD CONSTRAINT "record_observations_pkey" PRIMARY KEY ("id");
+
+
+--
+-- Name: time_agent_grants time_agent_grants_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_agent_grants"
+    ADD CONSTRAINT "time_agent_grants_pkey" PRIMARY KEY ("grant_id");
+
+
+--
+-- Name: time_audit_events time_audit_events_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_audit_events"
+    ADD CONSTRAINT "time_audit_events_pkey" PRIMARY KEY ("id");
+
+
+--
+-- Name: time_member_settings time_member_settings_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_member_settings"
+    ADD CONSTRAINT "time_member_settings_pkey" PRIMARY KEY ("member_id");
+
+
+--
+-- Name: time_members time_members_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_members"
+    ADD CONSTRAINT "time_members_pkey" PRIMARY KEY ("id");
+
+
+--
+-- Name: time_members time_members_workspace_id_agent_client_id_sponsor_member_id_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_members"
+    ADD CONSTRAINT "time_members_workspace_id_agent_client_id_sponsor_member_id_key" UNIQUE ("workspace_id", "agent_client_id", "sponsor_member_id");
+
+
+--
+-- Name: time_members time_members_workspace_id_auth_user_id_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_members"
+    ADD CONSTRAINT "time_members_workspace_id_auth_user_id_key" UNIQUE ("workspace_id", "auth_user_id");
+
+
+--
+-- Name: time_members time_members_workspace_id_email_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_members"
+    ADD CONSTRAINT "time_members_workspace_id_email_key" UNIQUE ("workspace_id", "email");
+
+
+--
+-- Name: time_members time_members_workspace_id_handle_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_members"
+    ADD CONSTRAINT "time_members_workspace_id_handle_key" UNIQUE ("workspace_id", "handle");
+
+
+--
+-- Name: time_members time_members_workspace_id_id_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_members"
+    ADD CONSTRAINT "time_members_workspace_id_id_key" UNIQUE ("workspace_id", "id");
+
+
+--
+-- Name: time_members time_members_workspace_id_person_id_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_members"
+    ADD CONSTRAINT "time_members_workspace_id_person_id_key" UNIQUE ("workspace_id", "person_id");
+
+
+--
+-- Name: time_team_key_history time_team_key_history_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_team_key_history"
+    ADD CONSTRAINT "time_team_key_history_pkey" PRIMARY KEY ("workspace_id", "key");
+
+
+--
+-- Name: time_team_members time_team_members_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_team_members"
+    ADD CONSTRAINT "time_team_members_pkey" PRIMARY KEY ("team_id", "member_id");
+
+
+--
+-- Name: time_teams time_teams_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_teams"
+    ADD CONSTRAINT "time_teams_pkey" PRIMARY KEY ("id");
+
+
+--
+-- Name: time_teams time_teams_workspace_id_id_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_teams"
+    ADD CONSTRAINT "time_teams_workspace_id_id_key" UNIQUE ("workspace_id", "id");
+
+
+--
+-- Name: time_teams time_teams_workspace_id_key_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_teams"
+    ADD CONSTRAINT "time_teams_workspace_id_key_key" UNIQUE ("workspace_id", "key");
+
+
+--
+-- Name: time_workspaces time_workspaces_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_workspaces"
+    ADD CONSTRAINT "time_workspaces_pkey" PRIMARY KEY ("id");
+
+
+--
+-- Name: time_workspaces time_workspaces_slug_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_workspaces"
+    ADD CONSTRAINT "time_workspaces_slug_key" UNIQUE ("slug");
 
 
 --
@@ -2583,6 +2941,41 @@ CREATE INDEX "idx_record_observations_record_id" ON "public"."record_observation
 
 
 --
+-- Name: time_audit_events_by_workspace; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX "time_audit_events_by_workspace" ON "public"."time_audit_events" USING "btree" ("workspace_id", "occurred_at" DESC);
+
+
+--
+-- Name: time_current_team_key; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX "time_current_team_key" ON "public"."time_team_key_history" USING "btree" ("team_id") WHERE ("retired_at" IS NULL);
+
+
+--
+-- Name: time_members_by_user; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX "time_members_by_user" ON "public"."time_members" USING "btree" ("auth_user_id") WHERE ("auth_user_id" IS NOT NULL);
+
+
+--
+-- Name: time_one_family; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX "time_one_family" ON "public"."time_workspaces" USING "btree" ("mode") WHERE (("mode" = 'family'::"text") AND ("deleted_at" IS NULL));
+
+
+--
+-- Name: time_team_members_by_member; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX "time_team_members_by_member" ON "public"."time_team_members" USING "btree" ("member_id", "team_id");
+
+
+--
 -- Name: money_line_items audit_money_line_items_edits; Type: TRIGGER; Schema: public; Owner: -
 --
 --
@@ -2617,6 +3010,42 @@ CREATE INDEX "idx_record_observations_record_id" ON "public"."record_observation
 --
 --
 -- Name: money_transfer_self_aliases set_money_transfer_self_aliases_normalized_alias; Type: TRIGGER; Schema: public; Owner: -
+--
+--
+-- Name: time_audit_events time_audit_append_only; Type: TRIGGER; Schema: public; Owner: -
+--
+--
+-- Name: time_members time_check_member; Type: TRIGGER; Schema: public; Owner: -
+--
+--
+-- Name: time_member_settings time_check_member_zone; Type: TRIGGER; Schema: public; Owner: -
+--
+--
+-- Name: time_teams time_check_team; Type: TRIGGER; Schema: public; Owner: -
+--
+--
+-- Name: time_teams time_check_team_zone; Type: TRIGGER; Schema: public; Owner: -
+--
+--
+-- Name: time_workspaces time_check_workspace_mode; Type: TRIGGER; Schema: public; Owner: -
+--
+--
+-- Name: time_workspaces time_check_workspace_zone; Type: TRIGGER; Schema: public; Owner: -
+--
+--
+-- Name: time_members time_member_revision; Type: TRIGGER; Schema: public; Owner: -
+--
+--
+-- Name: time_member_settings time_settings_revision; Type: TRIGGER; Schema: public; Owner: -
+--
+--
+-- Name: time_team_members time_team_member_revision; Type: TRIGGER; Schema: public; Owner: -
+--
+--
+-- Name: time_teams time_team_revision; Type: TRIGGER; Schema: public; Owner: -
+--
+--
+-- Name: time_workspaces time_workspace_revision; Type: TRIGGER; Schema: public; Owner: -
 --
 --
 -- Name: body_site_catalog update_body_site_catalog_updated_at; Type: TRIGGER; Schema: public; Owner: -
@@ -3383,6 +3812,246 @@ ALTER TABLE ONLY "public"."record_observations"
 
 ALTER TABLE ONLY "public"."record_observations"
     ADD CONSTRAINT "record_observations_record_id_fkey" FOREIGN KEY ("record_id") REFERENCES "public"."medical_records"("id") ON DELETE CASCADE;
+
+
+--
+-- Name: time_agent_grants time_agent_grants_grant_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_agent_grants"
+    ADD CONSTRAINT "time_agent_grants_grant_id_fkey" FOREIGN KEY ("grant_id") REFERENCES "public"."mcp_oauth_grants"("id") ON DELETE CASCADE;
+
+
+--
+-- Name: time_agent_grants time_agent_grants_workspace_id_agent_member_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_agent_grants"
+    ADD CONSTRAINT "time_agent_grants_workspace_id_agent_member_id_fkey" FOREIGN KEY ("workspace_id", "agent_member_id") REFERENCES "public"."time_members"("workspace_id", "id");
+
+
+--
+-- Name: time_agent_grants time_agent_grants_workspace_id_registered_by_member_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_agent_grants"
+    ADD CONSTRAINT "time_agent_grants_workspace_id_registered_by_member_id_fkey" FOREIGN KEY ("workspace_id", "registered_by_member_id") REFERENCES "public"."time_members"("workspace_id", "id");
+
+
+--
+-- Name: time_agent_grants time_agent_grants_workspace_id_revoked_by_member_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_agent_grants"
+    ADD CONSTRAINT "time_agent_grants_workspace_id_revoked_by_member_id_fkey" FOREIGN KEY ("workspace_id", "revoked_by_member_id") REFERENCES "public"."time_members"("workspace_id", "id");
+
+
+--
+-- Name: time_agent_grants time_agent_grants_workspace_id_sponsor_member_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_agent_grants"
+    ADD CONSTRAINT "time_agent_grants_workspace_id_sponsor_member_id_fkey" FOREIGN KEY ("workspace_id", "sponsor_member_id") REFERENCES "public"."time_members"("workspace_id", "id");
+
+
+--
+-- Name: time_audit_events time_audit_events_workspace_id_actor_member_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_audit_events"
+    ADD CONSTRAINT "time_audit_events_workspace_id_actor_member_id_fkey" FOREIGN KEY ("workspace_id", "actor_member_id") REFERENCES "public"."time_members"("workspace_id", "id");
+
+
+--
+-- Name: time_audit_events time_audit_events_workspace_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_audit_events"
+    ADD CONSTRAINT "time_audit_events_workspace_id_fkey" FOREIGN KEY ("workspace_id") REFERENCES "public"."time_workspaces"("id");
+
+
+--
+-- Name: time_member_settings time_member_settings_workspace_id_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_member_settings"
+    ADD CONSTRAINT "time_member_settings_workspace_id_created_by_fkey" FOREIGN KEY ("workspace_id", "created_by") REFERENCES "public"."time_members"("workspace_id", "id");
+
+
+--
+-- Name: time_member_settings time_member_settings_workspace_id_default_team_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_member_settings"
+    ADD CONSTRAINT "time_member_settings_workspace_id_default_team_id_fkey" FOREIGN KEY ("workspace_id", "default_team_id") REFERENCES "public"."time_teams"("workspace_id", "id");
+
+
+--
+-- Name: time_member_settings time_member_settings_workspace_id_member_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_member_settings"
+    ADD CONSTRAINT "time_member_settings_workspace_id_member_id_fkey" FOREIGN KEY ("workspace_id", "member_id") REFERENCES "public"."time_members"("workspace_id", "id");
+
+
+--
+-- Name: time_member_settings time_member_settings_workspace_id_updated_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_member_settings"
+    ADD CONSTRAINT "time_member_settings_workspace_id_updated_by_fkey" FOREIGN KEY ("workspace_id", "updated_by") REFERENCES "public"."time_members"("workspace_id", "id");
+
+
+--
+-- Name: time_members time_members_auth_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_members"
+    ADD CONSTRAINT "time_members_auth_user_id_fkey" FOREIGN KEY ("auth_user_id") REFERENCES "auth"."users"("id") ON DELETE SET NULL;
+
+
+--
+-- Name: time_members time_members_person_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_members"
+    ADD CONSTRAINT "time_members_person_id_fkey" FOREIGN KEY ("person_id") REFERENCES "public"."persons"("id") ON DELETE SET NULL;
+
+
+--
+-- Name: time_members time_members_workspace_id_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_members"
+    ADD CONSTRAINT "time_members_workspace_id_created_by_fkey" FOREIGN KEY ("workspace_id", "created_by") REFERENCES "public"."time_members"("workspace_id", "id");
+
+
+--
+-- Name: time_members time_members_workspace_id_deactivated_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_members"
+    ADD CONSTRAINT "time_members_workspace_id_deactivated_by_fkey" FOREIGN KEY ("workspace_id", "deactivated_by") REFERENCES "public"."time_members"("workspace_id", "id");
+
+
+--
+-- Name: time_members time_members_workspace_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_members"
+    ADD CONSTRAINT "time_members_workspace_id_fkey" FOREIGN KEY ("workspace_id") REFERENCES "public"."time_workspaces"("id");
+
+
+--
+-- Name: time_members time_members_workspace_id_sponsor_member_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_members"
+    ADD CONSTRAINT "time_members_workspace_id_sponsor_member_id_fkey" FOREIGN KEY ("workspace_id", "sponsor_member_id") REFERENCES "public"."time_members"("workspace_id", "id");
+
+
+--
+-- Name: time_members time_members_workspace_id_updated_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_members"
+    ADD CONSTRAINT "time_members_workspace_id_updated_by_fkey" FOREIGN KEY ("workspace_id", "updated_by") REFERENCES "public"."time_members"("workspace_id", "id");
+
+
+--
+-- Name: time_team_key_history time_team_key_history_workspace_id_team_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_team_key_history"
+    ADD CONSTRAINT "time_team_key_history_workspace_id_team_id_fkey" FOREIGN KEY ("workspace_id", "team_id") REFERENCES "public"."time_teams"("workspace_id", "id");
+
+
+--
+-- Name: time_team_members time_team_members_workspace_id_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_team_members"
+    ADD CONSTRAINT "time_team_members_workspace_id_created_by_fkey" FOREIGN KEY ("workspace_id", "created_by") REFERENCES "public"."time_members"("workspace_id", "id");
+
+
+--
+-- Name: time_team_members time_team_members_workspace_id_member_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_team_members"
+    ADD CONSTRAINT "time_team_members_workspace_id_member_id_fkey" FOREIGN KEY ("workspace_id", "member_id") REFERENCES "public"."time_members"("workspace_id", "id");
+
+
+--
+-- Name: time_team_members time_team_members_workspace_id_team_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_team_members"
+    ADD CONSTRAINT "time_team_members_workspace_id_team_id_fkey" FOREIGN KEY ("workspace_id", "team_id") REFERENCES "public"."time_teams"("workspace_id", "id");
+
+
+--
+-- Name: time_team_members time_team_members_workspace_id_updated_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_team_members"
+    ADD CONSTRAINT "time_team_members_workspace_id_updated_by_fkey" FOREIGN KEY ("workspace_id", "updated_by") REFERENCES "public"."time_members"("workspace_id", "id");
+
+
+--
+-- Name: time_teams time_teams_workspace_id_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_teams"
+    ADD CONSTRAINT "time_teams_workspace_id_created_by_fkey" FOREIGN KEY ("workspace_id", "created_by") REFERENCES "public"."time_members"("workspace_id", "id");
+
+
+--
+-- Name: time_teams time_teams_workspace_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_teams"
+    ADD CONSTRAINT "time_teams_workspace_id_fkey" FOREIGN KEY ("workspace_id") REFERENCES "public"."time_workspaces"("id");
+
+
+--
+-- Name: time_teams time_teams_workspace_id_parent_team_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_teams"
+    ADD CONSTRAINT "time_teams_workspace_id_parent_team_id_fkey" FOREIGN KEY ("workspace_id", "parent_team_id") REFERENCES "public"."time_teams"("workspace_id", "id");
+
+
+--
+-- Name: time_teams time_teams_workspace_id_updated_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_teams"
+    ADD CONSTRAINT "time_teams_workspace_id_updated_by_fkey" FOREIGN KEY ("workspace_id", "updated_by") REFERENCES "public"."time_members"("workspace_id", "id");
+
+
+--
+-- Name: time_workspaces time_workspaces_id_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_workspaces"
+    ADD CONSTRAINT "time_workspaces_id_created_by_fkey" FOREIGN KEY ("id", "created_by") REFERENCES "public"."time_members"("workspace_id", "id");
+
+
+--
+-- Name: time_workspaces time_workspaces_id_default_team_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_workspaces"
+    ADD CONSTRAINT "time_workspaces_id_default_team_id_fkey" FOREIGN KEY ("id", "default_team_id") REFERENCES "public"."time_teams"("workspace_id", "id");
+
+
+--
+-- Name: time_workspaces time_workspaces_id_updated_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_workspaces"
+    ADD CONSTRAINT "time_workspaces_id_updated_by_fkey" FOREIGN KEY ("id", "updated_by") REFERENCES "public"."time_members"("workspace_id", "id");
 
 
 --
