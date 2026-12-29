@@ -135,6 +135,7 @@ function useTimeUserId() {
       setUserId(session?.user.id ?? null);
     });
     return () => subscription.unsubscribe();
+    // Stryker disable next-line ArrayDeclaration: [] and one constant string both subscribe only on mount.
   }, []);
   return userId;
 }

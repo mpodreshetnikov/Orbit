@@ -1,5 +1,6 @@
 "use client";
 
+import React from "react";
 import { LanguageSync, TopNav } from "@/components/layout";
 
 export default function TimeLayout({ children }: { children: React.ReactNode }) {

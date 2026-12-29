@@ -1,164 +1,152 @@
 import React from "react";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { useUIStore } from "@/stores/ui-store";
 import { TopNav } from "./top-nav";
 
-const navMocks = vi.hoisted(() => ({
-  pathname: "/health",
-  section: "health" as "health" | "money" | "time",
-  selectedPersonId: "person-1" as string | null,
-}));
+const nav = vi.hoisted(() => ({ pathname: "/health", push: vi.fn(), refresh: vi.fn() }));
 
-vi.mock("next-intl", () => ({
-  useTranslations:
-    () =>
-    (key: string): string =>
-      key,
-}));
-
+vi.mock("next-intl", () => ({ useTranslations: () => (key: string) => key }));
 vi.mock("next/navigation", () => ({
-  usePathname: () => navMocks.pathname,
+  usePathname: () => nav.pathname,
+  useRouter: () => nav,
 }));
-
 vi.mock("next/link", () => ({
-  default: ({
-    href,
-    children,
-    ...props
-  }: {
-    href: string;
-    children: React.ReactNode;
-    [key: string]: unknown;
-  }) => (
-    <a href={href} {...props}>
-      {children}
-    </a>
-  ),
+  default: (props: React.ComponentProps<"a">) => <a {...props} />,
 }));
-
-vi.mock("@/components/ui/dropdown-menu", () => ({
-  DropdownMenu: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
-  DropdownMenuTrigger: ({ children }: { children: React.ReactNode }) => <>{children}</>,
-  DropdownMenuContent: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
-  DropdownMenuItem: ({
-    children,
-    onClick,
-    className,
-    asChild,
-  }: {
-    children: React.ReactNode;
-    onClick?: () => void;
-    className?: string;
-    asChild?: boolean;
-  }) =>
-    asChild ? (
-      <div className={className}>{children}</div>
-    ) : (
-      <button type="button" className={className} onClick={onClick}>
-        {children}
-      </button>
-    ),
-  DropdownMenuSub: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
-  DropdownMenuSubTrigger: ({
-    children,
-    className,
-  }: {
-    children: React.ReactNode;
-    className?: string;
-  }) => (
-    <button type="button" className={className}>
-      {children}
-    </button>
-  ),
-  DropdownMenuSubContent: ({ children }: { children: React.ReactNode }) => <div>{children}</div>,
-  DropdownMenuSeparator: () => <hr />,
+vi.mock("@/lib/supabase", () => ({
+  createClient: () => ({
+    auth: {
+      getUser: async () => ({ data: { user: { email: "alex@example.test" } } }),
+      onAuthStateChange: () => ({ data: { subscription: { unsubscribe: vi.fn() } } }),
+      signOut: async () => {},
+    },
+  }),
 }));
-
-vi.mock("@/stores/ui-store", () => ({
-  useUIStore: (selector: (state: { selectedPersonId: string | null }) => unknown) =>
-    selector({ selectedPersonId: navMocks.selectedPersonId }),
+vi.mock("@/hooks", () => ({
+  useCurrentUser: () => ({ data: { id: "user-1" } }),
+  usePersons: () => ({
+    data: [
+      { id: "person-1", auth_user_id: "user-1", name: "Alex", kind: "human" },
+      { id: "person-2", name: "Sam", kind: "human" },
+    ],
+  }),
 }));
-
-vi.mock("@/lib/app-section", () => ({
-  getAppSection: () => navMocks.section,
-}));
-
-vi.mock("./theme-toggle", () => ({
-  ThemeToggle: () => <div>theme-toggle</div>,
-}));
-
-vi.mock("./language-toggle", () => ({
-  LanguageToggle: () => <div>language-toggle</div>,
-}));
-
-vi.mock("./person-selector", () => ({
-  PersonSelector: () => <div>person-selector</div>,
-}));
-
-vi.mock("@/components/auth/user-menu", () => ({
-  UserMenu: () => <div>user-menu</div>,
-}));
-
 vi.mock("@/components/measurements/add-measurement-dialog", () => ({
-  AddMeasurementDialog: ({ open, personId }: { open: boolean; personId: string | null }) => (
-    <div
-      data-testid="add-measurement-dialog"
-      data-open={open ? "true" : "false"}
-      data-person-id={personId ?? ""}
-    />
+  AddMeasurementDialog: ({
+    open,
+    onOpenChange,
+    personId,
+  }: {
+    open: boolean;
+    onOpenChange: (open: boolean) => void;
+    personId: string | null;
+  }) => (
+    <dialog open={open} aria-label="Measurement" data-person-id={personId}>
+      <button onClick={() => onOpenChange(false)}>Close</button>
+    </dialog>
   ),
 }));
+
+async function show(pathname: string) {
+  nav.pathname = pathname;
+  const user = userEvent.setup();
+  const view = render(<TopNav />);
+  await waitFor(() => expect(screen.getByRole("button", { name: "nav.profile" })).toBeEnabled());
+  return { user, rerender: view.rerender };
+}
+
+function expectDestination(name: string, href: string) {
+  expect(screen.getByRole("menuitem", { name })).toHaveAttribute("href", href);
+}
 
 describe("TopNav", () => {
   beforeEach(() => {
-    navMocks.pathname = "/health";
-    navMocks.section = "health";
-    navMocks.selectedPersonId = "person-1";
+    vi.clearAllMocks();
+    useUIStore.getState().setSelectedPersonId("person-1");
   });
 
-  it("renders health quick actions and opens the measurement dialog", () => {
-    render(<TopNav />);
+  it("updates the selected person from the health menu", async () => {
+    const { user } = await show("/health/records");
+    await user.click(screen.getByRole("button", { name: "Alex" }));
+    await user.click(screen.getByRole("menuitem", { name: "Sam" }));
+    expect(useUIStore.getState().selectedPersonId).toBe("person-2");
+    expect(screen.getByRole("button", { name: "Sam" })).toBeVisible();
+  });
 
-    expect(screen.getByText("app.name")).toBeInTheDocument();
-    expect(screen.getAllByText("nav.health").length).toBeGreaterThan(0);
+  it("opens the health measurement dialog for the selected person and accepts dismissal", async () => {
+    useUIStore.getState().setSelectedPersonId("person-2");
+    const { user } = await show("/health/records");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "nav.quickCreate" }));
     expect(screen.queryByText("nav.medicalRecord")).not.toBeInTheDocument();
-    expect(screen.getByText("nav.measurement")).toBeInTheDocument();
-    expect(screen.getByText("nav.regularMedication")).toBeInTheDocument();
-    expect(screen.getByText("nav.oneTimeMedication")).toBeInTheDocument();
-
-    const measurementDialog = screen.getByTestId("add-measurement-dialog");
-    expect(measurementDialog).toHaveAttribute("data-open", "false");
-    expect(measurementDialog).toHaveAttribute("data-person-id", "person-1");
-
-    fireEvent.click(screen.getByRole("button", { name: "nav.measurement" }));
-    expect(screen.getByTestId("add-measurement-dialog")).toHaveAttribute("data-open", "true");
-  });
-
-  it("switches to Time without health or finance actions", () => {
-    navMocks.pathname = "/time";
-    navMocks.section = "time";
-    render(<TopNav />);
-
-    expect(screen.getByRole("button", { name: "nav.time" })).toBeVisible();
-    expect(screen.getByRole("link", { name: "nav.time" })).toHaveAttribute("href", "/time");
-    expect(screen.queryByText("person-selector")).not.toBeInTheDocument();
-    expect(screen.queryByText("nav.measurement")).not.toBeInTheDocument();
     expect(screen.queryByText("money.addTransaction")).not.toBeInTheDocument();
-    expect(screen.queryByTestId("add-measurement-dialog")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("menuitem", { name: "nav.measurement" }));
+    expect(screen.getByRole("dialog", { name: "Measurement" })).toHaveAttribute(
+      "data-person-id",
+      "person-2",
+    );
+    await user.click(screen.getByRole("button", { name: "Close" }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
-  it("renders money quick actions for money pages", () => {
-    navMocks.pathname = "/money/rules";
-    navMocks.section = "money";
+  it("keeps the two medication creation flows distinct in Health", async () => {
+    const { user } = await show("/health");
+    await user.click(screen.getByRole("button", { name: "nav.quickCreate" }));
+    await user.click(screen.getByRole("menuitem", { name: "nav.medication" }));
+    expectDestination("nav.regularMedication", "/health/medications/new?kind=regular");
+    expectDestination("nav.oneTimeMedication", "/health/medications/new?kind=one_time");
+  });
 
-    render(<TopNav />);
-
-    expect(screen.getAllByText("nav.money").length).toBeGreaterThan(0);
-    expect(screen.getByText("money.addTransaction")).toBeInTheDocument();
-    expect(screen.getByText("money.addAccount")).toBeInTheDocument();
-    expect(screen.getByText("money.addCategory")).toBeInTheDocument();
-    expect(screen.getByText("money.rules")).toBeInTheDocument();
+  it("offers Money creation routes and rules without medical actions", async () => {
+    const { user } = await show("/money/rules");
+    expect(screen.getByRole("button", { name: "nav.money" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Alex" })).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "nav.quickCreate" }));
+    expectDestination("money.addTransaction", "/money/transactions/new");
+    expectDestination("money.addAccount", "/money/accounts?new=1");
+    expectDestination("money.addCategory", "/money/categories?new=1");
+    expectDestination("money.rules", "/money/rules");
     expect(screen.queryByText("nav.measurement")).not.toBeInTheDocument();
-    expect(screen.queryByText("nav.regularMedication")).not.toBeInTheDocument();
+    expect(screen.queryByText("nav.medication")).not.toBeInTheDocument();
+  });
+
+  it("removes health controls and any open measurement dialog when entering Time", async () => {
+    const { user, rerender } = await show("/health");
+    await user.click(screen.getByRole("button", { name: "nav.quickCreate" }));
+    await user.click(screen.getByRole("menuitem", { name: "nav.measurement" }));
+    expect(screen.getByRole("dialog")).toBeVisible();
+    nav.pathname = "/time/teams";
+    rerender(<TopNav />);
+    expect(screen.getByRole("button", { name: "nav.time" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: "nav.quickCreate" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Alex" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("dialog", { hidden: true })).not.toBeInTheDocument();
+  });
+
+  it("preserves section switching and the home link from Time", async () => {
+    const { user } = await show("/time");
+    expect(screen.getByRole("link", { name: "app.name" })).toHaveAttribute("href", "/");
+    await user.click(screen.getByRole("button", { name: "nav.time" }));
+    expectDestination("nav.health", "/health");
+    expectDestination("nav.money", "/money");
+    expectDestination("nav.time", "/time");
+    expect(screen.getAllByRole("menuitem")).toHaveLength(3);
+  });
+
+  it("keeps global settings and profile sign-out usable from Time", async () => {
+    const { user } = await show("/time");
+    await user.click(screen.getByRole("button", { name: "nav.settings" }));
+    expect(screen.getByText("settings.theme")).toBeVisible();
+    expect(screen.getByText("settings.language")).toBeVisible();
+    expectDestination("settings.appSettings", "/settings");
+    await user.keyboard("{Escape}");
+    await user.click(screen.getByRole("button", { name: "nav.profile" }));
+    expect(screen.getByText("alex@example.test")).toBeVisible();
+    await user.click(screen.getByRole("menuitem", { name: "nav.logout" }));
+    await waitFor(() => expect(useUIStore.getState().selectedPersonId).toBeNull());
+    expect(nav.push).toHaveBeenCalledWith("/login");
+    expect(nav.refresh).toHaveBeenCalledOnce();
   });
 });

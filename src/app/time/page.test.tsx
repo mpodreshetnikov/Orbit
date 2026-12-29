@@ -1,16 +1,30 @@
 import React from "react";
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { NextIntlClientProvider } from "next-intl";
 import { describe, expect, it, vi } from "vitest";
 import messages from "@/messages/en.json";
+import TimeLayout from "./layout";
 import TimePage from "./page";
 
 const hooks = vi.hoisted(() => ({ useTimeWorkspace: vi.fn(), useTimeMutation: vi.fn() }));
 vi.mock("@/hooks/use-time-workspace", () => hooks);
+vi.mock("@/components/layout", () => ({
+  LanguageSync: () => null,
+  TopNav: () => <nav aria-label="Orbit" />,
+}));
 
-function show(role = "owner", overrides = {}) {
-  const me = { id: "m", role, status: "active", display_name: "Ana", handle: "ana", kind: "human" };
+const ana = { id: "m", status: "active", display_name: "Ana", handle: "ana", kind: "human" };
+const home = { id: "t", name: "Home", key: "HOME", color_index: 0 };
+const work = { id: "w2", name: "Work", key: "WORK", color_index: 1 };
+const links = [
+  { member_id: "m", team_id: "t" },
+  { member_id: "b", team_id: "w2" },
+  { member_id: "past", team_id: "t" },
+];
+
+function show(role = "owner", overrides = {}, state = {}) {
+  const me = { ...ana, role };
   const data = {
     workspace: {
       id: "w",
@@ -23,7 +37,7 @@ function show(role = "owner", overrides = {}) {
     members: [me],
     candidates: [{ email: "ben@example.com" }],
     links: [{ member_id: "m", team_id: "t", team_role: "member" }],
-    teams: [{ id: "t", name: "Home", key: "HOME", color_index: 0 }],
+    teams: [home],
     settings: {
       time_zone: null,
       closed_on_top: false,
@@ -34,17 +48,25 @@ function show(role = "owner", overrides = {}) {
   const mutate = vi.fn((_: unknown, callbacks: { onSuccess?: () => void }) =>
     callbacks.onSuccess?.(),
   );
-  hooks.useTimeWorkspace.mockReturnValue({ data: { ...data, ...overrides } });
-  hooks.useTimeMutation.mockReturnValue({ mutate, reset: vi.fn() });
+  const reset = vi.fn();
+  hooks.useTimeWorkspace.mockReturnValue({ data: { ...data, ...overrides }, ...state });
+  hooks.useTimeMutation.mockReturnValue({ mutate, reset });
   render(
     <NextIntlClientProvider locale="en" messages={messages} timeZone="UTC">
       <TimePage />
     </NextIntlClientProvider>,
   );
-  return { user: userEvent.setup(), mutate };
+  return { user: userEvent.setup(), mutate, reset };
 }
 
 describe("Time workspace", () => {
+  it("keeps the workspace in its own landmark outside the shared navigation", () => {
+    render(<TimeLayout>Family workspace</TimeLayout>);
+    const main = screen.getByRole("main");
+    expect(main).toHaveTextContent("Family workspace");
+    expect(main).not.toContainElement(screen.getByRole("navigation", { name: "Orbit" }));
+  });
+
   it("does not mistake loading for a membership denial", () => {
     hooks.useTimeWorkspace.mockReturnValueOnce({ isPending: true });
     show();
@@ -78,29 +100,37 @@ describe("Time workspace", () => {
   it("shows failed preferences separately from an in-flight profile edit", async () => {
     const { user } = show("member", { teams: [] });
     expect(screen.getByText("No teams are available yet.")).toBeVisible();
+    const reset = vi.fn();
     hooks.useTimeMutation
       .mockReturnValueOnce({ isPending: true })
-      .mockReturnValueOnce({ isError: true });
+      .mockReturnValueOnce({ isError: true, reset });
     await user.click(screen.getByRole("tab", { name: "My profile" }));
     expect(screen.getByRole("button", { name: /Saving/ })).toBeDisabled();
     expect(screen.getByRole("alert")).toHaveTextContent("Changes were not saved.");
     expect(screen.getByRole("button", { name: "Save preferences" })).toBeEnabled();
+    expect(screen.getByLabelText("Display name")).toBeDisabled();
+    await user.click(screen.getByLabelText("Show time tracking"));
+    expect(reset).toHaveBeenCalledOnce();
   });
 
   it("retries a failed query without disclosing stale membership", async () => {
     const refetch = vi.fn();
-    hooks.useTimeWorkspace.mockReturnValueOnce({ isError: true, refetch });
-    const { user } = show();
+    const { user } = show("owner", {}, { isError: true, refetch });
     expect(screen.getByRole("alert")).toHaveTextContent("Could not load the workspace");
+    expect(screen.queryByText("Family · UTC")).not.toBeInTheDocument();
+    expect(screen.queryByText(messages.time.private)).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Retry" }));
     expect(refetch).toHaveBeenCalledOnce();
   });
 
-  it("shows a private empty state instead of claiming ownership", () => {
-    hooks.useTimeWorkspace.mockReturnValueOnce({ data: null });
-    show();
-    expect(screen.getByText(/Ask the owner/)).toBeInTheDocument();
+  it("lets a non-member refresh after the owner has granted access", async () => {
+    const refetch = vi.fn();
+    const { user } = show("member", {}, { data: null, refetch });
+    expect(screen.getByRole("status")).toHaveTextContent("Ask the owner to add you");
+    expect(screen.getByText(messages.time.private)).toBeVisible();
     expect(screen.queryByRole("tab")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Refresh" }));
+    expect(refetch).toHaveBeenCalledOnce();
   });
 
   it("never exposes candidates or management actions to a member", async () => {
@@ -112,36 +142,115 @@ describe("Time workspace", () => {
     expect(screen.queryByRole("button", { name: "Add member" })).not.toBeInTheDocument();
   });
 
-  it("uses a normalized team key and requires an explicit candidate", async () => {
-    const { user, mutate } = show();
+  it.each(["member", "guest"])(
+    "applies the members-only team creation policy to a %s",
+    async (role) => {
+      const { user } = show(role, {
+        workspace: { id: "w", name: "Org", time_zone: "UTC", team_creation_policy: "members" },
+      });
+      expect(screen.queryByRole("button", { name: "New team" }) !== null).toBe(role === "member");
+      await user.click(screen.getByRole("tab", { name: "Members" }));
+      expect(screen.queryByRole("button", { name: "Add member" })).not.toBeInTheDocument();
+    },
+  );
+
+  it("counts active teammates and shows each person's own team badges", async () => {
+    const { user } = show("admin", {
+      teams: [home, work],
+      links,
+      members: [
+        { ...ana, email: "ana@example.com" },
+        { ...ana, id: "b", display_name: "ben", handle: "ben" },
+        { ...ana, id: "past", display_name: "Jo", handle: "jo", status: "deactivated" },
+      ],
+    });
+    expect(screen.getByRole("heading", { name: "2 teams" })).toBeVisible();
+    expect(screen.queryByText("No teams are available yet.")).not.toBeInTheDocument();
+    const [first, second] = screen.getAllByRole("listitem").map((row) => within(row));
+    expect(first.getByText("1 member · Default")).toBeVisible();
+    expect(second.getByText("1 member")).toBeVisible();
+    await user.click(first.getByText("Home"));
+    expect(first.getByText("@ana · ana@example.com")).toBeVisible();
+    expect(first.queryByText("No visible members.")).not.toBeInTheDocument();
+    expect(first.queryByText(/@ben|@jo/)).not.toBeInTheDocument();
+    await user.click(screen.getByRole("tab", { name: "Members" }));
+    expect(screen.getByRole("heading", { name: "3 members" })).toBeVisible();
+    const [me, ben] = screen.getAllByRole("listitem").map((row) => within(row));
+    expect(me.getByText("You")).toBeVisible();
+    expect(me.getByText("Ana")).toHaveTextContent("AnaYou");
+    expect(ben.queryByText("You")).not.toBeInTheDocument();
+    expect(ben.getByText("ben")).toBeVisible();
+    expect(ben.getByText("B")).toBeVisible();
+    expect(me.getByText("HOME")).toHaveClass("bg-teal-100");
+    expect(ben.getByText("WORK")).toHaveClass("bg-blue-100");
+    expect(ben.queryByText("HOME")).not.toBeInTheDocument();
+  });
+
+  it("shows a separate directory empty state even with a nonempty team list", async () => {
+    const { user } = show("member", { members: [] });
+    await user.click(screen.getByRole("tab", { name: "Members" }));
+    expect(screen.getByRole("heading", { name: "0 members" })).toBeVisible();
+    expect(screen.getByRole("listitem")).toHaveTextContent("No visible members.");
+  });
+
+  it("normalizes the team key and rejects reserved names before saving", async () => {
+    const { user, mutate, reset } = show();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "New team" }));
-    await user.type(screen.getByLabelText("Team name"), " Work ");
-    await user.type(screen.getByLabelText("Team key"), "work");
+    fireEvent.change(screen.getByLabelText("Team name"), { target: { value: " Work " } });
+    const key = screen.getByLabelText("Team key");
+    fireEvent.change(key, { target: { value: "adr" } });
+    expect(key).toBeInvalid();
+    fireEvent.change(key, { target: { value: "work" } });
+    expect(key).toHaveValue("WORK");
+    expect(reset).not.toHaveBeenCalled();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.queryByText("Saved")).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Create team" }));
     expect(mutate.mock.calls[0][0]).toEqual({ type: "createTeam", key: "WORK", name: "Work" });
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("clears the selection on a new partial search, even if the person still matches", async () => {
+    const { user, mutate } = show("owner", {
+      candidates: [{ email: "ben@example.com" }, { email: "ivy@example.com" }],
+    });
     await user.click(screen.getByRole("tab", { name: "Members" }));
     await user.click(screen.getByRole("button", { name: "Add member" }));
     const dialog = within(screen.getByRole("dialog"));
-    await user.type(dialog.getByRole("searchbox"), "unknown");
+    const search = dialog.getByRole("searchbox");
+    fireEvent.change(search, { target: { value: "unknown" } });
     expect(dialog.queryByRole("radio")).not.toBeInTheDocument();
-    expect(dialog.getByRole("button", { name: "Add" })).toBeDisabled();
-    await user.clear(dialog.getByRole("searchbox"));
-    await user.click(dialog.getByRole("radio", { name: "ben@example.com" }));
-    await user.click(dialog.getByRole("button", { name: "Add" }));
-    expect(mutate.mock.calls[1][0]).toEqual({ type: "addMember", email: "ben@example.com" });
+    expect(dialog.getByText("No results found")).toBeVisible();
+    const add = dialog.getByRole("button", { name: "Add" });
+    await user.clear(search);
+    const ben = dialog.getByRole("radio", { name: "ben@example.com" });
+    expect(ben).not.toBeChecked();
+    await user.click(ben);
+    expect(ben).toBeChecked();
+    expect(add).toBeEnabled();
+    fireEvent.change(search, { target: { value: "  EN@EX  " } });
+    expect(dialog.getByRole("radio")).toHaveAccessibleName("ben@example.com");
+    expect(dialog.queryByText("No results found")).not.toBeInTheDocument();
+    expect(dialog.getByRole("radio")).not.toBeChecked();
+    expect(add).toBeDisabled();
+    await user.click(dialog.getByRole("radio"));
+    await user.click(add);
+    expect(mutate.mock.calls[0][0]).toEqual({ type: "addMember", email: "ben@example.com" });
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
   it("updates only the current member's preferences and preserves unchanged values", async () => {
     const { user, mutate } = show("member");
     await user.click(screen.getByRole("tab", { name: "My profile" }));
-    await user.type(screen.getByLabelText("Display name"), " Smith");
+    fireEvent.change(screen.getByLabelText("Display name"), { target: { value: " Ana Smith " } });
+    fireEvent.change(screen.getByLabelText("Handle"), { target: { value: "ana-new" } });
     await user.click(screen.getByRole("button", { name: "Save profile" }));
     expect(mutate.mock.calls[0][0]).toEqual({
       type: "updateProfile",
       member_id: "m",
       display_name: "Ana Smith",
-      handle: "ana",
+      handle: "ana-new",
     });
     await user.click(screen.getByLabelText("Closed tasks first"));
     await user.click(screen.getByRole("button", { name: "Save preferences" }));
@@ -151,6 +260,71 @@ describe("Time workspace", () => {
       show_time_tracking: true,
       time_zone: null,
       default_team_id: "t",
+    });
+  });
+
+  it("lets a newly added member override the workspace default team", async () => {
+    const { user, mutate } = show("member", {
+      settings: {
+        time_zone: null,
+        default_team_id: null,
+        closed_on_top: false,
+        show_time_tracking: true,
+      },
+    });
+    await user.click(screen.getByRole("tab", { name: "My profile" }));
+    const team = screen.getByLabelText("Default team");
+    expect(team).toHaveDisplayValue("Workspace default");
+    await user.selectOptions(team, "t");
+    await user.click(screen.getByRole("button", { name: "Save preferences" }));
+    expect(mutate.mock.calls[0][0]).toEqual({
+      type: "updatePreferences",
+      time_zone: null,
+      default_team_id: "t",
+      show_time_tracking: true,
+      closed_on_top: false,
+    });
+  });
+
+  it("limits choices to active joined teams and allows returning to workspace defaults", async () => {
+    const { user, mutate } = show("member", {
+      teams: [home, work, { ...work, id: "old", name: "Old", archived_at: "2026-01-01" }],
+      links: [...links, { member_id: "m", team_id: "old" }],
+      settings: {
+        time_zone: "Europe/Paris",
+        default_team_id: "t",
+        closed_on_top: true,
+        show_time_tracking: false,
+      },
+    });
+    const reset = vi.fn();
+    hooks.useTimeMutation.mockReturnValueOnce({ isSuccess: true, reset });
+    await user.click(screen.getByRole("tab", { name: "My profile" }));
+    expect(screen.getByRole("status")).toHaveTextContent("Saved");
+    fireEvent.change(screen.getByLabelText("Handle"), { target: { value: "anax" } });
+    expect(reset).toHaveBeenCalledOnce();
+    const zone = screen.getByLabelText<HTMLInputElement>("Time zone");
+    expect(zone).toHaveValue("Europe/Paris");
+    expect(zone).toHaveAccessibleDescription("Leave empty to use UTC.");
+    expect(Array.from(zone.list?.options ?? [], (o) => o.value)).toEqual(
+      expect.arrayContaining(["UTC", "Europe/Paris"]),
+    );
+    const team = screen.getByLabelText("Default team");
+    expect(team).toHaveDisplayValue("Home");
+    expect(
+      within(team)
+        .getAllByRole("option")
+        .map((o) => o.textContent),
+    ).toEqual(["Workspace default", "Home"]);
+    await user.selectOptions(team, "");
+    fireEvent.change(zone, { target: { value: "  Europe/Berlin  " } });
+    await user.click(screen.getByRole("button", { name: "Save preferences" }));
+    expect(mutate.mock.calls[0][0]).toEqual({
+      type: "updatePreferences",
+      closed_on_top: true,
+      show_time_tracking: false,
+      time_zone: "Europe/Berlin",
+      default_team_id: null,
     });
   });
 });
