@@ -120,8 +120,15 @@ function RowMenu({ name, actions, busy }: { name: string; actions: MenuAction[];
   );
 }
 
-export function TimeCatalog({ data }: { data: TimeWorkspace }) {
+export function TimeCatalog({
+  data,
+  onShowTasks,
+}: {
+  data: TimeWorkspace;
+  onShowTasks?: (projectId: string, create: boolean, directionId?: string) => void;
+}) {
   const t = useTranslations("time.catalog");
+  const task = useTranslations("time.task");
   const common = useTranslations("common");
   const locale = useLocale();
   const { workspace, me } = data;
@@ -310,6 +317,12 @@ export function TimeCatalog({ data }: { data: TimeWorkspace }) {
     }
     if (item.kind === "direction") {
       actions.push({ label: t("move"), run: () => open({ type: "move", item }) });
+      if (onShowTasks && !hasClosedAncestor(item, true) && current && !isClosed(current)) {
+        actions.push({
+          label: task("newTask"),
+          run: () => onShowTasks(item.projectId, true, item.id),
+        });
+      }
     }
     const lane = siblings.filter(canEdit);
     const index = lane.findIndex((sibling) => sibling.id === item.id);
@@ -626,6 +639,19 @@ export function TimeCatalog({ data }: { data: TimeWorkspace }) {
             </div>
             <RowMenu name={current.name} actions={menu(current, activeProjects)} busy={busy} />
           </header>
+          {onShowTasks && (
+            <div className="flex flex-wrap gap-2">
+              <Button variant="outline" onClick={() => onShowTasks(current.id, false)}>
+                {task("projectTasks")}
+              </Button>
+              {currentWritable && !isClosed(current) && (
+                <Button variant="outline" onClick={() => onShowTasks(current.id, true)}>
+                  <Plus aria-hidden />
+                  {task("newTask")}
+                </Button>
+              )}
+            </div>
+          )}
           <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]">
             <section className="min-w-0 space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">

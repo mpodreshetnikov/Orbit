@@ -22,6 +22,7 @@ import {
   type TimeWorkspace,
 } from "@/hooks/use-time-workspace";
 import { TimeCatalog } from "./catalog";
+import { TimeTasks } from "./tasks";
 
 type Context = { data: TimeWorkspace };
 
@@ -58,9 +59,27 @@ export default function TimePage() {
         </Button>
       </section>
     );
-  const { workspace, me } = data;
+  return <WorkspaceTabs key={data.me.id} data={data} />;
+}
+
+function WorkspaceTabs({ data }: Context) {
+  const t = useTranslations("time");
+  const { workspace } = data;
+  const [tab, setTab] = useState("teams");
+  const [projectContext, setProjectContext] = useState<{
+    id: string;
+    create: boolean;
+    directionId?: string;
+  }>();
   return (
-    <Tabs key={me.id} defaultValue="teams" className="space-y-7 py-2">
+    <Tabs
+      value={tab}
+      onValueChange={(value) => {
+        setTab(value);
+        setProjectContext(undefined);
+      }}
+      className="space-y-7 py-2"
+    >
       <div className="flex flex-wrap items-center justify-between gap-5">
         <div className="flex min-w-0 items-center gap-3">
           <Clock3 className="size-9 shrink-0 text-teal-700 dark:text-teal-400" aria-hidden />
@@ -73,15 +92,15 @@ export default function TimePage() {
         </div>
         <TabsList
           aria-label={t("title")}
-          className="grid h-auto w-full grid-cols-2 text-foreground/75 min-[360px]:grid-cols-4 sm:inline-flex sm:w-auto"
+          className="grid h-auto w-full grid-cols-3 text-foreground/75 sm:inline-flex sm:w-auto"
         >
-          {(["teams", "projects", "members", "profile"] as const).map((key) => (
+          {(["teams", "projects", "tasks", "members", "profile"] as const).map((key) => (
             <TabsTrigger
               key={key}
               value={key}
               className="min-h-9 flex-1 px-2 text-xs sm:px-4 sm:text-sm"
             >
-              {t(key)}
+              {t(key === "tasks" ? "task.heading" : key)}
             </TabsTrigger>
           ))}
         </TabsList>
@@ -90,7 +109,16 @@ export default function TimePage() {
         <Directory data={data} teams />
       </TabsContent>
       <TabsContent value="projects">
-        <TimeCatalog data={data} />
+        <TimeCatalog
+          data={data}
+          onShowTasks={(id, create, directionId) => {
+            setProjectContext({ id, create, directionId });
+            setTab("tasks");
+          }}
+        />
+      </TabsContent>
+      <TabsContent value="tasks">
+        <TimeTasks data={data} projectContext={projectContext} />
       </TabsContent>
       <TabsContent value="members">
         <Directory data={data} />
