@@ -171,6 +171,10 @@
       "supabase/tests/functions/medication_dose_lifecycle_test.sql"
     ],
     "supabase/db/functions/time_access.sql": ["supabase/tests/policies/time_access_test.sql"],
+    "supabase/db/functions/time_membership.sql": [
+      "supabase/tests/functions/time_membership_test.sql"
+    ],
+    "supabase/db/functions/time_teams.sql": ["supabase/tests/functions/time_membership_test.sql"],
     "supabase/db/functions/undo_dose_intake.sql": [
       "supabase/tests/functions/medication_dose_lifecycle_test.sql",
       "supabase/tests/functions/medication_manual_stock_test.sql",

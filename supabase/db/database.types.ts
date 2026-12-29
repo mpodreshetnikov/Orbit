@@ -3937,8 +3937,48 @@ export type Database = {
         }
         Returns: undefined
       }
+      time_access_event: {
+        Args: {
+          p_action: string
+          p_actor: string
+          p_after: Json
+          p_before: Json
+          p_target: string
+          p_type: string
+          p_workspace_id: string
+        }
+        Returns: undefined
+      }
+      time_add_member: {
+        Args: {
+          p_email: string
+          p_role?: string
+          p_team_ids?: string[]
+          p_workspace_id: string
+        }
+        Returns: string
+      }
       time_can_manage_team: { Args: { p_team_id: string }; Returns: boolean }
+      time_candidate: { Args: { p_email: string }; Returns: string }
+      time_create_team: {
+        Args: {
+          p_details?: Json
+          p_key: string
+          p_name: string
+          p_workspace_id: string
+        }
+        Returns: string
+      }
       time_current_member: { Args: { p_workspace_id: string }; Returns: string }
+      time_disable_member: {
+        Args: {
+          p_actor: string
+          p_member_id: string
+          p_reason: string
+          p_workspace_id: string
+        }
+        Returns: undefined
+      }
       time_family_gate: { Args: never; Returns: boolean }
       time_has_role: {
         Args: { p_min_role: string; p_workspace_id: string }
@@ -3951,6 +3991,13 @@ export type Database = {
       time_is_human_actor: { Args: never; Returns: boolean }
       time_is_member: { Args: { p_workspace_id: string }; Returns: boolean }
       time_is_team_member: { Args: { p_team_id: string }; Returns: boolean }
+      time_list_addable_people: {
+        Args: { p_workspace_id: string }
+        Returns: {
+          auth_user_id: string
+          email: string
+        }[]
+      }
       time_list_members: {
         Args: { p_workspace_id: string }
         Returns: {
@@ -3963,6 +4010,54 @@ export type Database = {
           role: string
           status: string
         }[]
+      }
+      time_lock_actor: {
+        Args: { p_min_role: string; p_workspace_id: string }
+        Returns: string
+      }
+      time_new_identity: {
+        Args: { p_auth_user_id: string; p_member_id: string }
+        Returns: {
+          display_name: string
+          handle: string
+        }[]
+      }
+      time_set_member_active: {
+        Args: { p_active: boolean; p_member_id: string; p_workspace_id: string }
+        Returns: undefined
+      }
+      time_set_member_role: {
+        Args: { p_member_id: string; p_role: string; p_workspace_id: string }
+        Returns: undefined
+      }
+      time_set_team_membership: {
+        Args: {
+          p_member_id: string
+          p_team_id: string
+          p_team_role: string
+          p_workspace_id: string
+        }
+        Returns: undefined
+      }
+      time_update_preferences: {
+        Args: { p_patch: Json; p_workspace_id: string }
+        Returns: undefined
+      }
+      time_update_profile: {
+        Args: { p_member_id: string; p_patch: Json; p_workspace_id: string }
+        Returns: undefined
+      }
+      time_update_team: {
+        Args: { p_patch: Json; p_team_id: string; p_workspace_id: string }
+        Returns: undefined
+      }
+      time_update_workspace: {
+        Args: {
+          p_expected_revision?: number
+          p_patch: Json
+          p_workspace_id: string
+        }
+        Returns: undefined
       }
       undo_dose_intake: {
         Args: { p_dose_event_id: string }

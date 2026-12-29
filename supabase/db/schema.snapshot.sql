@@ -3012,6 +3012,12 @@ CREATE INDEX "time_team_members_by_member" ON "public"."time_team_members" USING
 -- Name: money_transfer_self_aliases set_money_transfer_self_aliases_normalized_alias; Type: TRIGGER; Schema: public; Owner: -
 --
 --
+-- Name: time_members time_account_unlinked; Type: TRIGGER; Schema: public; Owner: -
+--
+--
+-- Name: allowed_users time_allowlist_changed; Type: TRIGGER; Schema: public; Owner: -
+--
+--
 -- Name: time_audit_events time_audit_append_only; Type: TRIGGER; Schema: public; Owner: -
 --
 --
