@@ -221,9 +221,9 @@ describe("Time task feature UI", () => {
     await user.click(screen.getByText(parent.title, { exact: true }));
     const card = within(screen.getByRole("dialog"));
     expect(card.getAllByText("High", { exact: true })).toHaveLength(2);
-    const labelPicker = card.getByRole("combobox", { name: "Assign label", exact: true });
+    const labelPicker = card.getByRole("combobox", { name: "Assign label" });
     expect(within(labelPicker).getByRole("option", { name: /Priority · Normal/ })).toBeDisabled();
-    await user.click(card.getByRole("button", { name: "Remove label High", exact: true }));
+    await user.click(card.getByRole("button", { name: "Remove label High" }));
     expect(mutateAsync).toHaveBeenCalledWith({
       type: "setLabel",
       taskId: parent.id,
@@ -232,15 +232,12 @@ describe("Time task feature UI", () => {
       assigned: false,
     });
 
-    await user.click(card.getByRole("button", { name: "Add relation", exact: true }));
+    await user.click(card.getByRole("button", { name: "Add relation" }));
     const dialogs = screen.getAllByRole("dialog");
     const relation = within(dialogs[dialogs.length - 1]);
-    await user.selectOptions(
-      relation.getByRole("combobox", { name: "Relation type", exact: true }),
-      "blocks",
-    );
+    await user.selectOptions(relation.getByRole("combobox", { name: "Relation type" }), "blocks");
     await user.click(relation.getByRole("button", { name: /Buy seeds/ }));
-    await user.click(relation.getByRole("button", { name: "Link", exact: true }));
+    await user.click(relation.getByRole("button", { name: "Link" }));
     expect(mutateAsync).toHaveBeenLastCalledWith({
       type: "addRelation",
       taskId: parent.id,
@@ -252,14 +249,12 @@ describe("Time task feature UI", () => {
 
   it("offers parent-only completion for open children, keeps the child open, and exposes Undo", async () => {
     const { user, mutateAsync } = show();
-    await user.click(screen.getByRole("button", { name: "Complete Prepare garden", exact: true }));
+    await user.click(screen.getByRole("button", { name: "Complete Prepare garden" }));
     const dialogs = screen.getAllByRole("dialog");
     const choice = within(dialogs[dialogs.length - 1]);
-    expect(
-      choice.getByRole("heading", { name: "Complete parent task", exact: true }),
-    ).toBeVisible();
+    expect(choice.getByRole("heading", { name: "Complete parent task" })).toBeVisible();
     expect(choice.getByText("This task has 1 open subtask.")).toBeVisible();
-    await user.click(choice.getByRole("button", { name: "Only the parent", exact: true }));
+    await user.click(choice.getByRole("button", { name: "Only the parent" }));
     expect(mutateAsync).toHaveBeenCalledWith({
       type: "complete",
       taskId: parent.id,
@@ -267,13 +262,13 @@ describe("Time task feature UI", () => {
       stateId: "done",
       mode: "parent",
     });
-    await user.selectOptions(screen.getByRole("combobox", { name: "View", exact: true }), "all");
+    await user.selectOptions(screen.getByRole("combobox", { name: "View" }), "all");
     await user.click(screen.getByText(child.title, { exact: true }).closest("button")!);
     const childCard = within(screen.getByRole("dialog"));
-    const childStatus = childCard.getByRole("combobox", { name: "Status", exact: true });
+    const childStatus = childCard.getByRole("combobox", { name: "Status" });
     expect(childStatus.querySelector("option:checked")?.textContent).toBe("Todo");
     await user.keyboard("{Escape}");
-    await user.click(screen.getByRole("button", { name: "Undo", exact: true }));
+    await user.click(screen.getByRole("button", { name: "Undo" }));
     expect(mutateAsync).toHaveBeenLastCalledWith({
       type: "undoCompletion",
       completionId: "receipt-a",
@@ -281,9 +276,8 @@ describe("Time task feature UI", () => {
     await user.click(screen.getByText(parent.title, { exact: true }).closest("button")!);
     const parentCard = within(screen.getByRole("dialog"));
     expect(
-      parentCard
-        .getByRole("combobox", { name: "Status", exact: true })
-        .querySelector("option:checked")?.textContent,
+      parentCard.getByRole("combobox", { name: "Status" }).querySelector("option:checked")
+        ?.textContent,
     ).toBe("Todo");
   }, 20_000);
 
@@ -295,12 +289,12 @@ describe("Time task feature UI", () => {
         { id: "block-link", task_id: blocker.id, related_task_id: single.id, type: "blocks" },
       ],
     });
-    await user.click(screen.getByRole("button", { name: "Complete Ship order", exact: true }));
+    await user.click(screen.getByRole("button", { name: "Complete Ship order" }));
     const dialogs = screen.getAllByRole("dialog");
     const warning = within(dialogs[dialogs.length - 1]);
-    expect(warning.getByRole("heading", { name: "Task is blocked", exact: true })).toBeVisible();
+    expect(warning.getByRole("heading", { name: "Task is blocked" })).toBeVisible();
     expect(warning.getByText(/Order soil/)).toBeVisible();
-    await user.click(warning.getByRole("button", { name: "Continue", exact: true }));
+    await user.click(warning.getByRole("button", { name: "Continue" }));
     expect(mutateAsync).toHaveBeenCalledWith({
       type: "complete",
       taskId: single.id,
