@@ -5,7 +5,7 @@ import { TopNav } from "./top-nav";
 
 const navMocks = vi.hoisted(() => ({
   pathname: "/health",
-  section: "health" as "health" | "money",
+  section: "health" as "health" | "money" | "time",
   selectedPersonId: "person-1" as string | null,
 }));
 
@@ -132,6 +132,19 @@ describe("TopNav", () => {
 
     fireEvent.click(screen.getByRole("button", { name: "nav.measurement" }));
     expect(screen.getByTestId("add-measurement-dialog")).toHaveAttribute("data-open", "true");
+  });
+
+  it("switches to Time without health or finance actions", () => {
+    navMocks.pathname = "/time";
+    navMocks.section = "time";
+    render(<TopNav />);
+
+    expect(screen.getByRole("button", { name: "nav.time" })).toBeVisible();
+    expect(screen.getByRole("link", { name: "nav.time" })).toHaveAttribute("href", "/time");
+    expect(screen.queryByText("person-selector")).not.toBeInTheDocument();
+    expect(screen.queryByText("nav.measurement")).not.toBeInTheDocument();
+    expect(screen.queryByText("money.addTransaction")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("add-measurement-dialog")).not.toBeInTheDocument();
   });
 
   it("renders money quick actions for money pages", () => {

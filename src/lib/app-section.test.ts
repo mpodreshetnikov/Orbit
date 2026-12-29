@@ -13,7 +13,14 @@ describe("app-section", () => {
     expect(isMoneySection("/money/accounts")).toBe(true);
   });
 
-  it("keeps health for non-money paths", () => {
+  it("recognizes only the Time path segment", () => {
+    expect(getAppSection("/time")).toBe("time");
+    expect(getAppSection("/time/teams")).toBe("time");
+    expect(getAppSection("/timeline")).toBe("health");
+    expect(isMoneySection("/time")).toBe(false);
+  });
+
+  it("keeps health for other paths", () => {
     expect(getAppSection("/health")).toBe("health");
     expect(isMoneySection("/health/records")).toBe(false);
   });

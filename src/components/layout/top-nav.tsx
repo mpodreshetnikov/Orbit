@@ -4,6 +4,7 @@ import React, { useState } from "react";
 import { useTranslations } from "next-intl";
 import {
   Heart,
+  Clock3,
   ChevronDown,
   Settings,
   Plus,
@@ -42,6 +43,7 @@ export function TopNav() {
   const selectedPersonId = useUIStore((state) => state.selectedPersonId);
   const pathname = usePathname();
   const section = getAppSection(pathname);
+  const isTime = section === "time";
   const isMoney = section === "money";
 
   return (
@@ -59,7 +61,7 @@ export function TopNav() {
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <Button variant="ghost" size="sm" className="gap-1 px-2 sm:px-3">
-                  <span className="text-sm">{isMoney ? t("nav.money") : t("nav.health")}</span>
+                  <span className="text-sm">{t(`nav.${section}`)}</span>
                   <ChevronDown className="h-3 w-3" />
                 </Button>
               </DropdownMenuTrigger>
@@ -76,90 +78,106 @@ export function TopNav() {
                     {t("nav.money")}
                   </Link>
                 </DropdownMenuItem>
+                <DropdownMenuItem asChild>
+                  <Link href="/time" className="flex items-center gap-2">
+                    <Clock3 className="h-4 w-4" />
+                    {t("nav.time")}
+                  </Link>
+                </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
           </div>
 
           {/* Right: Quick add, Person selector, Settings, Profile */}
           <div className="flex items-center gap-1 sm:gap-2">
-            {/* Quick add dropdown - desktop only */}
-            <div className="hidden md:block">
-              <DropdownMenu>
-                <DropdownMenuTrigger asChild>
-                  <Button variant="ghost" size="icon">
-                    <Plus className="h-5 w-5" />
-                    <span className="sr-only">{t("nav.quickCreate")}</span>
-                  </Button>
-                </DropdownMenuTrigger>
-                <DropdownMenuContent align="end" sideOffset={8}>
-                  {isMoney ? (
-                    <>
-                      <DropdownMenuItem asChild>
-                        <Link href="/money/transactions/new" className="flex items-center gap-2">
-                          <Wallet className="h-4 w-4" />
-                          {t("money.addTransaction")}
-                        </Link>
-                      </DropdownMenuItem>
-                      <DropdownMenuItem asChild>
-                        <Link href="/money/accounts?new=1" className="flex items-center gap-2">
-                          <CreditCard className="h-4 w-4" />
-                          {t("money.addAccount")}
-                        </Link>
-                      </DropdownMenuItem>
-                      <DropdownMenuItem asChild>
-                        <Link href="/money/categories?new=1" className="flex items-center gap-2">
-                          <Tags className="h-4 w-4" />
-                          {t("money.addCategory")}
-                        </Link>
-                      </DropdownMenuItem>
-                      <DropdownMenuItem asChild>
-                        <Link href="/money/rules" className="flex items-center gap-2">
-                          <Workflow className="h-4 w-4" />
-                          {t("money.rules")}
-                        </Link>
-                      </DropdownMenuItem>
-                    </>
-                  ) : (
-                    <>
-                      <DropdownMenuItem
-                        onClick={() => setMeasurementDialogOpen(true)}
-                        className="flex items-center gap-2"
-                      >
-                        <Ruler className="h-4 w-4" />
-                        {t("nav.measurement")}
-                      </DropdownMenuItem>
-                      <DropdownMenuSub>
-                        <DropdownMenuSubTrigger className="gap-2">
-                          <Pill className="h-4 w-4" />
-                          {t("nav.medication")}
-                        </DropdownMenuSubTrigger>
-                        <DropdownMenuSubContent>
+            {!isTime && (
+              <>
+                {/* Quick add dropdown - desktop only */}
+                <div className="hidden md:block">
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <Button variant="ghost" size="icon">
+                        <Plus className="h-5 w-5" />
+                        <span className="sr-only">{t("nav.quickCreate")}</span>
+                      </Button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end" sideOffset={8}>
+                      {isMoney ? (
+                        <>
                           <DropdownMenuItem asChild>
                             <Link
-                              href="/health/medications/new?kind=regular"
+                              href="/money/transactions/new"
                               className="flex items-center gap-2"
                             >
-                              {t("nav.regularMedication")}
+                              <Wallet className="h-4 w-4" />
+                              {t("money.addTransaction")}
+                            </Link>
+                          </DropdownMenuItem>
+                          <DropdownMenuItem asChild>
+                            <Link href="/money/accounts?new=1" className="flex items-center gap-2">
+                              <CreditCard className="h-4 w-4" />
+                              {t("money.addAccount")}
                             </Link>
                           </DropdownMenuItem>
                           <DropdownMenuItem asChild>
                             <Link
-                              href="/health/medications/new?kind=one_time"
+                              href="/money/categories?new=1"
                               className="flex items-center gap-2"
                             >
-                              {t("nav.oneTimeMedication")}
+                              <Tags className="h-4 w-4" />
+                              {t("money.addCategory")}
                             </Link>
                           </DropdownMenuItem>
-                        </DropdownMenuSubContent>
-                      </DropdownMenuSub>
-                    </>
-                  )}
-                </DropdownMenuContent>
-              </DropdownMenu>
-            </div>
+                          <DropdownMenuItem asChild>
+                            <Link href="/money/rules" className="flex items-center gap-2">
+                              <Workflow className="h-4 w-4" />
+                              {t("money.rules")}
+                            </Link>
+                          </DropdownMenuItem>
+                        </>
+                      ) : (
+                        <>
+                          <DropdownMenuItem
+                            onClick={() => setMeasurementDialogOpen(true)}
+                            className="flex items-center gap-2"
+                          >
+                            <Ruler className="h-4 w-4" />
+                            {t("nav.measurement")}
+                          </DropdownMenuItem>
+                          <DropdownMenuSub>
+                            <DropdownMenuSubTrigger className="gap-2">
+                              <Pill className="h-4 w-4" />
+                              {t("nav.medication")}
+                            </DropdownMenuSubTrigger>
+                            <DropdownMenuSubContent>
+                              <DropdownMenuItem asChild>
+                                <Link
+                                  href="/health/medications/new?kind=regular"
+                                  className="flex items-center gap-2"
+                                >
+                                  {t("nav.regularMedication")}
+                                </Link>
+                              </DropdownMenuItem>
+                              <DropdownMenuItem asChild>
+                                <Link
+                                  href="/health/medications/new?kind=one_time"
+                                  className="flex items-center gap-2"
+                                >
+                                  {t("nav.oneTimeMedication")}
+                                </Link>
+                              </DropdownMenuItem>
+                            </DropdownMenuSubContent>
+                          </DropdownMenuSub>
+                        </>
+                      )}
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                </div>
 
-            {/* Person selector - shows name on all screen sizes */}
-            <PersonSelector />
+                {/* Person selector - shows name on all screen sizes */}
+                <PersonSelector />
+              </>
+            )}
 
             {/* Settings dropdown */}
             <DropdownMenu>
@@ -201,11 +219,13 @@ export function TopNav() {
       </header>
 
       {/* Measurement dialog */}
-      <AddMeasurementDialog
-        open={measurementDialogOpen}
-        onOpenChange={setMeasurementDialogOpen}
-        personId={selectedPersonId}
-      />
+      {!isTime && (
+        <AddMeasurementDialog
+          open={measurementDialogOpen}
+          onOpenChange={setMeasurementDialogOpen}
+          personId={selectedPersonId}
+        />
+      )}
     </>
   );
 }
