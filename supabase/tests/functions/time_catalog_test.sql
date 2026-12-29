@@ -6,7 +6,8 @@ CREATE FUNCTION pg_temp.tcat(label text) RETURNS uuid LANGUAGE sql IMMUTABLE AS 
 $$;
 CREATE FUNCTION pg_temp.catalog_sign_in(label text) RETURNS void LANGUAGE sql AS $$
   SELECT set_config('request.jwt.claims', jsonb_build_object(
-    'sub', pg_temp.tcat('user-' || label), 'role', 'authenticated')::text, true)
+    'sub', pg_temp.tcat('user-' || label), 'email', 'tc-' || label || '@example.test',
+    'role', 'authenticated')::text, true)
 $$;
 
 INSERT INTO auth.users(id, email, aud, role)
