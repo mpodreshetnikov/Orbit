@@ -272,16 +272,16 @@ function taskSnapshot(
 
 describe("Time task regressions", () => {
   it("keeps edited fields on a stale save and uses the latest revision on explicit retry", async () => {
-    const { user, mutateAsync, refresh } = show();
-    await user.click(screen.getByText(task.title, { exact: true }));
+    const { mutateAsync, refresh } = show();
+    fireEvent.click(screen.getByText(task.title, { exact: true }));
     const card = within(screen.getByRole("dialog"));
-    await user.click(card.getByRole("button", { name: "Edit" }));
-    const description = card.getByLabelText("Description");
-    await user.clear(description);
-    await user.type(description, "My draft for the garden");
-    await user.selectOptions(card.getByLabelText("Priority"), "1");
-    await user.selectOptions(card.getByLabelText("Estimate"), "5");
-    await user.selectOptions(card.getByLabelText("Assignee"), member.id);
+    fireEvent.click(card.getByRole("button", { name: "Edit" }));
+    fireEvent.change(card.getByLabelText("Description"), {
+      target: { value: "My draft for the garden" },
+    });
+    fireEvent.change(card.getByLabelText("Priority"), { target: { value: "1" } });
+    fireEvent.change(card.getByLabelText("Estimate"), { target: { value: "5" } });
+    fireEvent.change(card.getByLabelText("Assignee"), { target: { value: member.id } });
     fireEvent.change(card.getByLabelText("Due date"), { target: { value: "2027-02-01" } });
     const localChanges = {
       description: "My draft for the garden",
@@ -293,7 +293,7 @@ describe("Time task regressions", () => {
 
     const conflict = new TimeTaskError("PT409");
     mutateAsync.mockRejectedValueOnce(conflict);
-    await user.click(card.getByRole("button", { name: "Save" }));
+    await act(async () => fireEvent.click(card.getByRole("button", { name: "Save" })));
     expect(mutateAsync).toHaveBeenLastCalledWith({
       type: "update",
       id: task.id,
@@ -321,13 +321,13 @@ describe("Time task regressions", () => {
     expect(card.getByLabelText("Description")).toHaveValue(localChanges.description);
     expect(card.getByRole("button", { name: "Save" })).toBeDisabled();
 
-    await user.click(
+    fireEvent.click(
       card.getByRole("button", { name: "Keep my draft and use the latest version" }),
     );
     expect(reset).toHaveBeenCalled();
     expect(card.getByLabelText("Task title")).toHaveValue("Garden plan from another session");
     expect(card.getByLabelText("Description")).toHaveValue(localChanges.description);
-    await user.click(card.getByRole("button", { name: "Save" }));
+    await act(async () => fireEvent.click(card.getByRole("button", { name: "Save" })));
     expect(mutateAsync).toHaveBeenLastCalledWith({
       type: "update",
       id: task.id,

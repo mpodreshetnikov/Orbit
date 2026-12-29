@@ -1,6 +1,12 @@
 "use client";
 
-import React, { useState, type ComponentProps, type FormEvent } from "react";
+import React, {
+  useRef,
+  useState,
+  type ComponentProps,
+  type FormEvent,
+  type ReactNode,
+} from "react";
 import { useTranslations } from "next-intl";
 import { Copy, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -13,6 +19,13 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetHeader,
+  SheetTitle,
+} from "@/components/ui/sheet";
 import { Textarea } from "@/components/ui/textarea";
 import type {
   TimeTask,
@@ -20,14 +33,9 @@ import type {
   TimeTaskDetail,
   TimeTaskState,
 } from "@/hooks/use-time-tasks";
-import {
-  editableFields,
-  editedFields,
-  localizedState,
-  taskEstimates,
-  taskFieldPatch,
-  type EditableFields,
-} from "./task-views";
+import { TaskDescription, type TaskDescriptionDraft } from "./task-description";
+import { isClosedTask, localizedState, taskEstimates } from "./task-views";
+import { useTaskCardEditor } from "./use-task-card-editor";
 
 export type TaskChoice = { id: string; name: string };
 export type TaskDirection = TaskChoice & { projectId: string };
@@ -38,6 +46,19 @@ export type TaskCreateContext = {
   parent?: TimeTask;
 };
 type SaveAction = (action: TimeTaskAction) => Promise<boolean>;
+
+type TaskCardPlacement = {
+  teams: TaskChoice[];
+  projects: TaskChoice[];
+  directions: TaskDirection[];
+  delegates: TaskChoice[];
+  teamMembers?: {
+    teamId: string;
+    people: TaskChoice[];
+    delegates: TaskChoice[];
+    estimateUnit?: string;
+  }[];
+};
 
 export function TaskSelect({
   label,
@@ -233,8 +254,14 @@ export function TaskCard({
   close,
   selectTask,
   createSubtask,
+  newSibling,
+  placement,
+  descriptionDrafts,
+  statusDisabled,
   save,
   resetError,
+  onStatusChange,
+  taskFeatures,
 }: {
   task: TimeTask;
   detail: TimeTaskDetail;
@@ -253,63 +280,160 @@ export function TaskCard({
   error: string | null;
   close: () => void;
   selectTask: (id: string) => void;
-  createSubtask?: () => void;
+  createSubtask?: (context?: TaskCreateContext) => void;
+  newSibling?: (context?: TaskCreateContext) => void;
+  placement?: TaskCardPlacement;
+  descriptionDrafts?: Map<string, TaskDescriptionDraft>;
+  statusDisabled?: boolean;
   save: SaveAction;
   resetError: () => void;
+  onStatusChange?: (stateId: string) => void;
+  taskFeatures?: ReactNode;
 }) {
   const t = useTranslations("time.task");
+  const editorText = useTranslations("time.taskEditor");
   const common = useTranslations("common");
-  const [editor, setEditor] = useState<{ baseline: TimeTaskDetail; draft: EditableFields }>();
   const [copied, setCopied] = useState(false);
-  const stale = Boolean(editor && editor.baseline.revision !== detail.revision);
+  const closed = useRef(false);
   const canSave = canWrite && !busy && !offline;
+  const teamId = detail.team_id ?? task.team_id;
+  const projectId = detail.project_id === undefined ? task.project_id : detail.project_id;
+  const directionId = detail.direction_id === undefined ? task.direction_id : detail.direction_id;
+  const delegateId =
+    detail.delegate_member_id === undefined ? task.delegate_member_id : detail.delegate_member_id;
+  const parentId =
+    detail.parent_task_id === undefined ? task.parent_task_id : detail.parent_task_id;
+  const latestRevision = Math.max(task.revision, detail.revision);
+  const control = useTaskCardEditor({
+    detail,
+    placement: {
+      team_id: teamId,
+      project_id: projectId ?? "",
+      direction_id: directionId ?? "",
+      delegate_member_id: delegateId ?? "",
+    },
+    latestRevision,
+    canSave,
+    canFlush: canWrite && !offline,
+    save,
+    resetError,
+    descriptionDrafts,
+  });
+  const { editor, stale, saving, changeField, changePlacement } = control;
+  const editablePlacement = Boolean(placement && !parentId);
+  const selectedTeam = editor?.placement.team_id ?? teamId;
+  const selectedProject = editor?.placement.project_id ?? projectId ?? "";
+  const selectedDirection = editor?.placement.direction_id ?? directionId ?? "";
+  const selectedDelegate = editor?.placement.delegate_member_id ?? delegateId ?? "";
+  const availableDirections = placement?.directions.filter(
+    (direction) => direction.projectId === selectedProject,
+  );
+  const projectAvailable = placement?.projects.some((project) => project.id === selectedProject);
+  const directionAvailable = availableDirections?.some(
+    (direction) => direction.id === selectedDirection,
+  );
+  const teamSettings = (id: string) => placement?.teamMembers?.find((team) => team.teamId === id);
+  const assignees = teamSettings(selectedTeam)?.people ?? (selectedTeam === teamId ? people : []);
+  const delegates =
+    teamSettings(selectedTeam)?.delegates ?? (selectedTeam === teamId ? placement?.delegates : []);
+  const editUnit = teamSettings(selectedTeam)?.estimateUnit ?? unit;
+  const estimateOptions = taskEstimates[editUnit as keyof typeof taskEstimates];
+  const moveChanges = Boolean(
+    editor &&
+    (editor.baselinePlacement.team_id !== selectedTeam ||
+      editor.baselinePlacement.project_id !== selectedProject ||
+      editor.baselinePlacement.direction_id !== selectedDirection),
+  );
+  const invalidPlacement =
+    Boolean(moveChanges && parentId) ||
+    (moveChanges &&
+      (!placement?.teams.some((item) => item.id === selectedTeam) ||
+        Boolean(selectedProject && !projectAvailable) ||
+        Boolean(selectedDirection && !directionAvailable)));
+  const invalidDelegate = Boolean(
+    editor &&
+    selectedDelegate &&
+    editor.baselinePlacement.delegate_member_id !== selectedDelegate &&
+    !delegates?.some((person) => person.id === selectedDelegate),
+  );
+  const invalidAssignee = Boolean(
+    editor &&
+    editor.fields.assignee_member_id &&
+    editor.fields.assignee_member_id !== (editor.baseline.assignee_member_id ?? "") &&
+    !assignees.some((person) => person.id === editor.fields.assignee_member_id),
+  );
+  const canSubmit = canSave && !saving && !invalidPlacement && !invalidDelegate && !invalidAssignee;
   const assignment = people.find((person) => person.id === detail.assignee_member_id);
+  const delegate = placement?.delegates.find((person) => person.id === delegateId);
   const availableEstimates = taskEstimates[unit as keyof typeof taskEstimates];
   const statusLabel = (state: TimeTaskState) =>
     localizedState(state, (key) => t(`workflow.${key}`));
+  const closedSubtasks = subtasks.filter(
+    ({ task }) =>
+      task.completed_at ||
+      task.canceled_at ||
+      isClosedTask(states.find((s) => s.id === task.state_id)),
+  ).length;
 
-  function editField(key: keyof EditableFields, value: string) {
-    setEditor((current) => current && { ...current, draft: { ...current.draft, [key]: value } });
-  }
-
-  function saveEdit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!editor || !canSave || stale || !editor.draft.title.trim()) return;
-    const patch = taskFieldPatch(editor.baseline, editor.draft);
-    if (!Object.keys(patch).length) {
-      setEditor(undefined);
-      return;
-    }
-    void save({ type: "update", id: detail.id, revision: editor.baseline.revision, patch }).then(
-      (success) => {
-        if (success) setEditor(undefined);
+  function changeTeam(id: string) {
+    if (!editor) return;
+    const destination = teamSettings(id);
+    const destinationPeople = destination?.people ?? (id === teamId ? people : []);
+    const destinationDelegates =
+      destination?.delegates ?? (id === teamId ? placement?.delegates : []);
+    const assignee = editor.fields.assignee_member_id;
+    changePlacement(
+      {
+        team_id: id,
+        delegate_member_id: destinationDelegates?.some((person) => person.id === selectedDelegate)
+          ? selectedDelegate
+          : "",
+      },
+      {
+        assignee_member_id: destinationPeople.some((person) => person.id === assignee)
+          ? assignee
+          : "",
+        estimate: (destination?.estimateUnit ?? unit) === editUnit ? editor.fields.estimate : "",
       },
     );
   }
 
-  function rebaseDraft() {
-    setEditor(
-      (current) =>
-        current && {
-          baseline: detail,
-          draft: {
-            ...editableFields(detail),
-            ...editedFields(editableFields(current.baseline), current.draft),
-          },
-        },
-    );
-    resetError();
+  function saveEdit(next?: "sibling" | "subtask") {
+    if (!canSubmit) return;
+    const context = {
+      teamId: selectedTeam,
+      projectId: selectedProject || undefined,
+      directionId: selectedDirection || undefined,
+    };
+    void control.submit().then((success) => {
+      if (!success || closed.current) return;
+      if (next === "sibling") newSibling?.(context);
+      if (next === "subtask") createSubtask?.(context);
+    });
   }
 
   return (
-    <Dialog
+    <Sheet
       open
       onOpenChange={(open) => {
-        if (!open && !busy) close();
+        if (!open) {
+          closed.current = true;
+          control.flush();
+          close();
+        }
       }}
     >
-      <DialogContent className="max-h-[100dvh] max-w-xl content-start overflow-y-auto max-sm:h-dvh max-sm:border-none sm:max-h-[90dvh]">
-        <DialogHeader className="pr-6 text-left">
+      <SheetContent
+        side="right"
+        className="grid h-dvh w-full grid-cols-1 content-start gap-4 overflow-y-auto px-4 sm:max-w-xl sm:px-6"
+        onEscapeKeyDown={(event) => {
+          if (editor && !saving) {
+            event.preventDefault();
+            control.cancel();
+          }
+        }}
+      >
+        <SheetHeader className="pr-6 text-left">
           <div className="flex items-center gap-2 text-sm text-muted-foreground">
             <span className="min-w-0 break-all font-mono">{identifier}</span>
             <Button
@@ -331,16 +455,26 @@ export function TaskCard({
             </Button>
             {copied && <span role="status">{t("copied")}</span>}
           </div>
-          <DialogTitle className="break-words text-xl leading-snug">{detail.title}</DialogTitle>
-          <DialogDescription className="break-words">
+          <SheetTitle className="break-words text-xl leading-snug">{detail.title}</SheetTitle>
+          <SheetDescription className="break-words">
             {[team, project, direction].filter(Boolean).join(" · ")}
-          </DialogDescription>
-        </DialogHeader>
+          </SheetDescription>
+        </SheetHeader>
         <TaskSelect
           label={t("status")}
           value={detail.state_id}
-          disabled={!canSave || Boolean(editor)}
+          disabled={
+            !canSave ||
+            statusDisabled ||
+            Boolean(editor) ||
+            latestRevision !== detail.revision ||
+            states.some((state) => state.id === detail.state_id && state.is_duplicate_state)
+          }
           onChange={(event) => {
+            if (onStatusChange) {
+              onStatusChange(event.target.value);
+              return;
+            }
             void save({
               type: "update",
               id: detail.id,
@@ -359,12 +493,22 @@ export function TaskCard({
           <div role="alert" className="space-y-2 rounded-md border p-3 text-sm">
             <p>{t("stale")}</p>
             <p className="break-words font-medium">{detail.title}</p>
-            {detail.description && (
-              <p className="max-h-24 overflow-auto whitespace-pre-wrap break-words text-muted-foreground">
-                {detail.description}
-              </p>
-            )}
-            <Button type="button" variant="outline" size="sm" onClick={rebaseDraft}>
+            <div className="max-h-32 overflow-auto text-muted-foreground">
+              {latestRevision !== detail.revision ? (
+                common("loading")
+              ) : detail.description ? (
+                <TaskDescription value={detail.description} />
+              ) : (
+                editorText("emptyDescription")
+              )}
+            </div>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={latestRevision !== detail.revision || Boolean(saving)}
+              onClick={control.rebase}
+            >
               {t("keepDraft")}
             </Button>
           </div>
@@ -375,113 +519,206 @@ export function TaskCard({
           </p>
         )}
         {editor ? (
-          <form className="space-y-4" onSubmit={saveEdit}>
-            <Label className="grid gap-1.5">
-              {t("title")}
-              <Input
-                required
-                maxLength={500}
-                pattern={String.raw`.*\S.*`}
-                value={editor.draft.title}
-                onChange={(event) => editField("title", event.target.value)}
-              />
-            </Label>
-            <Label className="grid gap-1.5">
-              {t("description")}
-              <Textarea
-                rows={5}
-                maxLength={65_536}
-                value={editor.draft.description}
-                onChange={(event) => editField("description", event.target.value)}
-              />
-            </Label>
-            <div className="grid gap-3 sm:grid-cols-2">
+          <form
+            onSubmit={(event) => {
+              event.preventDefault();
+              saveEdit();
+            }}
+          >
+            <fieldset className="min-w-0 space-y-4" disabled={saving === "fields"}>
               <Label className="grid gap-1.5">
-                {t("dueDate")}
+                {t("title")}
                 <Input
-                  type="date"
-                  value={editor.draft.due_date}
-                  onChange={(event) => editField("due_date", event.target.value)}
+                  required
+                  autoFocus
+                  maxLength={500}
+                  pattern={String.raw`.*\S.*`}
+                  value={editor.fields.title}
+                  onChange={(event) => changeField("title", event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
+                    event.preventDefault();
+                    if (!event.repeat && event.currentTarget.form?.reportValidity()) {
+                      saveEdit(event.shiftKey ? "subtask" : "sibling");
+                    }
+                  }}
                 />
               </Label>
-              <TaskSelect
-                label={t("priority")}
-                value={editor.draft.priority}
-                onChange={(event) => editField("priority", event.target.value)}
-              >
-                {[0, 1, 2, 3, 4].map((priority) => (
-                  <option value={priority} key={priority}>
-                    {t(`priorities.p${priority}`)}
-                  </option>
-                ))}
-              </TaskSelect>
-              {availableEstimates ? (
+              <Label className="grid gap-1.5">
+                {t("description")}
+                <Textarea
+                  rows={5}
+                  maxLength={65_536}
+                  value={editor.fields.description}
+                  onChange={(event) => changeField("description", event.target.value)}
+                />
+              </Label>
+              <p className="text-xs text-muted-foreground" role="status">
+                {editorText(
+                  saving === "description"
+                    ? "savingDescription"
+                    : editor.paused && control.dirtyDescription && !stale
+                      ? "descriptionNeedsSave"
+                      : "descriptionAutosave",
+                )}
+              </p>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <Label className="grid gap-1.5">
+                  {t("dueDate")}
+                  <Input
+                    type="date"
+                    value={editor.fields.due_date}
+                    onChange={(event) => changeField("due_date", event.target.value)}
+                  />
+                </Label>
                 <TaskSelect
-                  label={t("estimate")}
-                  value={editor.draft.estimate}
-                  onChange={(event) => editField("estimate", event.target.value)}
+                  label={t("priority")}
+                  value={editor.fields.priority}
+                  onChange={(event) => changeField("priority", event.target.value)}
                 >
-                  <option value="">{t("none")}</option>
-                  {availableEstimates.map(([value, name]) => (
-                    <option key={value} value={value}>
-                      {name}
+                  {[0, 1, 2, 3, 4].map((priority) => (
+                    <option value={priority} key={priority}>
+                      {t(`priorities.p${priority}`)}
                     </option>
                   ))}
                 </TaskSelect>
-              ) : (
-                <Label className="grid gap-1.5">
-                  {t("estimate")}
-                  <Input
-                    type="number"
-                    min={1}
-                    max={14_400}
-                    step={1}
-                    value={editor.draft.estimate}
-                    onChange={(event) => editField("estimate", event.target.value)}
-                  />
-                </Label>
-              )}
-              <TaskSelect
-                label={t("assignee")}
-                value={editor.draft.assignee_member_id}
-                onChange={(event) => editField("assignee_member_id", event.target.value)}
-              >
-                <option value="">{t("unassigned")}</option>
-                {editor.baseline.assignee_member_id &&
-                  !people.some((person) => person.id === editor.baseline.assignee_member_id) && (
-                    <option value={editor.baseline.assignee_member_id}>
-                      {t("unavailableMember")}
+                {estimateOptions ? (
+                  <TaskSelect
+                    label={t("estimate")}
+                    value={editor.fields.estimate}
+                    onChange={(event) => changeField("estimate", event.target.value)}
+                  >
+                    <option value="">{t("none")}</option>
+                    {estimateOptions.map(([value, name]) => (
+                      <option key={value} value={value}>
+                        {name}
+                      </option>
+                    ))}
+                  </TaskSelect>
+                ) : (
+                  <Label className="grid gap-1.5">
+                    {t("estimate")}
+                    <Input
+                      type="number"
+                      min={1}
+                      max={14_400}
+                      step={1}
+                      value={editor.fields.estimate}
+                      onChange={(event) => changeField("estimate", event.target.value)}
+                    />
+                  </Label>
+                )}
+                <TaskSelect
+                  label={t("assignee")}
+                  value={editor.fields.assignee_member_id}
+                  onChange={(event) => changeField("assignee_member_id", event.target.value)}
+                >
+                  <option value="">{t("unassigned")}</option>
+                  {editor.fields.assignee_member_id &&
+                    !assignees.some((person) => person.id === editor.fields.assignee_member_id) && (
+                      <option value={editor.fields.assignee_member_id} disabled>
+                        {t("unavailableMember")}
+                      </option>
+                    )}
+                  {assignees.map((person) => (
+                    <option value={person.id} key={person.id}>
+                      {person.name}
                     </option>
-                  )}
-                {people.map((person) => (
-                  <option value={person.id} key={person.id}>
-                    {person.name}
-                  </option>
-                ))}
-              </TaskSelect>
-            </div>
-            <div className="flex justify-end gap-2">
-              <Button
-                type="button"
-                variant="outline"
-                disabled={busy}
-                onClick={() => {
-                  setEditor(undefined);
-                  resetError();
-                }}
-              >
-                {common("cancel")}
-              </Button>
-              <Button type="submit" disabled={!canSave || stale}>
-                {busy ? t("saving") : common("save")}
-              </Button>
-            </div>
+                  ))}
+                </TaskSelect>
+                {placement && (
+                  <TaskSelect
+                    label={editorText("delegate")}
+                    value={selectedDelegate}
+                    onChange={(event) =>
+                      changePlacement({ delegate_member_id: event.target.value })
+                    }
+                  >
+                    <option value="">{t("none")}</option>
+                    {selectedDelegate &&
+                      !delegates?.some((person) => person.id === selectedDelegate) && (
+                        <option value={selectedDelegate} disabled>
+                          {t("unavailableMember")}
+                        </option>
+                      )}
+                    {delegates?.map((person) => (
+                      <option value={person.id} key={person.id}>
+                        {person.name}
+                      </option>
+                    ))}
+                  </TaskSelect>
+                )}
+                {editablePlacement && placement && (
+                  <>
+                    <TaskSelect
+                      label={t("team")}
+                      value={selectedTeam}
+                      onChange={(event) => changeTeam(event.target.value)}
+                    >
+                      {placement.teams.map((choice) => (
+                        <option value={choice.id} key={choice.id}>
+                          {choice.name}
+                        </option>
+                      ))}
+                    </TaskSelect>
+                    <TaskSelect
+                      label={t("project")}
+                      value={selectedProject}
+                      onChange={(event) =>
+                        changePlacement({ project_id: event.target.value, direction_id: "" })
+                      }
+                    >
+                      <option value="">{t("noProject")}</option>
+                      {selectedProject && !projectAvailable && (
+                        <option value={selectedProject} disabled>
+                          {t("unavailableProject")}
+                        </option>
+                      )}
+                      {placement.projects.map((choice) => (
+                        <option value={choice.id} key={choice.id}>
+                          {choice.name}
+                        </option>
+                      ))}
+                    </TaskSelect>
+                    <TaskSelect
+                      label={t("direction")}
+                      value={selectedDirection}
+                      disabled={!projectAvailable}
+                      onChange={(event) => changePlacement({ direction_id: event.target.value })}
+                    >
+                      <option value="">{t("noDirection")}</option>
+                      {selectedDirection && !directionAvailable && (
+                        <option value={selectedDirection} disabled>
+                          {t("unavailableDirection")}
+                        </option>
+                      )}
+                      {availableDirections?.map((choice) => (
+                        <option value={choice.id} key={choice.id}>
+                          {choice.name}
+                        </option>
+                      ))}
+                    </TaskSelect>
+                  </>
+                )}
+              </div>
+              <div className="flex justify-end gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={busy || Boolean(saving)}
+                  onClick={control.cancel}
+                >
+                  {common("cancel")}
+                </Button>
+                <Button type="submit" disabled={!canSubmit || stale}>
+                  {saving === "fields" ? t("saving") : common("save")}
+                </Button>
+              </div>
+            </fieldset>
           </form>
         ) : (
           <>
-            {detail.description && (
-              <p className="whitespace-pre-wrap break-words text-sm">{detail.description}</p>
-            )}
+            {detail.description && <TaskDescription value={detail.description} />}
             <dl className="grid grid-cols-2 gap-3 rounded-lg bg-muted/40 p-3 text-sm">
               <div>
                 <dt className="text-muted-foreground">{t("dueDate")}</dt>
@@ -509,6 +746,14 @@ export function TaskCard({
                     t(detail.assignee_member_id ? "unavailableMember" : "unassigned")}
                 </dd>
               </div>
+              {placement && (
+                <div>
+                  <dt className="text-muted-foreground">{editorText("delegate")}</dt>
+                  <dd className="break-words">
+                    {delegate?.name ?? t(delegateId ? "unavailableMember" : "none")}
+                  </dd>
+                </div>
+              )}
             </dl>
             {parent && (
               <Button
@@ -521,19 +766,12 @@ export function TaskCard({
             )}
             <div className="flex flex-wrap gap-2">
               {canWrite && (
-                <Button
-                  variant="outline"
-                  disabled={!canSave}
-                  onClick={() => {
-                    resetError();
-                    setEditor({ baseline: detail, draft: editableFields(detail) });
-                  }}
-                >
-                  {t("edit")}
+                <Button variant="outline" disabled={!canSave} onClick={control.start}>
+                  {control.hasRetainedDraft ? editorText("resumeDraft") : t("edit")}
                 </Button>
               )}
-              {canWrite && createSubtask && !task.parent_task_id && (
-                <Button variant="outline" disabled={!canSave} onClick={createSubtask}>
+              {canWrite && createSubtask && (
+                <Button variant="outline" disabled={!canSave} onClick={() => createSubtask()}>
                   <Plus aria-hidden />
                   {t("newSubtask")}
                 </Button>
@@ -541,7 +779,15 @@ export function TaskCard({
             </div>
             {!!subtasks.length && (
               <section className="space-y-2">
-                <h3 className="font-medium">{t("subtasks")}</h3>
+                <div className="flex items-center justify-between gap-2">
+                  <h3 className="font-medium">{t("subtasks")}</h3>
+                  <span className="text-sm tabular-nums text-muted-foreground">
+                    {editorText("subtasksClosed", {
+                      closed: closedSubtasks,
+                      total: subtasks.length,
+                    })}
+                  </span>
+                </div>
                 <ul className="divide-y rounded-lg border">
                   {subtasks.map((child) => (
                     <li key={child.task.id}>
@@ -560,9 +806,10 @@ export function TaskCard({
                 </ul>
               </section>
             )}
+            {taskFeatures}
           </>
         )}
-      </DialogContent>
-    </Dialog>
+      </SheetContent>
+    </Sheet>
   );
 }
