@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createClient } from "@/lib/supabase";
 import { authorization, useTimeUserId } from "@/hooks/use-time-workspace";
 import { catalogKey, tasksKey, timeWorkspaceQueries } from "@/hooks/time-query-keys";
+import { trashKey } from "@/hooks/use-time-trash";
 
 const pageSize = 500;
 type Client = ReturnType<typeof createClient>;
@@ -18,7 +19,8 @@ export type TimeCatalogAction =
   | ({ type: "edit"; kind: Kind; patch: Patch } & Scope)
   | ({ type: "moveDirection"; projectId: string; parentId?: string; beforeId?: string } & Scope)
   | ({ type: "reorder"; kind: "project" | "goal"; beforeId?: string } & Scope)
-  | ({ type: "trash" | "restore" | "purge"; kind: Kind } & Scope);
+  | ({ type: "trash"; kind: Kind; keepTasks?: boolean } & Scope)
+  | ({ type: "restore" | "purge" | "undoTrash"; kind: Kind } & Scope);
 
 export class TimeCatalogError extends Error {
   constructor(public readonly code?: string) {
@@ -170,14 +172,23 @@ function write(db: Client, workspaceId: string, action: TimeCatalogAction) {
     }
     case "trash":
     case "restore":
-    case "purge": {
+    case "purge":
+    case "undoTrash": {
       const target = {
         ...args,
         p_id: action.id,
         p_kind: action.kind,
         p_expected_revision: action.revision,
       };
-      if (action.type === "trash") return db.rpc("time_trash_catalog_item", target);
+      if (action.type === "trash")
+        return action.keepTasks === undefined
+          ? db.rpc("time_trash_catalog_item", target)
+          : db.rpc("time_trash_catalog_with_options", {
+              ...target,
+              p_keep_tasks: action.keepTasks,
+            });
+      if (action.type === "undoTrash")
+        return db.rpc("time_restore_trash_item", { ...target, p_mode: "undo" });
       if (action.type === "restore") return db.rpc("time_restore_catalog_item", target);
       return db.rpc("time_purge_catalog_item", target);
     }
@@ -202,7 +213,7 @@ export function useTimeCatalogMutation(workspaceId: string) {
     onSettled: async (_data, error) => {
       if (!error) {
         await cache.invalidateQueries(
-          timeWorkspaceQueries(userId, workspaceId, catalogKey, tasksKey),
+          timeWorkspaceQueries(userId, workspaceId, catalogKey, tasksKey, trashKey),
         );
       } else if (error instanceof TimeCatalogError && error.code === "PT409") {
         await cache.invalidateQueries(timeWorkspaceQueries(userId, workspaceId, catalogKey));

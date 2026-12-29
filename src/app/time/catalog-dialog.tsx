@@ -13,6 +13,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import type { TimeCatalogAction } from "@/hooks/use-time-catalog";
+import { useCatalogTrashPreview } from "@/hooks/use-time-trash";
 
 export type CatalogItem = {
   id: string;
@@ -37,7 +38,7 @@ export type CatalogDialogState =
   | { type: "createGoal"; projectId: string; weekStart: string }
   | { type: "edit"; item: CatalogItem }
   | { type: "move"; item: Extract<CatalogItem, { kind: "direction" }> }
-  | { type: "trash" | "purge"; item: CatalogItem; descendants: number };
+  | { type: "trash"; item: CatalogItem };
 
 type Choice = { id: string; name: string };
 type ParentChoice = Choice & { projectId: string };
@@ -51,6 +52,7 @@ export function mondayFor(date: string, offset = 0) {
 
 export function CatalogDialog({
   state,
+  workspaceId,
   teams,
   projects,
   parents,
@@ -60,6 +62,7 @@ export function CatalogDialog({
   save,
 }: {
   state: CatalogDialogState;
+  workspaceId: string;
   teams: Choice[];
   projects: Choice[];
   parents: ParentChoice[];
@@ -70,6 +73,7 @@ export function CatalogDialog({
 }) {
   const t = useTranslations("time.catalog");
   const common = useTranslations("common");
+  const trash = useTranslations("time.trash");
   const item = "item" in state ? state.item : null;
   const startingProject =
     "projectId" in state ? state.projectId : item && "projectId" in item ? item.projectId : "";
@@ -98,12 +102,14 @@ export function CatalogDialog({
     edit: "edit",
     move: "move",
     trash: "trashAction",
-    purge: "purge",
   }[state.type];
   const titleText = t(title);
   const editing = state.type === "edit";
   const creating = state.type.startsWith("create");
-  const confirming = state.type === "trash" || state.type === "purge";
+  const confirming = state.type === "trash";
+  const section = confirming && state.item.kind !== "goal";
+  const preview = useCatalogTrashPreview(workspaceId, section ? state.item : undefined);
+  const [keepTasks, setKeepTasks] = useState(false);
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -167,6 +173,7 @@ export function CatalogDialog({
           kind: state.item.kind,
           id: state.item.id,
           revision: state.item.revision,
+          ...(section ? { keepTasks } : {}),
         };
     }
     void save(action).then((success) => {
@@ -187,15 +194,58 @@ export function CatalogDialog({
           {(item || confirming) && (
             <DialogDescription className="break-words">
               {confirming
-                ? t(state.type === "trash" ? "trashDescription" : "purgeDescription", {
+                ? t("trashDescription", {
                     name: state.item.name,
-                    count: state.descendants,
+                    count: preview.data
+                      ? preview.data.directions + preview.data.goals + preview.data.tasks
+                      : 0,
                   })
                 : item?.name}
             </DialogDescription>
           )}
         </DialogHeader>
         <form className="space-y-4" onSubmit={submit}>
+          {section &&
+            (preview.isError ? (
+              <p role="alert" className="text-sm text-destructive">
+                {trash("previewError")}
+              </p>
+            ) : !preview.data ? (
+              <p role="status" className="text-sm text-muted-foreground">
+                {common("loading")}
+              </p>
+            ) : (
+              <fieldset disabled={busy} className="space-y-2 text-sm">
+                <legend className="pb-2 text-muted-foreground">
+                  {trash("impact", preview.data)}
+                </legend>
+                <Label className="flex items-center gap-2">
+                  <input
+                    type="radio"
+                    name="keep-tasks"
+                    checked={!keepTasks}
+                    onChange={() => setKeepTasks(false)}
+                  />
+                  {trash("trashTogether")}
+                </Label>
+                <Label className="flex items-center gap-2">
+                  <input
+                    type="radio"
+                    name="keep-tasks"
+                    checked={keepTasks}
+                    onChange={() => setKeepTasks(true)}
+                  />
+                  {trash("keepTasks")}
+                </Label>
+                {keepTasks && (
+                  <p className="pl-5 text-xs text-muted-foreground">
+                    {trash(
+                      state.item.kind === "project" ? "keepProjectTasks" : "keepDirectionTasks",
+                    )}
+                  </p>
+                )}
+              </fieldset>
+            ))}
           {(creating || editing) && (
             <Label className="grid gap-2">
               {t(nameLabel)}
@@ -320,6 +370,7 @@ export function CatalogDialog({
               variant={confirming ? "destructive" : "default"}
               disabled={
                 busy ||
+                (section && !preview.data) ||
                 (state.type === "move" && !projects.some((project) => project.id === projectId))
               }
             >

@@ -23,6 +23,7 @@ import {
 } from "@/hooks/use-time-workspace";
 import { TimeCatalog } from "./catalog";
 import { TimeTasksWithFeatures } from "./tasks";
+import { TimeTrash } from "./trash";
 
 type Context = { data: TimeWorkspace };
 
@@ -66,6 +67,14 @@ function WorkspaceTabs({ data }: Context) {
   const t = useTranslations("time");
   const { workspace } = data;
   const [tab, setTab] = useState("teams");
+  const [trashEntry, setTrashEntry] = useState<{
+    kind?: "task" | "goal";
+    origin: "projects" | "tasks";
+  }>();
+  function openTrash(origin: "projects" | "tasks", kind?: "task" | "goal") {
+    setTrashEntry({ kind, origin });
+    setTab("trash");
+  }
   const [projectContext, setProjectContext] = useState<{
     id: string;
     create: boolean;
@@ -76,6 +85,7 @@ function WorkspaceTabs({ data }: Context) {
       value={tab}
       onValueChange={(value) => {
         setTab(value);
+        setTrashEntry(undefined);
         setProjectContext(undefined);
       }}
       className="space-y-7 py-2"
@@ -94,13 +104,13 @@ function WorkspaceTabs({ data }: Context) {
           aria-label={t("title")}
           className="grid h-auto w-full grid-cols-3 text-foreground/75 sm:inline-flex sm:w-auto"
         >
-          {(["teams", "projects", "tasks", "members", "profile"] as const).map((key) => (
+          {(["teams", "projects", "tasks", "trash", "members", "profile"] as const).map((key) => (
             <TabsTrigger
               key={key}
               value={key}
               className="min-h-9 flex-1 px-2 text-xs sm:px-4 sm:text-sm"
             >
-              {t(key === "tasks" ? "task.heading" : key)}
+              {t(key === "tasks" ? "task.heading" : key === "trash" ? "trash.heading" : key)}
             </TabsTrigger>
           ))}
         </TabsList>
@@ -111,6 +121,7 @@ function WorkspaceTabs({ data }: Context) {
       <TabsContent value="projects">
         <TimeCatalog
           data={data}
+          onOpenTrash={(kind) => openTrash("projects", kind)}
           onShowTasks={(id, create, directionId) => {
             setProjectContext({ id, create, directionId });
             setTab("tasks");
@@ -118,7 +129,22 @@ function WorkspaceTabs({ data }: Context) {
         />
       </TabsContent>
       <TabsContent value="tasks">
-        <TimeTasksWithFeatures data={data} projectContext={projectContext} />
+        <TimeTasksWithFeatures
+          data={data}
+          projectContext={projectContext}
+          onOpenTrash={() => openTrash("tasks", "task")}
+        />
+      </TabsContent>
+      <TabsContent value="trash">
+        <TimeTrash
+          data={data}
+          key={trashEntry?.kind ?? "all"}
+          initialKind={trashEntry?.kind}
+          onBack={trashEntry && (() => setTab(trashEntry.origin))}
+          backLabel={
+            trashEntry && t(trashEntry.origin === "tasks" ? "trash.backToTasks" : "catalog.back")
+          }
+        />
       </TabsContent>
       <TabsContent value="members">
         <Directory data={data} />

@@ -123,19 +123,21 @@ function RowMenu({ name, actions, busy }: { name: string; actions: MenuAction[];
 export function TimeCatalog({
   data,
   onShowTasks,
+  onOpenTrash,
 }: {
   data: TimeWorkspace;
   onShowTasks?: (projectId: string, create: boolean, directionId?: string) => void;
+  onOpenTrash?: (kind?: "goal") => void;
 }) {
   const t = useTranslations("time.catalog");
   const task = useTranslations("time.task");
+  const trash = useTranslations("time.trash");
   const common = useTranslations("common");
   const locale = useLocale();
   const { workspace, me } = data;
   const catalog = useTimeCatalog(workspace.id);
   const mutation = useTimeCatalogMutation(workspace.id);
   const [projectId, setProjectId] = useState<string>();
-  const [showTrash, setShowTrash] = useState(false);
   const [week, setWeek] = useState(() => weekToday(workspace.time_zone));
   const [dialog, setDialog] = useState<CatalogDialogState>();
   const [undo, setUndo] = useState<TimeCatalogAction>();
@@ -152,8 +154,13 @@ export function TimeCatalog({
     try {
       await mutation.mutateAsync(action);
       if (action.type === "trash")
-        setUndo({ ...action, type: "restore", revision: action.revision + 1 });
-      if (action.type === "restore" || action.type === "purge") setUndo(undefined);
+        setUndo({
+          kind: action.kind,
+          id: action.id,
+          type: "undoTrash",
+          revision: action.revision + 1,
+        });
+      if (action.type === "undoTrash") setUndo(undefined);
       if (action.type === "createGoal") setWeek(action.weekStart);
       if (
         action.type === "edit" &&
@@ -186,7 +193,6 @@ export function TimeCatalog({
     );
 
   const member = me.kind === "human" && ["member", "admin", "owner"].includes(me.role);
-  const admin = member && ["admin", "owner"].includes(me.role);
   const myTeamIds = new Set(
     data.links.filter((link) => link.member_id === me.id).map((link) => link.team_id),
   );
@@ -276,14 +282,6 @@ export function TimeCatalog({
     return result;
   }
 
-  function confirm(type: "trash" | "purge", item: CatalogItem) {
-    open({
-      type,
-      item,
-      descendants: descendants(item).filter((child) => type === "purge" || !child.deletedAt).length,
-    });
-  }
-
   function reorder(item: CatalogItem, beforeId?: string, inside?: Direction) {
     if (item.kind === "direction") {
       void save({
@@ -334,7 +332,7 @@ export function TimeCatalog({
       actions.push({ label: t("down"), run: () => reorder(item, lane[index + 2]?.id) });
       if (index < lane.length - 2) actions.push({ label: t("bottom"), run: () => reorder(item) });
     }
-    actions.push({ label: t("trashAction"), run: () => confirm("trash", item) });
+    actions.push({ label: t("trashAction"), run: () => open({ type: "trash", item }) });
     return actions;
   }
 
@@ -477,80 +475,6 @@ export function TimeCatalog({
     );
   }
 
-  function trashList() {
-    const items = [...projects, ...directions, ...goals].filter((item) => item.deletedAt);
-    const roots = items
-      .filter((item) => {
-        if (item.kind === "project") return true;
-        if (projectsById.get(item.projectId)?.deletedAt === item.deletedAt) return false;
-        return (
-          item.kind !== "direction" ||
-          directionsById.get(item.parentId ?? "")?.deletedAt !== item.deletedAt
-        );
-      })
-      .sort((a, b) => String(b.deletedAt).localeCompare(String(a.deletedAt)));
-    if (!roots.length)
-      return (
-        <p className="rounded-xl border p-5 text-sm text-muted-foreground">{t("emptyTrash")}</p>
-      );
-    return (
-      <ul className="divide-y rounded-xl border bg-card">
-        {roots.map((item) => {
-          const allowed = canEdit(item);
-          const unavailable =
-            item.kind !== "project" &&
-            (Boolean(projectsById.get(item.projectId)?.deletedAt) ||
-              (item.kind === "direction" &&
-                Boolean(directionsById.get(item.parentId ?? "")?.deletedAt)));
-          const nested = descendants(item).filter(
-            (child) => child.deletedAt === item.deletedAt,
-          ).length;
-          return (
-            <li
-              key={`${item.kind}-${item.id}`}
-              className="flex flex-wrap items-center justify-between gap-2 p-3 sm:p-4"
-            >
-              <p className="min-w-0 flex-1 break-words text-sm font-medium">
-                {item.name}
-                <span className="block text-xs font-normal text-muted-foreground">
-                  {t(item.kind)}
-                  {nested > 0 && ` · ${t("nested", { count: nested })}`}
-                </span>
-              </p>
-              {allowed && (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  disabled={busy || unavailable}
-                  onClick={() =>
-                    void save({
-                      type: "restore",
-                      id: item.id,
-                      kind: item.kind,
-                      revision: item.revision,
-                    })
-                  }
-                >
-                  {t("restore")}
-                </Button>
-              )}
-              {allowed && admin && (
-                <RowMenu
-                  name={item.name}
-                  actions={[{ label: t("purge"), run: () => confirm("purge", item) }]}
-                  busy={busy}
-                />
-              )}
-              {unavailable && (
-                <p className="w-full text-xs text-muted-foreground">{t("restoreParent")}</p>
-              )}
-            </li>
-          );
-        })}
-      </ul>
-    );
-  }
-
   const openProjects = activeProjects.filter((item) => !isClosed(item));
   const closedProjects = activeProjects.filter(isClosed);
   const closedDirections = projectDirections.filter(
@@ -572,14 +496,8 @@ export function TimeCatalog({
   return (
     <section className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        {showTrash || current ? (
-          <Button
-            variant="ghost"
-            onClick={() => {
-              setProjectId(undefined);
-              setShowTrash(false);
-            }}
-          >
+        {current ? (
+          <Button variant="ghost" onClick={() => setProjectId(undefined)}>
             <ArrowLeft aria-hidden />
             {t("back")}
           </Button>
@@ -587,13 +505,13 @@ export function TimeCatalog({
           <h2 className="text-xl font-semibold tracking-tight">{t("projects")}</h2>
         )}
         <div className="flex flex-wrap gap-2">
-          {!showTrash && (
-            <Button variant="outline" onClick={() => setShowTrash(true)}>
+          {onOpenTrash && (
+            <Button variant="outline" onClick={() => onOpenTrash()}>
               <Trash2 aria-hidden />
               {t("trash")}
             </Button>
           )}
-          {!showTrash && !current && member && joined.length > 0 && (
+          {!current && member && joined.length > 0 && (
             <Button onClick={() => open({ type: "createProject" })}>
               <Plus aria-hidden />
               {t("newProject")}
@@ -620,12 +538,7 @@ export function TimeCatalog({
           </Button>
         </div>
       )}
-      {showTrash ? (
-        <>
-          <h2 className="text-xl font-semibold">{t("trash")}</h2>
-          {trashList()}
-        </>
-      ) : current ? (
+      {current ? (
         <>
           <header className="flex min-w-0 items-center gap-3 rounded-xl border bg-card p-4 sm:p-5">
             <ProjectMark project={current} />
@@ -734,6 +647,11 @@ export function TimeCatalog({
                   <ChevronRight aria-hidden />
                 </Button>
               </div>
+              {onOpenTrash && (
+                <Button variant="ghost" size="sm" onClick={() => onOpenTrash("goal")}>
+                  {trash("deletedGoals")}
+                </Button>
+              )}
               {projectGoals.length ? (
                 <ul className="divide-y rounded-xl border bg-card">
                   {projectGoals.map((goal) => (
@@ -796,6 +714,7 @@ export function TimeCatalog({
       {dialog && (
         <CatalogDialog
           key={dialog.type}
+          workspaceId={workspace.id}
           state={dialog}
           teams={joined}
           projects={targetProjects}

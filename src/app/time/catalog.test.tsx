@@ -12,7 +12,14 @@ import {
 import { mondayFor } from "./catalog-dialog";
 import { TimeCatalog } from "./catalog";
 
-const hooks = vi.hoisted(() => ({ useTimeCatalog: vi.fn(), useTimeCatalogMutation: vi.fn() }));
+const hooks = vi.hoisted(() => ({
+  useTimeCatalog: vi.fn(),
+  useTimeCatalogMutation: vi.fn(),
+  useCatalogTrashPreview: vi.fn(),
+}));
+vi.mock("@/hooks/use-time-trash", () => ({
+  useCatalogTrashPreview: hooks.useCatalogTrashPreview,
+}));
 vi.mock("@/hooks/use-time-catalog", async (load) => {
   const actual = await load<typeof import("@/hooks/use-time-catalog")>();
   return {
@@ -103,6 +110,7 @@ function show(
 ) {
   const mutateAsync = vi.fn(async (_action: unknown) => undefined);
   const reset = vi.fn();
+  const onOpenTrash = vi.fn();
   const data = { ...defaultData, ...options.data };
   hooks.useTimeCatalog.mockReturnValue({
     data: {
@@ -128,15 +136,18 @@ function show(
   const user = userEvent.setup();
   const rendered = render(
     <NextIntlClientProvider locale="en" messages={messages} timeZone="UTC">
-      <TimeCatalog data={data as never} />
+      <TimeCatalog data={data as never} onOpenTrash={onOpenTrash} />
     </NextIntlClientProvider>,
   );
-  return { user, mutateAsync, reset, ...rendered };
+  return { user, mutateAsync, reset, onOpenTrash, ...rendered };
 }
 
 beforeEach(() => {
   hooks.useTimeCatalog.mockReset();
   hooks.useTimeCatalogMutation.mockReset();
+  hooks.useCatalogTrashPreview.mockReturnValue({
+    data: { directions: 0, goals: 0, tasks: 0, openTasks: 0 },
+  });
 });
 
 describe("Time catalog screen", () => {
@@ -438,47 +449,41 @@ describe("Time catalog screen", () => {
     );
   });
 
-  it("restores deleted rows and restricts purge to workspace admins", async () => {
-    const trashed = { ...project, deleted_at: "2026-12-01T00:00:00Z", revision: 2 };
-    const { user, mutateAsync } = show({
-      catalog: { projects: [trashed], directions: [], goals: [] },
-    });
-    await user.click(screen.getByRole("button", { name: "Trash" }));
-    const item = within(screen.getByRole("listitem"));
-    await user.click(item.getByRole("button", { name: "Restore" }));
-    expect(mutateAsync).toHaveBeenCalledWith({
-      type: "restore",
-      kind: "project",
-      id: "p1",
-      revision: 2,
-    });
-    await user.click(screen.getByRole("button", { name: "Actions for Atlas" }));
-    await user.click(screen.getByRole("menuitem", { name: "Delete permanently" }));
-    await user.click(
-      within(screen.getByRole("dialog")).getByRole("button", { name: "Delete permanently" }),
-    );
-    expect(mutateAsync).toHaveBeenLastCalledWith({
-      type: "purge",
-      kind: "project",
-      id: "p1",
-      revision: 2,
-    });
+  it("opens the shared trash from projects and the weekly goals section", async () => {
+    const { user, onOpenTrash } = show();
+    await user.click(screen.getByRole("button", { name: "Trash", exact: true }));
+    expect(onOpenTrash).toHaveBeenLastCalledWith();
+    await user.click(screen.getByRole("button", { name: /AtlasPRJ-1/ }));
+    await user.click(screen.getByRole("button", { name: "Deleted weekly goals" }));
+    expect(onOpenTrash).toHaveBeenLastCalledWith("goal");
+  });
 
-    cleanup();
-    const { user: memberUser } = show({
-      data: { me: { ...member, role: "member" } },
-      catalog: { projects: [trashed] },
+  it("previews the section consequences, keeps tasks by choice and offers Undo", async () => {
+    hooks.useCatalogTrashPreview.mockReturnValue({
+      data: { directions: 2, goals: 1, tasks: 3, openTasks: 2 },
     });
-    await memberUser.click(screen.getByRole("button", { name: "Trash" }));
-    expect(screen.getByRole("button", { name: "Restore" })).toBeEnabled();
-    expect(screen.queryByRole("button", { name: "Actions for Atlas" })).not.toBeInTheDocument();
-    cleanup();
-    const { user: outsiderUser } = show({
-      data: { me: { ...member, role: "member" }, links: [] },
-      catalog: { projects: [trashed] },
+    const { user, mutateAsync } = show();
+    await user.click(screen.getByRole("button", { name: "Actions for Atlas" }));
+    await user.click(screen.getByRole("menuitem", { name: "Move to trash" }));
+    const dialog = within(screen.getByRole("dialog"));
+    expect(dialog.getByText("2 directions · 3 tasks (2 open) · 1 weekly goal")).toBeVisible();
+    await user.click(dialog.getByRole("radio", { name: "Keep the tasks" }));
+    expect(dialog.getByText("Move tasks to No project.")).toBeVisible();
+    await user.click(dialog.getByRole("button", { name: "Move to trash" }));
+    expect(mutateAsync).toHaveBeenLastCalledWith({
+      type: "trash",
+      kind: "project",
+      id: "p1",
+      revision: 1,
+      keepTasks: true,
     });
-    await outsiderUser.click(screen.getByRole("button", { name: "Trash" }));
-    expect(screen.queryByRole("button", { name: "Restore" })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Undo" }));
+    expect(mutateAsync).toHaveBeenLastCalledWith({
+      type: "undoTrash",
+      kind: "project",
+      id: "p1",
+      revision: 2,
+    });
   });
 
   it("surfaces save errors and closes stale edit dialogs after a conflict", async () => {
