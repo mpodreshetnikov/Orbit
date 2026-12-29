@@ -146,3 +146,186 @@ test("Time keeps a project, its nested directions, and its weekly goal through r
     });
   }
 });
+
+test("Time tasks support editing, subtasks, status, filters, reload, and a 390px viewport", async ({
+  page,
+  context,
+  baseURL,
+}) => {
+  test.setTimeout(360_000);
+  test.skip(
+    !ownerEmail ||
+      !baseURL ||
+      !process.env.NEXT_PUBLIC_SUPABASE_URL ||
+      !process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY,
+    "Requires a local Orbit instance, Supabase browser config, and E2E_TIME_OWNER_EMAIL",
+  );
+  if (
+    !ownerEmail ||
+    !baseURL ||
+    !process.env.NEXT_PUBLIC_SUPABASE_URL ||
+    !process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
+  )
+    return;
+  const origin = new URL(baseURL);
+  const supabase = new URL(process.env.NEXT_PUBLIC_SUPABASE_URL);
+  const loopback = ["localhost", "127.0.0.1", "::1"].includes(supabase.hostname);
+  test.skip(!loopback, "Task cleanup requires the local Supabase endpoint");
+  if (!loopback) return;
+  test.skip(
+    !["localhost", "127.0.0.1"].includes(origin.hostname),
+    "Requires a local Orbit instance",
+  );
+  await context.addCookies([{ name: "app.lang", value: "en", url: origin.origin }]);
+  await context.addInitScript(() => {
+    localStorage.setItem("app.settings", JSON.stringify({ state: { language: "en" }, version: 0 }));
+  });
+  const login = new URL("/auth/dev-login", origin);
+  login.search = new URLSearchParams({ email: ownerEmail, next: "/time" }).toString();
+  await page.goto(login.href);
+  await expect(page).toHaveURL(new URL("/time", origin).href);
+  await page.getByRole("tab", { name: "Tasks", exact: true }).click();
+
+  const nonce = randomUUID().slice(0, 8);
+  const originalTitle = `E2E task ${nonce}`;
+  const editedTitle = `E2E task edited ${nonce}`;
+  const childTitle = `E2E subtask ${nonce}`;
+  const dialog = page.getByRole("dialog");
+  const search = page.getByRole("searchbox", { name: "Search by title or identifier" });
+  const taskIds: string[] = [];
+  let taskWorkspaceId = "";
+  let accessToken = "";
+  page.on("request", async (request) => {
+    if (!request.url().includes("/rest/v1/rpc/time_create_task")) return;
+    const body = request.postDataJSON() as { p_workspace_id?: string };
+    taskWorkspaceId = body.p_workspace_id ?? taskWorkspaceId;
+    accessToken = (await request.allHeaders()).authorization ?? accessToken;
+  });
+  page.on("response", async (response) => {
+    if (!response.url().includes("/rest/v1/rpc/time_create_task")) return;
+    const value: unknown = await response.json();
+    if (typeof value === "string") taskIds.push(value);
+  });
+  const submit = async (label: string) => {
+    await dialog.getByRole("button", { name: label, exact: true }).click();
+    await expect(dialog).toBeHidden();
+  };
+
+  let testFailure: unknown;
+  try {
+    await page.getByRole("button", { name: "New task", exact: true }).click();
+    await dialog.getByLabel("Task title", { exact: true }).fill(originalTitle);
+    await submit("Create");
+    await expect.poll(() => taskIds.length).toBe(1);
+    expect(taskWorkspaceId).toBeTruthy();
+    expect(accessToken).toMatch(/^Bearer\s+\S+/);
+    await page.getByRole("button", { name: "Open task", exact: true }).click();
+    await dialog.getByRole("button", { name: "Edit", exact: true }).click();
+    await dialog.getByLabel("Task title", { exact: true }).fill(editedTitle);
+    await dialog
+      .getByLabel("Description", { exact: true })
+      .fill("Created by the responsive task flow.");
+    await dialog.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(dialog.getByRole("heading", { name: editedTitle, exact: true })).toBeVisible();
+
+    await dialog.getByRole("button", { name: "New subtask", exact: true }).click();
+    await dialog.getByLabel("Task title", { exact: true }).fill(childTitle);
+    await dialog.getByRole("button", { name: "Create", exact: true }).click();
+    await expect(dialog.getByRole("heading", { name: editedTitle, exact: true })).toBeVisible();
+    await expect.poll(() => taskIds.length).toBe(2);
+    const statusResponse = page.waitForResponse((response) => {
+      if (!response.url().includes("/rest/v1/rpc/time_update_task")) return false;
+      const request = response.request().postDataJSON() as {
+        p_task_id?: string;
+        p_patch?: { state_id?: string };
+      };
+      return request.p_task_id === taskIds[0] && typeof request.p_patch?.state_id === "string";
+    });
+    await dialog
+      .getByRole("combobox", { name: "Status", exact: true })
+      .selectOption({ label: "Done" });
+    const completed = await statusResponse;
+    expect(completed.ok()).toBeTruthy();
+    const status = dialog.getByRole("combobox", { name: "Status", exact: true });
+    await expect(status).toBeEnabled({ timeout: 60_000 });
+    await expect(status.locator("option:checked")).toHaveText("Done");
+    await expect(dialog.getByRole("heading", { name: editedTitle, exact: true })).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeHidden();
+    const closedNotice = page
+      .getByRole("status")
+      .filter({ hasText: "Task closed. It remains in All tasks." });
+    await expect(closedNotice).toBeVisible();
+    await closedNotice.getByRole("button", { name: "All tasks", exact: true }).click();
+    await search.fill(childTitle);
+    await expect(page.getByText(childTitle, { exact: true })).toBeVisible();
+
+    await page.reload();
+    await page.getByRole("tab", { name: "Tasks", exact: true }).click();
+    await page
+      .getByRole("combobox", { name: "View", exact: true })
+      .selectOption({ label: "All tasks" });
+    await search.fill(editedTitle);
+    await expect(page.getByText(editedTitle, { exact: true })).toBeVisible();
+    await search.fill(childTitle);
+    await expect(page.getByText(childTitle, { exact: true })).toBeVisible();
+    await expect
+      .poll(() =>
+        page.evaluate(
+          () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+        ),
+      )
+      .toBe(0);
+  } catch (error) {
+    testFailure = error;
+    throw error;
+  } finally {
+    try {
+      if (taskIds[0] && taskWorkspaceId && accessToken) {
+        const base = supabase.origin;
+        const headers = {
+          apikey: process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
+          Authorization: accessToken,
+        };
+        const parentQuery = `${base}/rest/v1/time_tasks?select=id,revision&workspace_id=eq.${taskWorkspaceId}&id=eq.${taskIds[0]}`;
+        const currentResponse = await context.request.get(parentQuery, { headers });
+        expect(currentResponse.ok()).toBeTruthy();
+        const currentRows = (await currentResponse.json()) as { id: string; revision: number }[];
+        if (currentRows.length) {
+          const trashed = await context.request.post(`${base}/rest/v1/rpc/time_trash_task`, {
+            headers,
+            data: {
+              p_workspace_id: taskWorkspaceId,
+              p_task_id: taskIds[0],
+              p_expected_revision: currentRows[0].revision,
+              p_keep_children: false,
+            },
+          });
+          expect(trashed.ok()).toBeTruthy();
+          const trashedResponse = await context.request.get(parentQuery, { headers });
+          expect(trashedResponse.ok()).toBeTruthy();
+          const trashedRows = (await trashedResponse.json()) as { id: string; revision: number }[];
+          const purgeRevision = trashedRows[0]?.revision ?? currentRows[0].revision + 1;
+          const purged = await context.request.post(`${base}/rest/v1/rpc/time_purge_task`, {
+            headers,
+            data: {
+              p_workspace_id: taskWorkspaceId,
+              p_task_id: taskIds[0],
+              p_expected_revision: purgeRevision,
+            },
+          });
+          expect(purged.ok()).toBeTruthy();
+          const ownedIds = taskIds.slice(0, 2);
+          const remainingResponse = await context.request.get(
+            `${base}/rest/v1/time_tasks?select=id&workspace_id=eq.${taskWorkspaceId}&id=in.(${ownedIds.join(",")})`,
+            { headers },
+          );
+          expect(remainingResponse.ok()).toBeTruthy();
+          expect(await remainingResponse.json()).toEqual([]);
+        }
+      }
+    } catch (cleanupError) {
+      if (!testFailure) throw cleanupError;
+    }
+  }
+});

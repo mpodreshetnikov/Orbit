@@ -1,0 +1,498 @@
+import { describe, expect, it } from "vitest";
+import type { CatalogDirection } from "@/hooks/use-time-catalog";
+import type {
+  TimeTask,
+  TimeTaskDetail,
+  TimeTaskState,
+  TimeTasksData,
+} from "@/hooks/use-time-tasks";
+import {
+  aliasesByTask,
+  availableTaskDirections,
+  buildTaskSections,
+  editedFields,
+  editableFields,
+  isClosedTask,
+  localDay,
+  localizedState,
+  matchesTaskView,
+  sortTaskRows,
+  taskEstimates,
+  taskFieldPatch,
+  taskIdentifier,
+  type TaskCriteria,
+  type TaskView,
+} from "./task-views";
+
+const task = (patch: Partial<TimeTask> = {}): TimeTask => ({
+  id: "task-a",
+  team_id: "team-a",
+  number: 1,
+  title: "Task A",
+  state_id: "todo",
+  project_id: "project-a",
+  direction_id: "direction-a",
+  parent_task_id: null,
+  assignee_member_id: null,
+  creator_member_id: "member-a",
+  delegate_member_id: null,
+  priority: 2,
+  estimate: null,
+  due_date: null,
+  revision: 1,
+  sort_order: 0,
+  archived_at: null,
+  completed_at: null,
+  canceled_at: null,
+  created_at: "2027-01-01T00:00:00Z",
+  updated_at: "2027-01-01T00:00:00Z",
+  ...patch,
+});
+
+const state = (id: string, type: string, position = 0, name = type): TimeTaskState => ({
+  id,
+  team_id: "team-a",
+  name,
+  type,
+  color: "slate",
+  position,
+  is_type_default: true,
+});
+const direction = (
+  id: string,
+  parent_id: string | null,
+  name: string,
+  extra: Partial<CatalogDirection> = {},
+): CatalogDirection => ({
+  id,
+  project_id: "p",
+  parent_id,
+  name,
+  closed_at: null,
+  color_index: 0,
+  sort_order: 0,
+  deleted_at: null,
+  revision: 1,
+  ...extra,
+});
+
+const todo = state("todo", "unstarted", 0, "Todo");
+const done = state("done", "completed", 1, "Done");
+const canceled = state("canceled", "canceled", 2, "Canceled");
+const triage = state("triage", "triage", 3, "Triage");
+const states = new Map([todo, done, canceled, triage].map((item) => [item.id, item]));
+const identifiers: TimeTasksData["identifiers"] = [
+  { task_id: "task-a", identifier: "OLD-4", is_current: false },
+  { task_id: "task-a", identifier: "NEW-2", is_current: true },
+  { task_id: "task-b", identifier: "NEW-3", is_current: true },
+];
+const aliases = aliasesByTask(identifiers);
+const display = {
+  states,
+  aliases,
+  identifier: (item: TimeTask) =>
+    taskIdentifier(
+      item,
+      "NEW",
+      aliases.get(item.id)?.find((alias) => alias.is_current)?.identifier,
+    ),
+  stateName: (item: TimeTaskState) => item.name,
+  projectName: (id: string | null) => id ?? "No project",
+  directionName: (id: string | null) => id ?? "No direction",
+  assigneeName: (id: string | null) => id ?? "Unassigned",
+  unknownState: "Unknown status",
+};
+const criteria: TaskCriteria = {
+  view: "all",
+  group: "none",
+  sort: "order",
+  search: "",
+  memberId: "member-a",
+  today: "2027-01-15",
+  recent: Date.parse("2027-01-08T00:00:00Z"),
+  locale: "en",
+};
+
+describe("Time task view helpers", () => {
+  it("converts instants to the local calendar day and recognizes terminal states", () => {
+    expect(localDay(new Date("2027-01-01T01:00:00Z"), "America/Los_Angeles")).toBe("2026-12-31");
+    expect(localDay(new Date("2027-01-01T23:00:00Z"), "Pacific/Auckland")).toBe("2027-01-02");
+    expect(isClosedTask(done)).toBe(true);
+    expect(isClosedTask(canceled)).toBe(true);
+    expect(isClosedTask(todo)).toBe(false);
+    expect(isClosedTask(undefined)).toBe(false);
+  });
+
+  it("matches each lifecycle view and excludes triage from normal task lists", () => {
+    const active = task({ due_date: "2027-01-14", priority: 1, delegate_member_id: "agent-a" });
+    const closed = task({
+      id: "task-closed",
+      state_id: "done",
+      completed_at: "2027-01-14T00:00:00Z",
+    });
+    const canceledTask = task({
+      id: "task-canceled",
+      state_id: "canceled",
+      canceled_at: "2027-01-14T00:00:00Z",
+    });
+    const archived = task({ id: "task-archive", archived_at: "2027-01-14T00:00:00Z" });
+    const queued = task({ id: "task-queued", state_id: "triage" });
+    const cases: [TimeTask, TimeTaskState | undefined, TaskView, boolean][] = [
+      [active, todo, "active", true],
+      [active, todo, "mine", false],
+      [{ ...active, assignee_member_id: "member-a" }, todo, "mine", true],
+      [active, todo, "created", true],
+      [active, todo, "overdue", true],
+      [active, todo, "urgent", true],
+      [active, todo, "withAgents", true],
+      [active, todo, "delegated", true],
+      [task({ state_id: "backlog" }), state("backlog", "backlog"), "backlog", true],
+      [task({ project_id: null }), todo, "noProject", true],
+      [closed, done, "recentlyClosed", true],
+      [{ ...closed, completed_at: "2027-01-01T00:00:00Z" }, done, "recentlyClosed", false],
+      [canceledTask, canceled, "canceled", true],
+      [archived, todo, "archive", true],
+      [archived, todo, "all", false],
+      [queued, triage, "all", false],
+    ];
+    for (const [item, itemState, view, expected] of cases) {
+      expect(
+        matchesTaskView(item, itemState, view, "member-a", criteria.today, criteria.recent),
+      ).toBe(expected);
+    }
+  });
+
+  it("groups by project and applies exact filters, including foreign assignees and finished states", () => {
+    const own = task({ assignee_member_id: "member-a" });
+    const foreign = task({
+      id: "task-b",
+      title: "Foreign",
+      assignee_member_id: "member-b",
+      priority: 1,
+    });
+    const closed = task({ id: "task-c", title: "Closed", state_id: "done", project_id: null });
+    const options: TaskCriteria = {
+      ...criteria,
+      group: "project",
+      assigneeId: "member-b",
+      priority: "1",
+    };
+    const sections = buildTaskSections([own, foreign, closed], options, display);
+    expect(sections).toEqual([{ id: "project-a", heading: "project-a", tasks: [foreign] }]);
+    const all = buildTaskSections(
+      [closed, foreign],
+      { ...criteria, group: "project", stateId: "done" },
+      display,
+    );
+    expect(all.map(({ id, heading }) => ({ id, heading }))).toEqual([
+      { id: "", heading: "No project" },
+    ]);
+    expect(all[0].tasks).toEqual([closed]);
+  });
+
+  it("searches the current and retired identifiers and prioritizes exact resolution", () => {
+    const first = task();
+    const second = task({ id: "task-b", number: 3, title: "Another task" });
+    const search = (value: string, referenceId: string | null = null) =>
+      buildTaskSections(
+        [first, second],
+        { ...criteria, view: "mine", search: value, referenceId },
+        display,
+      ).flatMap((section) => section.tasks.map((item) => item.id));
+    expect(search("old-4")).toEqual(["task-a"]);
+    expect(search("new-3")).toEqual(["task-b"]);
+    expect(search("not in my view", "task-b")).toEqual(["task-b"]);
+    expect(taskIdentifier(first, "TEAM")).toBe("TEAM-1");
+    expect(taskIdentifier(first)).toBe("task-a");
+  });
+
+  it("orders within groups by each supported sort and keeps state group order", () => {
+    const later = task({
+      id: "task-b",
+      title: "Later",
+      sort_order: 2,
+      priority: 1,
+      due_date: "2027-01-20",
+      created_at: "2027-01-02T00:00:00Z",
+      updated_at: "2027-01-03T00:00:00Z",
+    });
+    const earlier = task({
+      id: "task-a",
+      title: "Earlier",
+      sort_order: 1,
+      priority: 3,
+      due_date: "2027-01-10",
+      created_at: "2027-01-03T00:00:00Z",
+      updated_at: "2027-01-01T00:00:00Z",
+    });
+    const sortedIds = (sort: TaskCriteria["sort"]) =>
+      [later, earlier].sort((a, b) => sortTaskRows(a, b, sort)).map(({ id }) => id);
+    expect(sortedIds("order")).toEqual(["task-a", "task-b"]);
+    expect(sortedIds("priority")).toEqual(["task-b", "task-a"]);
+    expect(sortedIds("due")).toEqual(["task-a", "task-b"]);
+    expect(sortedIds("created")).toEqual(["task-a", "task-b"]);
+    expect(sortedIds("updated")).toEqual(["task-b", "task-a"]);
+    const sections = buildTaskSections([later, earlier], { ...criteria, group: "state" }, display);
+    expect(sections[0]).toMatchObject({ heading: "Todo", tasks: [earlier, later] });
+  });
+
+  it("maps only changed fields, clears optional values, and converts numeric inputs", () => {
+    const base: TimeTaskDetail = {
+      id: "task-a",
+      title: "Original",
+      description: "Details",
+      revision: 4,
+      state_id: "todo",
+      priority: 2,
+      estimate: 5,
+      due_date: "2027-02-01",
+      assignee_member_id: "member-a",
+    };
+    const original = editableFields(base);
+    expect(editedFields(original, { ...original })).toEqual({});
+    expect(
+      taskFieldPatch(base, {
+        ...original,
+        title: "  Renamed  ",
+        description: "",
+        due_date: "",
+        priority: "4",
+        estimate: "8",
+        assignee_member_id: "member-b",
+      }),
+    ).toEqual({
+      title: "Renamed",
+      description: null,
+      due_date: null,
+      priority: 4,
+      estimate: 8,
+      assignee_member_id: "member-b",
+    });
+    expect(taskFieldPatch(base, { ...original, estimate: "", assignee_member_id: "" })).toEqual({
+      estimate: null,
+      assignee_member_id: null,
+    });
+  });
+
+  it("keeps estimate scales and filters out directions with a closed, deleted, or missing ancestor", () => {
+    expect(taskEstimates.points_linear.map(([value]) => value)).toEqual([1, 2, 3, 4, 5]);
+    expect(taskEstimates.points_fibonacci.map(([value]) => value)).toEqual([1, 2, 3, 5, 8, 13, 21]);
+    expect(taskEstimates.points_tshirt.map(([, label]) => label)).toEqual([
+      "XS",
+      "S",
+      "M",
+      "L",
+      "XL",
+      "XXL",
+      "XXXL",
+    ]);
+    const directions = [
+      direction("root", null, "Root"),
+      direction("child", "root", "Child"),
+      direction("closed-child", "closed", "Hidden"),
+      direction("orphan", "missing", "Orphan"),
+      direction("deleted", null, "Deleted", { deleted_at: "2027-01-01T00:00:00Z" }),
+    ];
+    const byId = new Map(directions.map((direction) => [direction.id, direction]));
+    byId.set("closed", direction("closed", null, "Closed", { closed_at: "2027-01-01T00:00:00Z" }));
+    expect(availableTaskDirections(directions, byId).map(({ id }) => id)).toEqual([
+      "root",
+      "child",
+    ]);
+  });
+
+  it("localizes seeded workflow labels while preserving custom names", () => {
+    expect(localizedState(todo, (key) => `translated:${key}`)).toBe("translated:todo");
+    expect(localizedState(state("custom", "started", 2, "Review"), (key) => key)).toBe("Review");
+  });
+
+  it("applies each structured filter independently and in combination", () => {
+    const assigned = task({
+      id: "assigned",
+      team_id: "team-a",
+      project_id: "project-a",
+      direction_id: "direction-a",
+      state_id: "todo",
+      priority: 2,
+      assignee_member_id: "member-a",
+    });
+    const unassigned = task({
+      id: "unassigned",
+      team_id: "team-b",
+      project_id: "project-b",
+      direction_id: "direction-b",
+      state_id: "done",
+      priority: 0,
+      assignee_member_id: null,
+    });
+    const tasks = [assigned, unassigned];
+    const selected = (patch: Partial<TaskCriteria>) =>
+      buildTaskSections(tasks, { ...criteria, ...patch }, display).flatMap((section) =>
+        section.tasks.map((item) => item.id),
+      );
+
+    expect(selected({ teamId: "team-a" })).toEqual(["assigned"]);
+    expect(selected({ projectId: "project-b" })).toEqual(["unassigned"]);
+    expect(selected({ directionId: "direction-a" })).toEqual(["assigned"]);
+    expect(selected({ stateId: "done" })).toEqual(["unassigned"]);
+    expect(selected({ priority: "0" })).toEqual(["unassigned"]);
+    expect(selected({ assigneeId: "member-a" })).toEqual(["assigned"]);
+    expect(selected({ assigneeId: "none" })).toEqual(["unassigned"]);
+    expect(
+      selected({
+        teamId: "team-b",
+        projectId: "project-b",
+        stateId: "done",
+        priority: "0",
+        assigneeId: "none",
+      }),
+    ).toEqual(["unassigned"]);
+    expect(selected({ teamId: "team-a", projectId: "project-b" })).toEqual([]);
+  });
+
+  it("forms every grouping with null and unknown labels and keeps state position order", () => {
+    const second = task({
+      id: "second",
+      number: 2,
+      project_id: null,
+      direction_id: null,
+      assignee_member_id: null,
+      state_id: "missing",
+    });
+    const first = task({
+      id: "first",
+      number: 1,
+      project_id: "project-a",
+      direction_id: "direction-a",
+      assignee_member_id: "member-a",
+      state_id: "done",
+    });
+    const grouped = (group: TaskCriteria["group"]) =>
+      buildTaskSections(
+        [second, first],
+        { ...criteria, group },
+        { ...display, unknownState: "Unknown status" },
+      );
+
+    expect(grouped("none")).toEqual([{ id: "", heading: "", tasks: [first, second] }]);
+    expect(grouped("project").map(({ id, heading }) => [id, heading])).toEqual([
+      ["", "No project"],
+      ["project-a", "project-a"],
+    ]);
+    expect(grouped("direction").map(({ id, heading }) => [id, heading])).toEqual([
+      ["direction-a", "direction-a"],
+      ["", "No direction"],
+    ]);
+    expect(grouped("assignee").map(({ id, heading }) => [id, heading])).toEqual([
+      ["member-a", "member-a"],
+      ["", "Unassigned"],
+    ]);
+    expect(grouped("state").map(({ id, heading }) => [id, heading])).toEqual([
+      ["Done", "Done"],
+      ["Unknown status", "Unknown status"],
+    ]);
+  });
+
+  it("breaks sort ties with natural identifiers and puts missing priority and dates last", () => {
+    const numbered = [
+      task({ id: "ten", number: 10, sort_order: 0, priority: 0, due_date: null }),
+      task({ id: "two", number: 2, sort_order: 0, priority: 0, due_date: null }),
+      task({ id: "urgent", number: 20, sort_order: 0, priority: 1, due_date: "2027-01-20" }),
+    ];
+    const ids = (sort: TaskCriteria["sort"]) =>
+      buildTaskSections(numbered, { ...criteria, sort }, display).flatMap((section) =>
+        section.tasks.map(({ id }) => id),
+      );
+    expect(ids("order")).toEqual(["two", "ten", "urgent"]);
+    expect(ids("priority")).toEqual(["urgent", "two", "ten"]);
+    expect(ids("due")).toEqual(["urgent", "two", "ten"]);
+    expect(sortTaskRows(task({ priority: 0 }), task({ priority: 4 }), "priority")).toBeGreaterThan(
+      0,
+    );
+    expect(
+      sortTaskRows(task({ due_date: null }), task({ due_date: "2027-01-20" }), "due"),
+    ).toBeGreaterThan(0);
+  });
+
+  it("handles due dates, recent-close cutoff, and final-state negatives at boundaries", () => {
+    const dueToday = task({ due_date: criteria.today });
+    const pastDue = task({ due_date: "2027-01-14" });
+    const closedPastDue = task({
+      due_date: "2027-01-01",
+      state_id: "done",
+      completed_at: "2027-01-14T00:00:00Z",
+    });
+    const atCutoff = task({
+      state_id: "done",
+      completed_at: new Date(criteria.recent).toISOString(),
+    });
+    const missingClose = task({ id: "missing-close", state_id: "done" });
+    const check = (item: TimeTask, itemState: TimeTaskState | undefined, view: TaskView) =>
+      matchesTaskView(item, itemState, view, "member-a", criteria.today, criteria.recent);
+    expect(check(dueToday, todo, "overdue")).toBe(false);
+    expect(check(pastDue, todo, "overdue")).toBe(true);
+    expect(check(closedPastDue, done, "overdue")).toBe(false);
+    expect(check(atCutoff, done, "recentlyClosed")).toBe(true);
+    expect(check(missingClose, done, "recentlyClosed")).toBe(false);
+    expect(
+      check(task({ delegate_member_id: "agent-a", state_id: "done" }), done, "withAgents"),
+    ).toBe(false);
+    expect(
+      check(
+        task({ delegate_member_id: "agent-a", creator_member_id: "member-b" }),
+        todo,
+        "delegated",
+      ),
+    ).toBe(false);
+    expect(check(task({ creator_member_id: "member-b" }), todo, "created")).toBe(false);
+    expect(check(task({ assignee_member_id: "member-b" }), todo, "mine")).toBe(false);
+    expect(check(task({ state_id: "todo" }), todo, "backlog")).toBe(false);
+    expect(check(task({ priority: 2 }), todo, "urgent")).toBe(false);
+    expect(check(task({ project_id: "project-a" }), todo, "noProject")).toBe(false);
+    expect(check(task({ state_id: "done" }), done, "canceled")).toBe(false);
+    expect(check(task({ state_id: "done" }), done, "active")).toBe(false);
+    expect(check(task({ state_id: "canceled" }), canceled, "active")).toBe(false);
+  });
+
+  it("matches partial titles, partial aliases, and UUID references and defaults nullable fields", () => {
+    const uuid = "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11";
+    const item = task({ id: uuid, title: "Prepare the greenhouse" });
+    const find = (search: string, referenceId: string | null = null) =>
+      buildTaskSections([item], { ...criteria, search, referenceId }, display).flatMap((section) =>
+        section.tasks.map(({ id }) => id),
+      );
+    const uuidItem = task({ id: uuid, title: "UUID task" });
+    const byUuid = buildTaskSections([uuidItem], { ...criteria, search: uuid }, display).flatMap(
+      (section) => section.tasks.map(({ id }) => id),
+    );
+    expect(find("greenhouse")).toEqual([uuid]);
+    const retiredAlias = buildTaskSections(
+      [task()],
+      { ...criteria, search: "old-" },
+      display,
+    ).flatMap((section) => section.tasks.map(({ id }) => id));
+    expect(retiredAlias).toEqual(["task-a"]);
+    expect(byUuid).toEqual([uuid]);
+    expect(find("different text", uuid)).toEqual([uuid]);
+
+    const nullable: TimeTaskDetail = {
+      id: "task-null",
+      title: "Nullable",
+      description: null,
+      revision: 1,
+      state_id: "todo",
+      priority: 0,
+      estimate: null,
+      due_date: null,
+      assignee_member_id: null,
+    };
+    expect(editableFields(nullable)).toEqual({
+      title: "Nullable",
+      description: "",
+      due_date: "",
+      assignee_member_id: "",
+      priority: "0",
+      estimate: "",
+    });
+  });
+});
