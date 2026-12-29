@@ -2960,6 +2960,86 @@ export type Database = {
           },
         ]
       }
+      time_directions: {
+        Row: {
+          closed_at: string | null
+          color_index: number
+          created_at: string
+          created_by: string | null
+          deleted_at: string | null
+          id: string
+          name: string
+          parent_id: string | null
+          project_id: string
+          revision: number
+          sort_order: number
+          updated_at: string
+          updated_by: string | null
+          workspace_id: string
+        }
+        Insert: {
+          closed_at?: string | null
+          color_index?: number
+          created_at?: string
+          created_by?: string | null
+          deleted_at?: string | null
+          id?: string
+          name: string
+          parent_id?: string | null
+          project_id: string
+          revision?: number
+          sort_order?: number
+          updated_at?: string
+          updated_by?: string | null
+          workspace_id: string
+        }
+        Update: {
+          closed_at?: string | null
+          color_index?: number
+          created_at?: string
+          created_by?: string | null
+          deleted_at?: string | null
+          id?: string
+          name?: string
+          parent_id?: string | null
+          project_id?: string
+          revision?: number
+          sort_order?: number
+          updated_at?: string
+          updated_by?: string | null
+          workspace_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "time_catalog_directions_parent_fk"
+            columns: ["workspace_id", "project_id", "parent_id"]
+            isOneToOne: false
+            referencedRelation: "time_directions"
+            referencedColumns: ["workspace_id", "project_id", "id"]
+          },
+          {
+            foreignKeyName: "time_catalog_directions_project_fk"
+            columns: ["workspace_id", "project_id"]
+            isOneToOne: false
+            referencedRelation: "time_projects"
+            referencedColumns: ["workspace_id", "id"]
+          },
+          {
+            foreignKeyName: "time_directions_created_by_catalog"
+            columns: ["workspace_id", "created_by"]
+            isOneToOne: false
+            referencedRelation: "time_members"
+            referencedColumns: ["workspace_id", "id"]
+          },
+          {
+            foreignKeyName: "time_directions_updated_by_catalog"
+            columns: ["workspace_id", "updated_by"]
+            isOneToOne: false
+            referencedRelation: "time_members"
+            referencedColumns: ["workspace_id", "id"]
+          },
+        ]
+      }
       time_event_types: {
         Row: {
           aliases: string[]
@@ -3200,6 +3280,86 @@ export type Database = {
           },
         ]
       }
+      time_projects: {
+        Row: {
+          closed_at: string | null
+          color_index: number
+          created_at: string
+          created_by: string | null
+          deleted_at: string | null
+          icon: string | null
+          id: string
+          lead_team_id: string
+          name: string
+          revision: number
+          sort_order: number
+          updated_at: string
+          updated_by: string | null
+          workspace_id: string
+        }
+        Insert: {
+          closed_at?: string | null
+          color_index?: number
+          created_at?: string
+          created_by?: string | null
+          deleted_at?: string | null
+          icon?: string | null
+          id?: string
+          lead_team_id: string
+          name: string
+          revision?: number
+          sort_order?: number
+          updated_at?: string
+          updated_by?: string | null
+          workspace_id: string
+        }
+        Update: {
+          closed_at?: string | null
+          color_index?: number
+          created_at?: string
+          created_by?: string | null
+          deleted_at?: string | null
+          icon?: string | null
+          id?: string
+          lead_team_id?: string
+          name?: string
+          revision?: number
+          sort_order?: number
+          updated_at?: string
+          updated_by?: string | null
+          workspace_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "time_catalog_projects_lead_team_fk"
+            columns: ["workspace_id", "lead_team_id"]
+            isOneToOne: false
+            referencedRelation: "time_teams"
+            referencedColumns: ["workspace_id", "id"]
+          },
+          {
+            foreignKeyName: "time_catalog_projects_workspace_fk"
+            columns: ["workspace_id"]
+            isOneToOne: false
+            referencedRelation: "time_workspaces"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "time_projects_created_by_catalog"
+            columns: ["workspace_id", "created_by"]
+            isOneToOne: false
+            referencedRelation: "time_members"
+            referencedColumns: ["workspace_id", "id"]
+          },
+          {
+            foreignKeyName: "time_projects_updated_by_catalog"
+            columns: ["workspace_id", "updated_by"]
+            isOneToOne: false
+            referencedRelation: "time_members"
+            referencedColumns: ["workspace_id", "id"]
+          },
+        ]
+      }
       time_team_key_history: {
         Row: {
           active_from: string
@@ -3406,6 +3566,76 @@ export type Database = {
           },
           {
             foreignKeyName: "time_teams_workspace_id_updated_by_fkey"
+            columns: ["workspace_id", "updated_by"]
+            isOneToOne: false
+            referencedRelation: "time_members"
+            referencedColumns: ["workspace_id", "id"]
+          },
+        ]
+      }
+      time_weekly_goals: {
+        Row: {
+          completed_at: string | null
+          created_at: string
+          created_by: string | null
+          deleted_at: string | null
+          id: string
+          project_id: string
+          revision: number
+          sort_order: number
+          title: string
+          updated_at: string
+          updated_by: string | null
+          week_start: string
+          workspace_id: string
+        }
+        Insert: {
+          completed_at?: string | null
+          created_at?: string
+          created_by?: string | null
+          deleted_at?: string | null
+          id?: string
+          project_id: string
+          revision?: number
+          sort_order?: number
+          title: string
+          updated_at?: string
+          updated_by?: string | null
+          week_start: string
+          workspace_id: string
+        }
+        Update: {
+          completed_at?: string | null
+          created_at?: string
+          created_by?: string | null
+          deleted_at?: string | null
+          id?: string
+          project_id?: string
+          revision?: number
+          sort_order?: number
+          title?: string
+          updated_at?: string
+          updated_by?: string | null
+          week_start?: string
+          workspace_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "time_catalog_weekly_goals_project_fk"
+            columns: ["workspace_id", "project_id"]
+            isOneToOne: false
+            referencedRelation: "time_projects"
+            referencedColumns: ["workspace_id", "id"]
+          },
+          {
+            foreignKeyName: "time_weekly_goals_created_by_catalog"
+            columns: ["workspace_id", "created_by"]
+            isOneToOne: false
+            referencedRelation: "time_members"
+            referencedColumns: ["workspace_id", "id"]
+          },
+          {
+            foreignKeyName: "time_weekly_goals_updated_by_catalog"
             columns: ["workspace_id", "updated_by"]
             isOneToOne: false
             referencedRelation: "time_members"
@@ -4257,13 +4487,140 @@ export type Database = {
         Args: { p_owner_email?: string }
         Returns: string
       }
+      time_can_edit_project: {
+        Args: { p_project_id: string }
+        Returns: boolean
+      }
       time_can_manage_team: { Args: { p_team_id: string }; Returns: boolean }
+      time_can_read_project: {
+        Args: { p_project_id: string }
+        Returns: boolean
+      }
       time_candidate: { Args: { p_email: string }; Returns: string }
+      time_catalog_batch: {
+        Args: {
+          p_batch_at: string
+          p_id: string
+          p_include_all: boolean
+          p_kind: string
+          p_workspace_id: string
+        }
+        Returns: {
+          depth: number
+          item_id: string
+          item_kind: string
+        }[]
+      }
+      time_catalog_item: {
+        Args: {
+          p_expected_revision: number
+          p_id: string
+          p_in_trash: boolean
+          p_kind: string
+          p_workspace_id: string
+        }
+        Returns: Json
+      }
+      time_catalog_lane: {
+        Args: {
+          p_kind: string
+          p_parent_id: string
+          p_project_id: string
+          p_week_start: string
+          p_workspace_id: string
+        }
+        Returns: {
+          id: string
+          sort_order: number
+        }[]
+      }
+      time_catalog_legacy_tasks: {
+        Args: {
+          p_batch_at: string
+          p_directions: string[]
+          p_id: string
+          p_include_all: boolean
+          p_kind: string
+          p_workspace_id: string
+        }
+        Returns: string[]
+      }
+      time_catalog_open_project: {
+        Args: {
+          p_allow_closed: boolean
+          p_project_id: string
+          p_workspace_id: string
+        }
+        Returns: undefined
+      }
+      time_catalog_parent: {
+        Args: {
+          p_allow_closed?: boolean
+          p_moving_id: string
+          p_parent_id: string
+          p_project_id: string
+          p_workspace_id: string
+        }
+        Returns: undefined
+      }
+      time_catalog_patch: {
+        Args: { p_keys: string[]; p_patch: Json }
+        Returns: undefined
+      }
+      time_catalog_position: {
+        Args: {
+          p_actor: string
+          p_before_id: string
+          p_kind: string
+          p_moving_id: string
+          p_parent_id: string
+          p_project_id: string
+          p_week_start: string
+          p_workspace_id: string
+        }
+        Returns: number
+      }
+      time_catalog_subtree: {
+        Args: { p_direction_id: string; p_workspace_id: string }
+        Returns: {
+          depth: number
+          id: string
+        }[]
+      }
+      time_catalog_table: { Args: { p_kind: string }; Returns: unknown }
+      time_create_direction: {
+        Args: {
+          p_details?: Json
+          p_name: string
+          p_parent_id?: string
+          p_project_id: string
+          p_workspace_id: string
+        }
+        Returns: string
+      }
+      time_create_project: {
+        Args: {
+          p_details?: Json
+          p_name: string
+          p_team_id?: string
+          p_workspace_id: string
+        }
+        Returns: string
+      }
       time_create_team: {
         Args: {
           p_details?: Json
           p_key: string
           p_name: string
+          p_workspace_id: string
+        }
+        Returns: string
+      }
+      time_create_weekly_goal: {
+        Args: {
+          p_project_id: string
+          p_title: string
+          p_week_start: string
           p_workspace_id: string
         }
         Returns: string
@@ -4318,12 +4675,32 @@ export type Database = {
         Args: { p_min_role: string; p_workspace_id: string }
         Returns: string
       }
+      time_move_direction: {
+        Args: {
+          p_before_id?: string
+          p_direction_id: string
+          p_expected_revision: number
+          p_parent_id?: string
+          p_project_id: string
+          p_workspace_id: string
+        }
+        Returns: undefined
+      }
       time_new_identity: {
         Args: { p_auth_user_id: string; p_member_id: string }
         Returns: {
           display_name: string
           handle: string
         }[]
+      }
+      time_purge_catalog_item: {
+        Args: {
+          p_expected_revision: number
+          p_id: string
+          p_kind: string
+          p_workspace_id: string
+        }
+        Returns: undefined
       }
       time_record_catalog_migration: {
         Args: {
@@ -4333,8 +4710,45 @@ export type Database = {
         }
         Returns: string
       }
+      time_reorder_project: {
+        Args: {
+          p_before_id?: string
+          p_expected_revision: number
+          p_project_id: string
+          p_workspace_id: string
+        }
+        Returns: undefined
+      }
+      time_reorder_weekly_goal: {
+        Args: {
+          p_before_id?: string
+          p_expected_revision: number
+          p_goal_id: string
+          p_workspace_id: string
+        }
+        Returns: undefined
+      }
+      time_restore_catalog_item: {
+        Args: {
+          p_expected_revision: number
+          p_id: string
+          p_kind: string
+          p_workspace_id: string
+        }
+        Returns: undefined
+      }
       time_seed_workflow_states: {
         Args: { p_team_id: string }
+        Returns: undefined
+      }
+      time_set_catalog_trash: {
+        Args: {
+          p_expected_revision: number
+          p_id: string
+          p_kind: string
+          p_restore: boolean
+          p_workspace_id: string
+        }
         Returns: undefined
       }
       time_set_member_active: {
@@ -4354,6 +4768,24 @@ export type Database = {
         }
         Returns: undefined
       }
+      time_trash_catalog_item: {
+        Args: {
+          p_expected_revision: number
+          p_id: string
+          p_kind: string
+          p_workspace_id: string
+        }
+        Returns: undefined
+      }
+      time_update_direction: {
+        Args: {
+          p_direction_id: string
+          p_expected_revision: number
+          p_patch: Json
+          p_workspace_id: string
+        }
+        Returns: undefined
+      }
       time_update_preferences: {
         Args: { p_patch: Json; p_workspace_id: string }
         Returns: undefined
@@ -4362,8 +4794,26 @@ export type Database = {
         Args: { p_member_id: string; p_patch: Json; p_workspace_id: string }
         Returns: undefined
       }
+      time_update_project: {
+        Args: {
+          p_expected_revision: number
+          p_patch: Json
+          p_project_id: string
+          p_workspace_id: string
+        }
+        Returns: undefined
+      }
       time_update_team: {
         Args: { p_patch: Json; p_team_id: string; p_workspace_id: string }
+        Returns: undefined
+      }
+      time_update_weekly_goal: {
+        Args: {
+          p_expected_revision: number
+          p_goal_id: string
+          p_patch: Json
+          p_workspace_id: string
+        }
         Returns: undefined
       }
       time_update_workspace: {

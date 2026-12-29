@@ -1127,6 +1127,32 @@ CREATE TABLE "public"."time_audit_events" (
 
 
 --
+-- Name: time_directions; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE "public"."time_directions" (
+    "id" "uuid" DEFAULT "gen_random_uuid"() NOT NULL,
+    "project_id" "uuid" NOT NULL,
+    "parent_id" "uuid",
+    "name" "text" NOT NULL,
+    "color_index" smallint DEFAULT 0 NOT NULL,
+    "closed_at" timestamp with time zone,
+    "workspace_id" "uuid" NOT NULL,
+    "sort_order" numeric DEFAULT 0 NOT NULL,
+    "deleted_at" timestamp with time zone,
+    "revision" integer DEFAULT 1 NOT NULL,
+    "created_at" timestamp with time zone DEFAULT "now"() NOT NULL,
+    "updated_at" timestamp with time zone DEFAULT "now"() NOT NULL,
+    "created_by" "uuid",
+    "updated_by" "uuid",
+    CONSTRAINT "time_catalog_directions_color_check" CHECK ((("color_index" >= 0) AND ("color_index" <= 4))),
+    CONSTRAINT "time_catalog_directions_name_check" CHECK (("name" ~ '[^[:space:]]'::"text")),
+    CONSTRAINT "time_catalog_directions_parent_check" CHECK (("id" <> "parent_id")),
+    CONSTRAINT "time_directions_revision_catalog" CHECK (("revision" > 0))
+);
+
+
+--
 -- Name: time_event_types; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -1223,6 +1249,31 @@ END),
 
 
 --
+-- Name: time_projects; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE "public"."time_projects" (
+    "id" "uuid" DEFAULT "gen_random_uuid"() NOT NULL,
+    "name" "text" NOT NULL,
+    "lead_team_id" "uuid" NOT NULL,
+    "color_index" smallint DEFAULT 0 NOT NULL,
+    "icon" "text",
+    "closed_at" timestamp with time zone,
+    "workspace_id" "uuid" NOT NULL,
+    "sort_order" numeric DEFAULT 0 NOT NULL,
+    "deleted_at" timestamp with time zone,
+    "revision" integer DEFAULT 1 NOT NULL,
+    "created_at" timestamp with time zone DEFAULT "now"() NOT NULL,
+    "updated_at" timestamp with time zone DEFAULT "now"() NOT NULL,
+    "created_by" "uuid",
+    "updated_by" "uuid",
+    CONSTRAINT "time_catalog_projects_color_check" CHECK ((("color_index" >= 0) AND ("color_index" <= 4))),
+    CONSTRAINT "time_catalog_projects_name_check" CHECK ((("name" ~ '[^[:space:]]'::"text") AND ("char_length"("name") <= 200))),
+    CONSTRAINT "time_projects_revision_catalog" CHECK (("revision" > 0))
+);
+
+
+--
 -- Name: time_team_key_history; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -1294,6 +1345,30 @@ CREATE TABLE "public"."time_teams" (
     CONSTRAINT "time_teams_next_task_number_check" CHECK (("next_task_number" >= 1)),
     CONSTRAINT "time_teams_subtask_close_policy_check" CHECK (("subtask_close_policy" = ANY (ARRAY['ask'::"text", 'cascade'::"text", 'none'::"text"]))),
     CONSTRAINT "time_teams_subtask_max_depth_check" CHECK ((("subtask_max_depth" >= 1) AND ("subtask_max_depth" <= 8)))
+);
+
+
+--
+-- Name: time_weekly_goals; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE "public"."time_weekly_goals" (
+    "id" "uuid" DEFAULT "gen_random_uuid"() NOT NULL,
+    "project_id" "uuid" NOT NULL,
+    "week_start" "date" NOT NULL,
+    "title" "text" NOT NULL,
+    "completed_at" timestamp with time zone,
+    "workspace_id" "uuid" NOT NULL,
+    "sort_order" numeric DEFAULT 0 NOT NULL,
+    "deleted_at" timestamp with time zone,
+    "revision" integer DEFAULT 1 NOT NULL,
+    "created_at" timestamp with time zone DEFAULT "now"() NOT NULL,
+    "updated_at" timestamp with time zone DEFAULT "now"() NOT NULL,
+    "created_by" "uuid",
+    "updated_by" "uuid",
+    CONSTRAINT "time_catalog_weekly_goals_title_check" CHECK (("title" ~ '[^[:space:]]'::"text")),
+    CONSTRAINT "time_catalog_weekly_goals_week_check" CHECK (("isfinite"("week_start") AND (EXTRACT(isodow FROM "week_start") = (1)::numeric))),
+    CONSTRAINT "time_weekly_goals_revision_catalog" CHECK (("revision" > 0))
 );
 
 
@@ -1994,6 +2069,46 @@ ALTER TABLE ONLY "public"."time_audit_events"
 
 
 --
+-- Name: time_directions time_catalog_directions_project_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_directions"
+    ADD CONSTRAINT "time_catalog_directions_project_key" UNIQUE ("workspace_id", "project_id", "id");
+
+
+--
+-- Name: time_directions time_catalog_directions_workspace_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_directions"
+    ADD CONSTRAINT "time_catalog_directions_workspace_key" UNIQUE ("workspace_id", "id");
+
+
+--
+-- Name: time_projects time_catalog_projects_workspace_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_projects"
+    ADD CONSTRAINT "time_catalog_projects_workspace_key" UNIQUE ("workspace_id", "id");
+
+
+--
+-- Name: time_weekly_goals time_catalog_weekly_goals_workspace_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_weekly_goals"
+    ADD CONSTRAINT "time_catalog_weekly_goals_workspace_key" UNIQUE ("workspace_id", "id");
+
+
+--
+-- Name: time_directions time_directions_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_directions"
+    ADD CONSTRAINT "time_directions_pkey" PRIMARY KEY ("id");
+
+
+--
 -- Name: time_event_types time_event_types_code_entity_type_key; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -2082,6 +2197,14 @@ ALTER TABLE ONLY "public"."time_members"
 
 
 --
+-- Name: time_projects time_projects_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_projects"
+    ADD CONSTRAINT "time_projects_pkey" PRIMARY KEY ("id");
+
+
+--
 -- Name: time_team_key_history time_team_key_history_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -2119,6 +2242,14 @@ ALTER TABLE ONLY "public"."time_teams"
 
 ALTER TABLE ONLY "public"."time_teams"
     ADD CONSTRAINT "time_teams_workspace_id_key_key" UNIQUE ("workspace_id", "key");
+
+
+--
+-- Name: time_weekly_goals time_weekly_goals_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_weekly_goals"
+    ADD CONSTRAINT "time_weekly_goals_pkey" PRIMARY KEY ("id");
 
 
 --
@@ -3206,6 +3337,13 @@ CREATE UNIQUE INDEX "time_current_team_key" ON "public"."time_team_key_history" 
 
 
 --
+-- Name: time_directions_sibling_order; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX "time_directions_sibling_order" ON "public"."time_directions" USING "btree" ("workspace_id", "project_id", "parent_id", "sort_order", "id");
+
+
+--
 -- Name: time_entity_feed; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -3234,10 +3372,31 @@ CREATE UNIQUE INDEX "time_one_family" ON "public"."time_workspaces" USING "btree
 
 
 --
+-- Name: time_projects_lead_team; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX "time_projects_lead_team" ON "public"."time_projects" USING "btree" ("workspace_id", "lead_team_id");
+
+
+--
+-- Name: time_projects_visible_order; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX "time_projects_visible_order" ON "public"."time_projects" USING "btree" ("workspace_id", "sort_order", "id") WHERE ("deleted_at" IS NULL);
+
+
+--
 -- Name: time_team_members_by_member; Type: INDEX; Schema: public; Owner: -
 --
 
 CREATE INDEX "time_team_members_by_member" ON "public"."time_team_members" USING "btree" ("member_id", "team_id");
+
+
+--
+-- Name: time_weekly_goals_project_week_order; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX "time_weekly_goals_project_week_order" ON "public"."time_weekly_goals" USING "btree" ("workspace_id", "project_id", "week_start", "sort_order", "id");
 
 
 --
@@ -3323,6 +3482,9 @@ CREATE INDEX "time_workspace_feed" ON "public"."time_activity" USING "btree" ("w
 --
 --
 -- Name: time_workspaces time_check_workspace_zone; Type: TRIGGER; Schema: public; Owner: -
+--
+--
+-- Name: time_directions time_direction_check_ancestry; Type: TRIGGER; Schema: public; Owner: -
 --
 --
 -- Name: time_activity time_guard_activity; Type: TRIGGER; Schema: public; Owner: -
@@ -4243,6 +4405,62 @@ ALTER TABLE ONLY "public"."time_audit_events"
 
 
 --
+-- Name: time_directions time_catalog_directions_parent_fk; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_directions"
+    ADD CONSTRAINT "time_catalog_directions_parent_fk" FOREIGN KEY ("workspace_id", "project_id", "parent_id") REFERENCES "public"."time_directions"("workspace_id", "project_id", "id") ON DELETE RESTRICT DEFERRABLE;
+
+
+--
+-- Name: time_directions time_catalog_directions_project_fk; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_directions"
+    ADD CONSTRAINT "time_catalog_directions_project_fk" FOREIGN KEY ("workspace_id", "project_id") REFERENCES "public"."time_projects"("workspace_id", "id") ON DELETE RESTRICT;
+
+
+--
+-- Name: time_projects time_catalog_projects_lead_team_fk; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_projects"
+    ADD CONSTRAINT "time_catalog_projects_lead_team_fk" FOREIGN KEY ("workspace_id", "lead_team_id") REFERENCES "public"."time_teams"("workspace_id", "id") ON DELETE RESTRICT;
+
+
+--
+-- Name: time_projects time_catalog_projects_workspace_fk; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_projects"
+    ADD CONSTRAINT "time_catalog_projects_workspace_fk" FOREIGN KEY ("workspace_id") REFERENCES "public"."time_workspaces"("id") ON DELETE RESTRICT;
+
+
+--
+-- Name: time_weekly_goals time_catalog_weekly_goals_project_fk; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_weekly_goals"
+    ADD CONSTRAINT "time_catalog_weekly_goals_project_fk" FOREIGN KEY ("workspace_id", "project_id") REFERENCES "public"."time_projects"("workspace_id", "id") ON DELETE RESTRICT;
+
+
+--
+-- Name: time_directions time_directions_created_by_catalog; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_directions"
+    ADD CONSTRAINT "time_directions_created_by_catalog" FOREIGN KEY ("workspace_id", "created_by") REFERENCES "public"."time_members"("workspace_id", "id");
+
+
+--
+-- Name: time_directions time_directions_updated_by_catalog; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_directions"
+    ADD CONSTRAINT "time_directions_updated_by_catalog" FOREIGN KEY ("workspace_id", "updated_by") REFERENCES "public"."time_members"("workspace_id", "id");
+
+
+--
 -- Name: time_member_settings time_member_settings_workspace_id_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -4331,6 +4549,22 @@ ALTER TABLE ONLY "public"."time_members"
 
 
 --
+-- Name: time_projects time_projects_created_by_catalog; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_projects"
+    ADD CONSTRAINT "time_projects_created_by_catalog" FOREIGN KEY ("workspace_id", "created_by") REFERENCES "public"."time_members"("workspace_id", "id");
+
+
+--
+-- Name: time_projects time_projects_updated_by_catalog; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_projects"
+    ADD CONSTRAINT "time_projects_updated_by_catalog" FOREIGN KEY ("workspace_id", "updated_by") REFERENCES "public"."time_members"("workspace_id", "id");
+
+
+--
 -- Name: time_team_key_history time_team_key_history_workspace_id_team_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -4400,6 +4634,22 @@ ALTER TABLE ONLY "public"."time_teams"
 
 ALTER TABLE ONLY "public"."time_teams"
     ADD CONSTRAINT "time_teams_workspace_id_updated_by_fkey" FOREIGN KEY ("workspace_id", "updated_by") REFERENCES "public"."time_members"("workspace_id", "id");
+
+
+--
+-- Name: time_weekly_goals time_weekly_goals_created_by_catalog; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_weekly_goals"
+    ADD CONSTRAINT "time_weekly_goals_created_by_catalog" FOREIGN KEY ("workspace_id", "created_by") REFERENCES "public"."time_members"("workspace_id", "id");
+
+
+--
+-- Name: time_weekly_goals time_weekly_goals_updated_by_catalog; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_weekly_goals"
+    ADD CONSTRAINT "time_weekly_goals_updated_by_catalog" FOREIGN KEY ("workspace_id", "updated_by") REFERENCES "public"."time_members"("workspace_id", "id");
 
 
 --

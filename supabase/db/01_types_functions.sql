@@ -128,6 +128,8 @@ BEGIN;
 \i functions/time_bootstrap_family.sql
 
 \i functions/time_activity.sql
+\i functions/time_catalog_access.sql
+\i functions/time_catalog_actions.sql
 
 -- Cron entry point functions
 \i functions/run_med_event_generation_for_all_users.sql
