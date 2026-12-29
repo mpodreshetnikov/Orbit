@@ -13,3 +13,8 @@ CREATE POLICY time_tasks_read ON public.time_tasks FOR SELECT TO authenticated
 DROP POLICY IF EXISTS time_task_identifiers_read ON public.time_task_identifiers;
 CREATE POLICY time_task_identifiers_read ON public.time_task_identifiers FOR SELECT TO authenticated
   USING ((SELECT public.time_can_read_task(task_id)) AND (SELECT public.time_is_team_member(team_id)));
+
+DROP POLICY IF EXISTS time_activity_task_read ON public.time_activity;
+CREATE POLICY time_activity_task_read ON public.time_activity FOR SELECT TO authenticated
+  USING (entity_type = 'task' AND (SELECT public.time_is_team_member(team_id))
+    AND (SELECT public.time_can_read_task(entity_id)));

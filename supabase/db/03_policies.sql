@@ -237,6 +237,7 @@ COMMIT;
 
 BEGIN;
 \i policies/time_tasks.sql
+\i policies/time_task_fields.sql
 COMMIT;
 
 -- ============================================================================

@@ -59,6 +59,7 @@ BEGIN;
 \i triggers/time_catalog_access.sql
 \i triggers/time_project_strategy.sql
 \i triggers/time_task_workflow.sql
+\i triggers/time_task_fields.sql
 
 -- ============================================================================
 -- Checkup triggers
