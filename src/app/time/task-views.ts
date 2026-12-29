@@ -15,6 +15,7 @@ export const taskViews = [
   "overdue",
   "urgent",
   "noProject",
+  "blocked",
   "canceled",
   "withAgents",
   "delegated",
@@ -64,6 +65,7 @@ export function matchesTaskView(
   memberId: string,
   today: string,
   recent: number,
+  blocked = false,
 ) {
   if (view === "archive") return Boolean(task.archived_at);
   if (task.archived_at || state?.type === "triage") return false;
@@ -85,6 +87,8 @@ export function matchesTaskView(
       return open && task.priority === 1;
     case "noProject":
       return task.project_id === null;
+    case "blocked":
+      return open && blocked;
     case "canceled":
       return state?.type === "canceled";
     case "withAgents":
@@ -139,6 +143,8 @@ export type TaskCriteria = {
   stateId?: string;
   assigneeId?: string;
   priority?: string;
+  labelId?: string;
+  keepFamilies?: boolean;
   referenceId?: string | null;
   memberId: string;
   today: string;
@@ -155,6 +161,8 @@ type TaskDisplay = {
   directionName: (id: string | null) => string;
   assigneeName: (id: string | null) => string;
   unknownState: string;
+  labelsByTask?: ReadonlyMap<string, ReadonlySet<string>>;
+  blocked?: ReadonlySet<string>;
 };
 
 export function buildTaskSections(
@@ -184,6 +192,7 @@ export function buildTaskSections(
           criteria.memberId,
           criteria.today,
           criteria.recent,
+          display.blocked?.has(task.id),
         )
       )
         return false;
@@ -193,7 +202,8 @@ export function buildTaskSections(
         (criteria.directionId && task.direction_id !== criteria.directionId) ||
         (criteria.stateId && task.state_id !== criteria.stateId) ||
         (criteria.assigneeId && (task.assignee_member_id ?? "none") !== criteria.assigneeId) ||
-        (criteria.priority && String(task.priority) !== criteria.priority)
+        (criteria.priority && String(task.priority) !== criteria.priority) ||
+        (criteria.labelId && !display.labelsByTask?.get(task.id)?.has(criteria.labelId))
       )
         return false;
       return (
@@ -213,7 +223,11 @@ export function buildTaskSections(
     string,
     { id: string; heading: string; tasks: TimeTask[]; position: number }
   >();
-  for (const task of filtered) {
+  const families = criteria.keepFamilies
+    ? visibleTaskFamilies(filtered)
+    : filtered.map((task) => [task]);
+  for (const family of families) {
+    const task = family[0];
     let id = "";
     let heading = "";
     let position = 0;
@@ -239,12 +253,59 @@ export function buildTaskSections(
         break;
     }
     const current = groups.get(id);
-    if (current) current.tasks.push(task);
-    else groups.set(id, { id, heading, tasks: [task], position });
+    if (current) current.tasks.push(...family);
+    else groups.set(id, { id, heading, tasks: family, position });
   }
   return [...groups.values()]
     .sort((a, b) => a.position - b.position || a.heading.localeCompare(b.heading, locale))
     .map(({ id, heading, tasks }) => ({ id, heading, tasks }));
+}
+
+export function taskChildren(tasks: readonly TimeTask[]) {
+  const children = new Map<string, TimeTask[]>();
+  for (const task of tasks) {
+    if (!task.parent_task_id) continue;
+    const siblings = children.get(task.parent_task_id);
+    if (siblings) siblings.push(task);
+    else children.set(task.parent_task_id, [task]);
+  }
+  return children;
+}
+
+function visibleTaskFamilies(tasks: TimeTask[]) {
+  const visible = new Set(tasks.map((task) => task.id));
+  const children = taskChildren(tasks);
+  const collect = (task: TimeTask): TimeTask[] => [
+    task,
+    ...(children.get(task.id) ?? []).flatMap(collect),
+  ];
+  return tasks
+    .filter((task) => !task.parent_task_id || !visible.has(task.parent_task_id))
+    .map(collect);
+}
+
+export function taskDepth(task: TimeTask, tasks: ReadonlyMap<string, TimeTask>) {
+  let depth = 0;
+  let parent = task.parent_task_id;
+  // The tree is checked in SQL. The maximum team setting is eight levels.
+  while (parent && depth < 8) {
+    depth++;
+    parent = tasks.get(parent)?.parent_task_id ?? null;
+  }
+  return depth;
+}
+
+export function taskDescendants(taskId: string, children: ReadonlyMap<string, TimeTask[]>) {
+  const found: TimeTask[] = [];
+  const ids = new Set<string>([taskId]);
+  for (const id of ids) {
+    for (const child of children.get(id) ?? []) {
+      if (ids.has(child.id)) continue;
+      ids.add(child.id);
+      found.push(child);
+    }
+  }
+  return found;
 }
 
 export function editableFields(task: TimeTaskDetail) {

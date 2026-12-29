@@ -7,12 +7,14 @@ import { catalogKey, tasksKey, timeWorkspaceQueries } from "@/hooks/time-query-k
 
 type TaskFields = {
   title?: string;
+  team_id?: string;
   description?: string | null;
   state_id?: string;
   project_id?: string | null;
   direction_id?: string | null;
   parent_task_id?: string | null;
   assignee_member_id?: string | null;
+  delegate_member_id?: string | null;
   due_date?: string | null;
   priority?: number;
   estimate?: number | null;
@@ -89,7 +91,7 @@ async function fetchTasks(workspaceId: string, userId: string, signal: AbortSign
       (start, end) =>
         db
           .from("time_workflow_states")
-          .select("id,team_id,name,type,color,position,is_type_default")
+          .select("id,team_id,name,type,color,position,is_type_default,is_duplicate_state")
           .eq("workspace_id", workspaceId)
           .order("team_id")
           .order("position")
@@ -103,7 +105,7 @@ async function fetchTasks(workspaceId: string, userId: string, signal: AbortSign
       (start, end) =>
         db
           .from("time_teams")
-          .select("id,estimate_unit,subtask_max_depth,triage_enabled")
+          .select("id,estimate_unit,subtask_max_depth,subtask_close_policy,triage_enabled")
           .eq("workspace_id", workspaceId)
           .order("id")
           .range(start, end)
@@ -118,7 +120,9 @@ async function fetchTasks(workspaceId: string, userId: string, signal: AbortSign
 
 export type TimeTasksData = Awaited<ReturnType<typeof fetchTasks>>;
 export type TimeTask = TimeTasksData["tasks"][number];
-export type TimeTaskState = TimeTasksData["states"][number];
+type WorkflowState = TimeTasksData["states"][number];
+export type TimeTaskState = Omit<WorkflowState, "is_duplicate_state"> &
+  Partial<Pick<WorkflowState, "is_duplicate_state">>;
 
 export function useTimeTasks(workspaceId: string) {
   const userId = useTimeUserId();
@@ -143,7 +147,9 @@ async function fetchDetail(
   signal.throwIfAborted();
   const { data, error } = await db
     .from("time_tasks")
-    .select("id,title,description,revision,state_id,priority,estimate,due_date,assignee_member_id")
+    .select(
+      "id,title,description,revision,state_id,priority,estimate,due_date,assignee_member_id,team_id,project_id,direction_id,parent_task_id,delegate_member_id",
+    )
     .eq("workspace_id", workspaceId)
     .eq("id", taskId)
     .is("deleted_at", null)
@@ -155,7 +161,15 @@ async function fetchDetail(
   return data;
 }
 
-export type TimeTaskDetail = NonNullable<Awaited<ReturnType<typeof fetchDetail>>>;
+type TaskDetailRow = NonNullable<Awaited<ReturnType<typeof fetchDetail>>>;
+type DetailPlacement =
+  | "team_id"
+  | "project_id"
+  | "direction_id"
+  | "parent_task_id"
+  | "delegate_member_id";
+export type TimeTaskDetail = Omit<TaskDetailRow, DetailPlacement> &
+  Partial<Pick<TaskDetailRow, DetailPlacement>>;
 
 export function useTimeTaskDetail(workspaceId: string, taskId: string | undefined) {
   const userId = useTimeUserId();
