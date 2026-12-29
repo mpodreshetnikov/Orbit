@@ -1,7 +1,7 @@
 -- Catalog RPCs share the workspace lock with membership changes. Internal
 -- helpers use a fixed table vocabulary and run only in authorized RPCs.
 CREATE OR REPLACE FUNCTION public.time_catalog_table(p_kind text)
-RETURNS regclass LANGUAGE plpgsql IMMUTABLE SET search_path = '' AS $$
+RETURNS regclass LANGUAGE plpgsql STABLE SET search_path = '' AS $$
 BEGIN
   CASE p_kind
     WHEN 'project' THEN RETURN 'public.time_projects'::regclass;
@@ -499,6 +499,7 @@ BEGIN
   v_project_id := CASE WHEN p_kind = 'project' THEN p_id ELSE (v_item->>'project_id')::uuid END;
   SELECT lead_team_id INTO STRICT v_team_id FROM public.time_projects
     WHERE workspace_id = p_workspace_id AND id = v_project_id;
+  IF NOT public.time_is_team_member(v_team_id) THEN v_team_id := NULL; END IF;
   FOR v_target IN SELECT * FROM public.time_catalog_batch(p_workspace_id, p_kind, p_id, NULL, true)
     ORDER BY depth DESC, item_kind, item_id
   LOOP

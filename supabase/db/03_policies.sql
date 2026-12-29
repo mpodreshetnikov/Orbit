@@ -229,7 +229,10 @@ COMMIT;
 
 BEGIN;
 \i policies/time_activity.sql
-\i policies/time_catalog_access.sql
+COMMIT;
+
+BEGIN;
+\i policies/time_project_strategy.sql
 COMMIT;
 
 -- ============================================================================

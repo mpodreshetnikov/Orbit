@@ -1249,6 +1249,21 @@ END),
 
 
 --
+-- Name: time_project_teams; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE "public"."time_project_teams" (
+    "workspace_id" "uuid" NOT NULL,
+    "project_id" "uuid" NOT NULL,
+    "team_id" "uuid" NOT NULL,
+    "added_via" "text" DEFAULT 'manual'::"text" NOT NULL,
+    "created_at" timestamp with time zone DEFAULT "now"() NOT NULL,
+    "created_by" "uuid",
+    CONSTRAINT "time_project_teams_added_via_check" CHECK (("added_via" = ANY (ARRAY['manual'::"text", 'task'::"text", 'migration'::"text"])))
+);
+
+
+--
 -- Name: time_projects; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -1267,9 +1282,92 @@ CREATE TABLE "public"."time_projects" (
     "updated_at" timestamp with time zone DEFAULT "now"() NOT NULL,
     "created_by" "uuid",
     "updated_by" "uuid",
+    "number" integer NOT NULL,
+    "kind" "text" DEFAULT 'area'::"text" NOT NULL,
+    "status" "text" DEFAULT 'started'::"text" NOT NULL,
+    "summary" "text",
+    "description" "text",
+    "priority" smallint DEFAULT 0 NOT NULL,
+    "lead_member_id" "uuid",
+    "start_date" "date",
+    "start_precision" "text",
+    "target_date" "date",
+    "target_precision" "text",
+    "progress_basis" "text" NOT NULL,
+    "update_schedule" "text" DEFAULT 'never'::"text" NOT NULL,
+    "update_schedule_rule" "jsonb",
+    "started_at" timestamp with time zone,
+    "completed_at" timestamp with time zone,
+    "canceled_at" timestamp with time zone,
     CONSTRAINT "time_catalog_projects_color_check" CHECK ((("color_index" >= 0) AND ("color_index" <= 4))),
     CONSTRAINT "time_catalog_projects_name_check" CHECK ((("name" ~ '[^[:space:]]'::"text") AND ("char_length"("name") <= 200))),
-    CONSTRAINT "time_projects_revision_catalog" CHECK (("revision" > 0))
+    CONSTRAINT "time_project_date_order" CHECK (("start_date" <= "target_date")),
+    CONSTRAINT "time_project_positive_number" CHECK (("number" > 0)),
+    CONSTRAINT "time_project_schedule_check" CHECK (((("update_schedule" = 'custom'::"text") = ("update_schedule_rule" IS NOT NULL)) AND (("update_schedule_rule" IS NULL) OR ("jsonb_typeof"("update_schedule_rule") = 'object'::"text")))),
+    CONSTRAINT "time_project_start_boundary" CHECK (((("start_date" IS NULL) AND ("start_precision" IS NULL)) OR (("start_date" IS NOT NULL) AND ("start_precision" IS NOT NULL) AND "isfinite"("start_date") AND
+CASE "start_precision"
+    WHEN 'day'::"text" THEN true
+    WHEN 'month'::"text" THEN (EXTRACT(day FROM "start_date") = (1)::numeric)
+    WHEN 'quarter'::"text" THEN ((EXTRACT(day FROM "start_date") = (1)::numeric) AND (EXTRACT(month FROM "start_date") = ANY (ARRAY[(1)::numeric, (4)::numeric, (7)::numeric, (10)::numeric])))
+    WHEN 'half'::"text" THEN ((EXTRACT(day FROM "start_date") = (1)::numeric) AND (EXTRACT(month FROM "start_date") = ANY (ARRAY[(1)::numeric, (7)::numeric])))
+    WHEN 'year'::"text" THEN ((EXTRACT(day FROM "start_date") = (1)::numeric) AND (EXTRACT(month FROM "start_date") = (1)::numeric))
+    ELSE false
+END))),
+    CONSTRAINT "time_project_status_dates" CHECK (((("status" = 'completed'::"text") = ("completed_at" IS NOT NULL)) AND (("status" = 'canceled'::"text") = ("canceled_at" IS NOT NULL)) AND (NOT ("closed_at" IS DISTINCT FROM COALESCE("completed_at", "canceled_at"))))),
+    CONSTRAINT "time_project_target_boundary" CHECK (((("target_date" IS NULL) AND ("target_precision" IS NULL)) OR (("target_date" IS NOT NULL) AND ("target_precision" IS NOT NULL) AND "isfinite"("target_date") AND
+CASE "target_precision"
+    WHEN 'day'::"text" THEN true
+    WHEN 'month'::"text" THEN (EXTRACT(day FROM ("target_date" + 1)) = (1)::numeric)
+    WHEN 'quarter'::"text" THEN ((EXTRACT(day FROM ("target_date" + 1)) = (1)::numeric) AND (EXTRACT(month FROM ("target_date" + 1)) = ANY (ARRAY[(1)::numeric, (4)::numeric, (7)::numeric, (10)::numeric])))
+    WHEN 'half'::"text" THEN ((EXTRACT(day FROM ("target_date" + 1)) = (1)::numeric) AND (EXTRACT(month FROM ("target_date" + 1)) = ANY (ARRAY[(1)::numeric, (7)::numeric])))
+    WHEN 'year'::"text" THEN ((EXTRACT(day FROM ("target_date" + 1)) = (1)::numeric) AND (EXTRACT(month FROM ("target_date" + 1)) = (1)::numeric))
+    ELSE false
+END))),
+    CONSTRAINT "time_projects_description_check" CHECK (("char_length"("description") <= 65536)),
+    CONSTRAINT "time_projects_kind_check" CHECK (("kind" = ANY (ARRAY['area'::"text", 'delivery'::"text"]))),
+    CONSTRAINT "time_projects_priority_check" CHECK ((("priority" >= 0) AND ("priority" <= 4))),
+    CONSTRAINT "time_projects_progress_basis_check" CHECK (("progress_basis" = ANY (ARRAY['count'::"text", 'estimate'::"text"]))),
+    CONSTRAINT "time_projects_revision_catalog" CHECK (("revision" > 0)),
+    CONSTRAINT "time_projects_status_check" CHECK (("status" = ANY (ARRAY['backlog'::"text", 'planned'::"text", 'started'::"text", 'paused'::"text", 'completed'::"text", 'canceled'::"text"]))),
+    CONSTRAINT "time_projects_summary_check" CHECK (("char_length"("summary") <= 255)),
+    CONSTRAINT "time_projects_update_schedule_check" CHECK (("update_schedule" = ANY (ARRAY['default'::"text", 'custom'::"text", 'never'::"text"])))
+);
+
+
+--
+-- Name: time_strategy_counters; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE "public"."time_strategy_counters" (
+    "workspace_id" "uuid" NOT NULL,
+    "next_project_number" integer DEFAULT 1 NOT NULL,
+    "next_initiative_number" integer DEFAULT 1 NOT NULL,
+    CONSTRAINT "time_strategy_counters_next_initiative_number_check" CHECK (("next_initiative_number" > 0)),
+    CONSTRAINT "time_strategy_counters_next_project_number_check" CHECK (("next_project_number" > 0))
+);
+
+
+--
+-- Name: time_strategy_settings; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE "public"."time_strategy_settings" (
+    "workspace_id" "uuid" NOT NULL,
+    "initiatives_enabled" boolean DEFAULT false NOT NULL,
+    "initiative_max_depth" smallint DEFAULT 3 NOT NULL,
+    "project_reminders" "jsonb" DEFAULT '{"hour": 10, "enabled": false, "weekday": 1, "followups": [1, 2], "interval_days": 7}'::"jsonb" NOT NULL,
+    "initiative_reminders" "jsonb" DEFAULT '{"hour": 10, "enabled": false, "weekday": 1, "followups": [1, 2], "interval_days": 14}'::"jsonb" NOT NULL,
+    "default_progress_basis" "text" DEFAULT 'count'::"text" NOT NULL,
+    "revision" integer DEFAULT 1 NOT NULL,
+    "created_at" timestamp with time zone DEFAULT "now"() NOT NULL,
+    "updated_at" timestamp with time zone DEFAULT "now"() NOT NULL,
+    "created_by" "uuid",
+    "updated_by" "uuid",
+    CONSTRAINT "time_strategy_settings_default_progress_basis_check" CHECK (("default_progress_basis" = ANY (ARRAY['count'::"text", 'estimate'::"text"]))),
+    CONSTRAINT "time_strategy_settings_initiative_max_depth_check" CHECK ((("initiative_max_depth" >= 1) AND ("initiative_max_depth" <= 5))),
+    CONSTRAINT "time_strategy_settings_initiative_reminders_check" CHECK (("jsonb_typeof"("initiative_reminders") = 'object'::"text")),
+    CONSTRAINT "time_strategy_settings_project_reminders_check" CHECK (("jsonb_typeof"("project_reminders") = 'object'::"text")),
+    CONSTRAINT "time_strategy_settings_revision_check" CHECK (("revision" > 0))
 );
 
 
@@ -2197,11 +2295,51 @@ ALTER TABLE ONLY "public"."time_members"
 
 
 --
+-- Name: time_projects time_project_number_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_projects"
+    ADD CONSTRAINT "time_project_number_key" UNIQUE ("workspace_id", "number");
+
+
+--
+-- Name: time_project_teams time_project_teams_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_project_teams"
+    ADD CONSTRAINT "time_project_teams_pkey" PRIMARY KEY ("project_id", "team_id");
+
+
+--
+-- Name: time_project_teams time_project_teams_workspace_id_project_id_team_id_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_project_teams"
+    ADD CONSTRAINT "time_project_teams_workspace_id_project_id_team_id_key" UNIQUE ("workspace_id", "project_id", "team_id");
+
+
+--
 -- Name: time_projects time_projects_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
 ALTER TABLE ONLY "public"."time_projects"
     ADD CONSTRAINT "time_projects_pkey" PRIMARY KEY ("id");
+
+
+--
+-- Name: time_strategy_counters time_strategy_counters_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_strategy_counters"
+    ADD CONSTRAINT "time_strategy_counters_pkey" PRIMARY KEY ("workspace_id");
+
+
+--
+-- Name: time_strategy_settings time_strategy_settings_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_strategy_settings"
+    ADD CONSTRAINT "time_strategy_settings_pkey" PRIMARY KEY ("workspace_id");
 
 
 --
@@ -3372,6 +3510,27 @@ CREATE UNIQUE INDEX "time_one_family" ON "public"."time_workspaces" USING "btree
 
 
 --
+-- Name: time_project_teams_by_team; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX "time_project_teams_by_team" ON "public"."time_project_teams" USING "btree" ("workspace_id", "team_id", "project_id");
+
+
+--
+-- Name: time_projects_by_lead; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX "time_projects_by_lead" ON "public"."time_projects" USING "btree" ("workspace_id", "lead_member_id") WHERE ("lead_member_id" IS NOT NULL);
+
+
+--
+-- Name: time_projects_by_status; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX "time_projects_by_status" ON "public"."time_projects" USING "btree" ("workspace_id", "status") WHERE ("deleted_at" IS NULL);
+
+
+--
 -- Name: time_projects_lead_team; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -3490,10 +3649,25 @@ CREATE INDEX "time_workspace_feed" ON "public"."time_activity" USING "btree" ("w
 -- Name: time_activity time_guard_activity; Type: TRIGGER; Schema: public; Owner: -
 --
 --
+-- Name: time_members time_member_recheck_project_leads; Type: TRIGGER; Schema: public; Owner: -
+--
+--
 -- Name: time_members time_member_revision; Type: TRIGGER; Schema: public; Owner: -
 --
 --
 -- Name: time_activity time_prepare_activity; Type: TRIGGER; Schema: public; Owner: -
+--
+--
+-- Name: time_projects time_project_link_leading_team; Type: TRIGGER; Schema: public; Owner: -
+--
+--
+-- Name: time_projects time_project_prepare_strategy; Type: TRIGGER; Schema: public; Owner: -
+--
+--
+-- Name: time_projects time_project_publish_strategy; Type: TRIGGER; Schema: public; Owner: -
+--
+--
+-- Name: time_project_teams time_project_team_recheck_leads; Type: TRIGGER; Schema: public; Owner: -
 --
 --
 -- Name: time_activity time_protect_activity; Type: TRIGGER; Schema: public; Owner: -
@@ -3511,6 +3685,9 @@ CREATE INDEX "time_workspace_feed" ON "public"."time_activity" USING "btree" ("w
 -- Name: time_team_members time_team_member_revision; Type: TRIGGER; Schema: public; Owner: -
 --
 --
+-- Name: time_team_members time_team_membership_recheck_project_leads; Type: TRIGGER; Schema: public; Owner: -
+--
+--
 -- Name: time_teams time_team_revision; Type: TRIGGER; Schema: public; Owner: -
 --
 --
@@ -3524,6 +3701,9 @@ CREATE INDEX "time_workspace_feed" ON "public"."time_activity" USING "btree" ("w
 --
 --
 -- Name: time_workspaces time_workspace_revision; Type: TRIGGER; Schema: public; Owner: -
+--
+--
+-- Name: time_workspaces time_workspace_seed_strategy; Type: TRIGGER; Schema: public; Owner: -
 --
 --
 -- Name: body_site_catalog update_body_site_catalog_updated_at; Type: TRIGGER; Schema: public; Owner: -
@@ -4549,6 +4729,46 @@ ALTER TABLE ONLY "public"."time_members"
 
 
 --
+-- Name: time_projects time_project_lead_member; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_projects"
+    ADD CONSTRAINT "time_project_lead_member" FOREIGN KEY ("workspace_id", "lead_member_id") REFERENCES "public"."time_members"("workspace_id", "id");
+
+
+--
+-- Name: time_projects time_project_leading_link; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_projects"
+    ADD CONSTRAINT "time_project_leading_link" FOREIGN KEY ("workspace_id", "id", "lead_team_id") REFERENCES "public"."time_project_teams"("workspace_id", "project_id", "team_id") DEFERRABLE INITIALLY DEFERRED;
+
+
+--
+-- Name: time_project_teams time_project_teams_workspace_id_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_project_teams"
+    ADD CONSTRAINT "time_project_teams_workspace_id_created_by_fkey" FOREIGN KEY ("workspace_id", "created_by") REFERENCES "public"."time_members"("workspace_id", "id");
+
+
+--
+-- Name: time_project_teams time_project_teams_workspace_id_project_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_project_teams"
+    ADD CONSTRAINT "time_project_teams_workspace_id_project_id_fkey" FOREIGN KEY ("workspace_id", "project_id") REFERENCES "public"."time_projects"("workspace_id", "id") ON DELETE CASCADE;
+
+
+--
+-- Name: time_project_teams time_project_teams_workspace_id_team_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_project_teams"
+    ADD CONSTRAINT "time_project_teams_workspace_id_team_id_fkey" FOREIGN KEY ("workspace_id", "team_id") REFERENCES "public"."time_teams"("workspace_id", "id") ON DELETE RESTRICT;
+
+
+--
 -- Name: time_projects time_projects_created_by_catalog; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -4562,6 +4782,38 @@ ALTER TABLE ONLY "public"."time_projects"
 
 ALTER TABLE ONLY "public"."time_projects"
     ADD CONSTRAINT "time_projects_updated_by_catalog" FOREIGN KEY ("workspace_id", "updated_by") REFERENCES "public"."time_members"("workspace_id", "id");
+
+
+--
+-- Name: time_strategy_counters time_strategy_counters_workspace_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_strategy_counters"
+    ADD CONSTRAINT "time_strategy_counters_workspace_id_fkey" FOREIGN KEY ("workspace_id") REFERENCES "public"."time_workspaces"("id") ON DELETE CASCADE;
+
+
+--
+-- Name: time_strategy_settings time_strategy_settings_workspace_id_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_strategy_settings"
+    ADD CONSTRAINT "time_strategy_settings_workspace_id_created_by_fkey" FOREIGN KEY ("workspace_id", "created_by") REFERENCES "public"."time_members"("workspace_id", "id");
+
+
+--
+-- Name: time_strategy_settings time_strategy_settings_workspace_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_strategy_settings"
+    ADD CONSTRAINT "time_strategy_settings_workspace_id_fkey" FOREIGN KEY ("workspace_id") REFERENCES "public"."time_workspaces"("id") ON DELETE CASCADE;
+
+
+--
+-- Name: time_strategy_settings time_strategy_settings_workspace_id_updated_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_strategy_settings"
+    ADD CONSTRAINT "time_strategy_settings_workspace_id_updated_by_fkey" FOREIGN KEY ("workspace_id", "updated_by") REFERENCES "public"."time_members"("workspace_id", "id");
 
 
 --
