@@ -251,6 +251,7 @@ describe("Time catalog mutations", () => {
     await result.current.mutateAsync(action);
     expect(io.rpc).toHaveBeenCalledWith(name, args);
     expect(io.authorization).toHaveBeenCalledWith(expect.anything(), "user-a");
+    await waitFor(() => expect(result.current.isSuccess).toBe(true));
   });
 
   it("invalidates after success and conflict, but preserves the cache for other errors", async () => {

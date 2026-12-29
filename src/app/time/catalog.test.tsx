@@ -1,10 +1,14 @@
 import React from "react";
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, createEvent, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { NextIntlClientProvider } from "next-intl";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import messages from "@/messages/en.json";
-import { TimeCatalogError } from "@/hooks/use-time-catalog";
+import {
+  TimeCatalogError,
+  type CatalogDirection,
+  type CatalogProject,
+} from "@/hooks/use-time-catalog";
 import { mondayFor } from "./catalog-dialog";
 import { TimeCatalog } from "./catalog";
 
@@ -20,7 +24,7 @@ vi.mock("@/hooks/use-time-catalog", async (load) => {
 
 const today = new Date().toISOString().slice(0, 10);
 const weekStart = mondayFor(today);
-const project = {
+const project: CatalogProject = {
   id: "p1",
   name: "Atlas",
   number: 1,
@@ -31,7 +35,7 @@ const project = {
   deleted_at: null,
   revision: 1,
 };
-const root = {
+const root: CatalogDirection = {
   id: "d1",
   project_id: "p1",
   parent_id: null,
@@ -186,6 +190,8 @@ describe("Time catalog screen", () => {
       name: "Garden",
       parentId: "d1",
     });
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.getByText("Home")).toBeVisible();
 
     await user.click(screen.getByRole("button", { name: "New weekly goal" }));
     dialog = within(screen.getByRole("dialog"));
@@ -197,6 +203,96 @@ describe("Time catalog screen", () => {
       projectId: "p1",
       title: "Ship the garden",
       weekStart,
+    });
+  });
+
+  it("moves a direction between parents and excludes it and its descendants as targets", async () => {
+    const work = { ...root, id: "d3", name: "Work", sort_order: 1 };
+    const plumbing = { ...child, id: "d4", parent_id: "d2", name: "Plumbing" };
+    const { user, mutateAsync } = show({ catalog: { directions: [root, child, work, plumbing] } });
+    await user.click(screen.getByRole("button", { name: /AtlasPRJ-1/ }));
+    await user.click(screen.getByRole("button", { name: "Actions for Repairs" }));
+    await user.click(screen.getByRole("menuitem", { name: "Move…" }));
+    const dialog = within(screen.getByRole("dialog"));
+    const parentPicker = dialog.getByLabelText("Parent direction");
+    expect(within(parentPicker).getByRole("option", { name: "Home" })).toBeInTheDocument();
+    expect(within(parentPicker).getByRole("option", { name: "Work" })).toBeInTheDocument();
+    expect(within(parentPicker).queryByRole("option", { name: "Repairs" })).not.toBeInTheDocument();
+    expect(
+      within(parentPicker).queryByRole("option", { name: "Plumbing" }),
+    ).not.toBeInTheDocument();
+    await user.selectOptions(parentPicker, "d3");
+    await user.click(dialog.getByRole("button", { name: "Move…" }));
+    expect(mutateAsync).toHaveBeenCalledWith({
+      type: "moveDirection",
+      id: "d2",
+      revision: 1,
+      projectId: "p1",
+      parentId: "d3",
+    });
+  });
+
+  it("shows a closed branch separately and reopens it without closing its child", async () => {
+    const closedRoot = { ...root, closed_at: "2026-12-01T00:00:00Z" };
+    const { user, mutateAsync } = show({ catalog: { directions: [closedRoot, child] } });
+    await user.click(screen.getByRole("button", { name: /AtlasPRJ-1/ }));
+    const closedGroup = screen.getByText("Closed directions");
+    expect(screen.getByText("Home")).not.toBeVisible();
+    await user.click(closedGroup);
+    expect(screen.getByText("Home")).toBeVisible();
+    expect(screen.getByText("Repairs")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Actions for Home" }));
+    await user.click(screen.getByRole("menuitem", { name: "Reopen" }));
+    expect(mutateAsync).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: "edit",
+        kind: "direction",
+        id: "d1",
+        patch: { closed: false },
+      }),
+    );
+  });
+
+  it("allows inside drag and drop to nest directions", async () => {
+    const work = { ...root, id: "d3", name: "Work", sort_order: 1 };
+    const { user, mutateAsync } = show({ catalog: { directions: [root, child, work] } });
+    await user.click(screen.getByRole("button", { name: /AtlasPRJ-1/ }));
+    const sourceRow = screen.getByText("Home").closest("li");
+    const targetRow = screen.getByText("Work").closest("li")?.querySelector(":scope > div");
+    const handle = sourceRow?.querySelector('[draggable="true"]');
+    expect(handle).not.toBeNull();
+    expect(targetRow).not.toBeNull();
+    vi.spyOn(targetRow as HTMLElement, "getBoundingClientRect").mockReturnValue({
+      top: 0,
+      bottom: 100,
+      left: 0,
+      right: 100,
+      width: 100,
+      height: 100,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    });
+    const dataTransfer = {
+      setData: vi.fn(),
+      getData: vi.fn(() => "d1"),
+      effectAllowed: "none",
+      dropEffect: "none",
+    };
+    fireEvent.dragStart(handle as HTMLElement, { dataTransfer });
+    const dragOver = createEvent.dragOver(targetRow as HTMLElement, { dataTransfer });
+    Object.defineProperty(dragOver, "clientY", { value: 50 });
+    fireEvent(targetRow as HTMLElement, dragOver);
+    const drop = createEvent.drop(targetRow as HTMLElement, { dataTransfer });
+    Object.defineProperty(drop, "clientY", { value: 50 });
+    fireEvent(targetRow as HTMLElement, drop);
+    expect(mutateAsync).toHaveBeenCalledWith({
+      type: "moveDirection",
+      id: "d1",
+      revision: 1,
+      projectId: "p1",
+      parentId: "d3",
+      beforeId: undefined,
     });
   });
 
@@ -217,7 +313,9 @@ describe("Time catalog screen", () => {
   it("saves goal completion and offers project close/reopen as revisioned edits", async () => {
     const { user, mutateAsync } = show();
     await user.click(screen.getByRole("button", { name: /AtlasPRJ-1/ }));
-    await user.click(screen.getByRole("checkbox"));
+    const goalCheckbox = screen.getByRole("checkbox");
+    expect(goalCheckbox).not.toBeChecked();
+    await user.click(goalCheckbox);
     expect(mutateAsync).toHaveBeenCalledWith(
       expect.objectContaining({
         type: "edit",
@@ -227,6 +325,7 @@ describe("Time catalog screen", () => {
         patch: { completed: true },
       }),
     );
+    expect(screen.getByText("Finish list")).toBeVisible();
     await user.click(screen.getByRole("button", { name: "Actions for Atlas" }));
     await user.click(screen.getByRole("menuitem", { name: "Close" }));
     expect(mutateAsync).toHaveBeenLastCalledWith(
@@ -249,6 +348,57 @@ describe("Time catalog screen", () => {
     expect(reopenMutation).toHaveBeenCalledWith(
       expect.objectContaining({ type: "edit", kind: "project", patch: { closed: false } }),
     );
+  });
+
+  it("switches weeks and edits a weekly goal title and week", async () => {
+    const nextWeek = mondayFor(weekStart, 7);
+    const nextGoal = { ...goal, id: "g2", title: "Next sprint", week_start: nextWeek };
+    const { user, mutateAsync } = show({ catalog: { goals: [goal, nextGoal] } });
+    await user.click(screen.getByRole("button", { name: /AtlasPRJ-1/ }));
+    expect(screen.getByText("Finish list")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Next week" }));
+    expect(screen.getByText("Next sprint")).toBeVisible();
+    expect(screen.queryByText("Finish list")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Actions for Next sprint" }));
+    await user.click(screen.getByRole("menuitem", { name: "Edit" }));
+    const dialog = within(screen.getByRole("dialog"));
+    await user.clear(dialog.getByLabelText("Goal title"));
+    await user.type(dialog.getByLabelText("Goal title"), "Ready to ship");
+    fireEvent.change(dialog.getByLabelText("Week starts on"), { target: { value: weekStart } });
+    await user.click(dialog.getByRole("button", { name: "Save" }));
+    expect(mutateAsync).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: "edit",
+        kind: "goal",
+        id: "g2",
+        revision: 1,
+        patch: { title: "Ready to ship", week_start: weekStart },
+      }),
+    );
+  });
+
+  it("edits project appearance and name together", async () => {
+    const { user, mutateAsync } = show();
+    await user.click(screen.getByRole("button", { name: "Actions for Atlas" }));
+    await user.click(screen.getByRole("menuitem", { name: "Edit" }));
+    const dialog = within(screen.getByRole("dialog"));
+    await user.clear(dialog.getByLabelText("Project name"));
+    await user.type(dialog.getByLabelText("Project name"), "Orion");
+    await user.selectOptions(dialog.getByLabelText("Color"), "3");
+    await user.selectOptions(dialog.getByLabelText("Icon"), "heart");
+    expect(dialog.getByLabelText("Project name")).toHaveValue("Orion");
+    expect(dialog.getByLabelText("Color")).toHaveValue("3");
+    expect(dialog.getByLabelText("Icon")).toHaveValue("heart");
+    await user.click(dialog.getByRole("button", { name: "Save" }));
+    expect(mutateAsync).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: "edit",
+        kind: "project",
+        id: "p1",
+        patch: { name: "Orion", color_index: 3, icon: "heart" },
+      }),
+    );
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
   it("moves a direction up in sibling order and asks before trashing a project", async () => {
@@ -276,6 +426,10 @@ describe("Time catalog screen", () => {
     await user.click(screen.getByRole("button", { name: "Actions for Atlas" }));
     await user.click(screen.getByRole("menuitem", { name: "Move to trash" }));
     expect(screen.getByRole("dialog")).toHaveTextContent("Move “Atlas” to the trash?");
+    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Cancel" }));
+    expect(mutateAsync).toHaveBeenCalledTimes(1);
+    await user.click(screen.getByRole("button", { name: "Actions for Atlas" }));
+    await user.click(screen.getByRole("menuitem", { name: "Move to trash" }));
     await user.click(
       within(screen.getByRole("dialog")).getByRole("button", { name: "Move to trash" }),
     );
@@ -312,12 +466,19 @@ describe("Time catalog screen", () => {
 
     cleanup();
     const { user: memberUser } = show({
-      data: { me: { ...member, role: "member" }, links: [] },
+      data: { me: { ...member, role: "member" } },
       catalog: { projects: [trashed] },
     });
     await memberUser.click(screen.getByRole("button", { name: "Trash" }));
-    expect(screen.queryByRole("button", { name: "Restore" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Restore" })).toBeEnabled();
     expect(screen.queryByRole("button", { name: "Actions for Atlas" })).not.toBeInTheDocument();
+    cleanup();
+    const { user: outsiderUser } = show({
+      data: { me: { ...member, role: "member" }, links: [] },
+      catalog: { projects: [trashed] },
+    });
+    await outsiderUser.click(screen.getByRole("button", { name: "Trash" }));
+    expect(screen.queryByRole("button", { name: "Restore" })).not.toBeInTheDocument();
   });
 
   it("surfaces save errors and closes stale edit dialogs after a conflict", async () => {
