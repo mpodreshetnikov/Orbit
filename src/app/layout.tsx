@@ -16,14 +16,21 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Family Superapp",
-  description: "Personal family superapp for health and more",
+  title: "Orbit",
+  applicationName: "Orbit",
+  description: "Orbit — family health and finances",
   appleWebApp: {
     capable: true,
     statusBarStyle: "default",
-    title: "Family Superapp",
+    title: "Orbit",
   },
-  icons: "/icons/icon-512x512.png",
+  icons: {
+    icon: [
+      { url: "/favicon.ico", sizes: "16x16 32x32 48x48" },
+      { url: "/icons/orbit.svg", type: "image/svg+xml", sizes: "any" },
+    ],
+    apple: { url: "/icons/apple-touch-icon.png", sizes: "180x180", type: "image/png" },
+  },
 };
 
 export const viewport: Viewport = {

@@ -1,6 +1,6 @@
 {
   "app": {
-    "name": "Family Superapp",
+    "name": "Orbit",
     "tagline": "Your family's digital home"
   },
   "nav": {
@@ -50,7 +50,7 @@
       "deniedInstructions": "Notifications are blocked. To enable, go to your browser settings and allow notifications for this site.",
       "lastNotification": "Last notification sent",
       "testNotificationTitle": "Test Notification",
-      "testNotificationBody": "This is a test notification from Family Superapp!",
+      "testNotificationBody": "This is a test notification from Orbit!",
       "testNotificationBodyRich": "𝐓𝐡𝐢𝐬 𝐢𝐬 𝐚 𝐭𝐞𝐬𝐭 notification.\nTap Open or Settings to try actions.",
       "notificationActionOpen": "Open",
       "notificationActionSettings": "Settings",
@@ -1244,7 +1244,7 @@
   },
   "auth": {
     "welcome": "Welcome",
-    "subtitle": "Sign in to access your family superapp",
+    "subtitle": "Sign in to Orbit to continue",
     "signInWithGoogle": "Sign in with Google",
     "signingIn": "Signing in...",
     "devBypass": {

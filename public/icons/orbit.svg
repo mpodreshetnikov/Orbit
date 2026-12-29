@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-26 -26 52 52">
+  <defs>
+    <path id="satellite" transform="rotate(-27)" fill-rule="evenodd"
+      d="M-15.13-5.2A16 16 0 0 1 15.13-5.2A24 6.7 0 0 1 15.13 5.2A16 16 0 0 1-15.13 5.2A24 6.7 0 0 1-15.13-5.2ZM15.84-2.25A21 3.5 0 1 1-15.84-2.25A16 16 0 0 0-15.99-.55Q0 1.1 15.99-.55A16 16 0 0 0 15.84-2.25Z"/>
+  </defs>
+  <rect x="-26" y="-26" width="52" height="52" rx="11" fill="#17181c"/>
+  <use href="#satellite" fill="#36f4c3"/>
+</svg>
