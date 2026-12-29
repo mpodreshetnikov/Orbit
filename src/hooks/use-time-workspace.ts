@@ -127,16 +127,19 @@ export type TimeWorkspace = NonNullable<Awaited<ReturnType<typeof fetchWorkspace
 
 function useTimeUserId() {
   const [userId, setUserId] = useState<string | null>();
-  useEffect(() => {
-    // INITIAL_SESSION and later account changes must never share directory data.
-    const {
-      data: { subscription },
-    } = createClient().auth.onAuthStateChange((_event, session) => {
-      setUserId(session?.user.id ?? null);
-    });
-    return () => subscription.unsubscribe();
+  useEffect(
+    () => {
+      // INITIAL_SESSION and later account changes must never share directory data.
+      const {
+        data: { subscription },
+      } = createClient().auth.onAuthStateChange((_event, session) => {
+        setUserId(session?.user.id ?? null);
+      });
+      return () => subscription.unsubscribe();
+    },
     // Stryker disable next-line ArrayDeclaration: [] and one constant string both subscribe only on mount.
-  }, []);
+    [],
+  );
   return userId;
 }
 
