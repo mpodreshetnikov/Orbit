@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import messages from "@/messages/en.json";
 import { TimeTaskError, type TimeTask, type TimeTaskDetail } from "@/hooks/use-time-tasks";
 import { TimeTasks } from "./tasks";
+import type { useTimeTaskBatch } from "@/hooks/use-time-task-batch";
 
 const hooks = vi.hoisted(() => ({
   useTimeTasks: vi.fn(),
@@ -103,13 +104,13 @@ const workspace = {
   },
 };
 
-function show() {
+function show(batch?: ReturnType<typeof useTimeTaskBatch>, tasks = [task]) {
   const mutateAsync = vi.fn(
     async (action: { type: string; id?: string }) => action.id ?? "task-new",
   );
   hooks.useTimeTasks.mockReturnValue({
     data: {
-      tasks: [task],
+      tasks,
       identifiers: [{ task_id: task.id, identifier: "HOME-1", is_current: true }],
       states: [todo, done],
       teams: [{ id: "team-1", estimate_unit: "points_linear", triage_enabled: false }],
@@ -155,7 +156,7 @@ function show() {
   });
   const tree = (data = workspace) => (
     <NextIntlClientProvider locale="en" messages={messages} timeZone="UTC">
-      <TimeTasks data={data as never} />
+      <TimeTasks data={data as never} batch={batch} />
     </NextIntlClientProvider>
   );
   const { rerender } = render(tree());
@@ -522,4 +523,136 @@ describe("Time task regressions", () => {
       patch: { state_id: todo.id },
     });
   });
+});
+
+it("applies one batch to a Shift-click range and offers one undo for partial success", async () => {
+  const mutateAsync = vi
+    .fn()
+    .mockResolvedValueOnce({
+      group_id: "batch-1",
+      results: [
+        { index: 0, status: "applied" },
+        { index: 1, status: "failed", code: "stale_revision" },
+        { index: 2, status: "applied" },
+      ],
+    })
+    .mockResolvedValueOnce(undefined);
+  const { refresh } = show({ mutateAsync, isPending: false } as never, [
+    task,
+    { ...task, id: "task-2", title: "Buy seedlings", revision: 7, number: 2, sort_order: 2 },
+    { ...task, id: "task-3", title: "Water seedlings", number: 3, sort_order: 3 },
+  ]);
+  fireEvent.click(screen.getByRole("checkbox", { name: "Select Plan garden" }));
+  const previous = hooks.useTimeTasks();
+  hooks.useTimeTasks.mockReturnValue({
+    ...previous,
+    data: {
+      ...previous.data,
+      tasks: previous.data.tasks.map((item: TimeTask) =>
+        item.id === task.id ? { ...item, revision: 12 } : item,
+      ),
+    },
+  });
+  refresh();
+  fireEvent.click(screen.getByRole("checkbox", { name: "Select Water seedlings" }), {
+    shiftKey: true,
+  });
+  expect(screen.getByRole("checkbox", { name: "Select Buy seedlings" })).toBeChecked();
+  fireEvent.click(screen.getByRole("button", { name: "Bulk edit" }));
+  fireEvent.change(screen.getByLabelText("Action"), { target: { value: "priority" } });
+  fireEvent.change(screen.getByLabelText("Priority"), { target: { value: "1" } });
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Apply" })));
+
+  expect(mutateAsync).toHaveBeenLastCalledWith({
+    items: [
+      { task_id: "task-1", revision: 1 },
+      { task_id: "task-2", revision: 7 },
+      { task_id: "task-3", revision: 1 },
+    ],
+    action: { type: "priority", priority: 1 },
+  });
+  expect(await screen.findByText("HOME-2 · Buy seedlings")).toBeVisible();
+  expect(screen.getByText("2 changed · 0 unchanged · 1 failed")).toBeVisible();
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Undo" })));
+  expect(mutateAsync).toHaveBeenLastCalledWith({ undo: "batch-1" });
+  expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
+});
+
+it("uses the row menu to reorder siblings through the same atomic batch", async () => {
+  const mutateAsync = vi.fn().mockResolvedValue({
+    group_id: "sort-1",
+    results: [
+      { index: 0, status: "applied" },
+      { index: 1, status: "applied" },
+    ],
+  });
+  const { user } = show({ mutateAsync, isPending: false } as never, [
+    task,
+    { ...task, id: "task-2", title: "Buy seedlings", revision: 7, number: 2, sort_order: 2 },
+    { ...task, id: "child", title: "Choose seeds", number: 3, parent_task_id: task.id },
+  ]);
+
+  await user.click(screen.getByRole("button", { name: "Actions for Buy seedlings" }));
+  await user.click(screen.getByRole("menuitem", { name: "Move up" }));
+  expect(mutateAsync).toHaveBeenLastCalledWith({
+    items: [
+      { task_id: "task-2", revision: 7 },
+      { task_id: "task-1", revision: 1 },
+    ],
+    action: {
+      type: "reorder",
+      team_id: "team-1",
+      parent_task_id: null,
+      project_id: "project-1",
+      direction_id: "direction-1",
+    },
+  });
+});
+
+it("starts a phone reorder only after holding the grip", async () => {
+  const mutateAsync = vi.fn().mockResolvedValue({
+    group_id: "sort-touch",
+    results: [
+      { index: 0, status: "applied" },
+      { index: 1, status: "applied" },
+    ],
+  });
+  const { user } = show({ mutateAsync, isPending: false } as never, [
+    task,
+    { ...task, id: "task-2", title: "Buy seedlings", revision: 7, number: 2, sort_order: 2 },
+  ]);
+  await user.click(screen.getByRole("button", { name: "Sorting" }));
+  const grip = screen.getByRole("button", { name: "Drag to move Buy seedlings" });
+  const target = screen.getByText("Plan garden").closest("li")!;
+  vi.spyOn(target, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 100, 400, 40));
+  Object.defineProperty(document, "elementFromPoint", { configurable: true, value: () => target });
+  const pointer = { pointerId: 7, pointerType: "touch", button: 0, clientX: 24, clientY: 110 };
+
+  vi.useFakeTimers();
+  try {
+    fireEvent.pointerDown(grip, pointer);
+    fireEvent.pointerUp(grip, pointer);
+    expect(mutateAsync).not.toHaveBeenCalled();
+
+    fireEvent.pointerDown(grip, pointer);
+    await act(async () => vi.advanceTimersByTime(350));
+    await act(async () => fireEvent.pointerUp(grip, pointer));
+
+    expect(mutateAsync).toHaveBeenLastCalledWith({
+      items: [
+        { task_id: "task-2", revision: 7 },
+        { task_id: "task-1", revision: 1 },
+      ],
+      action: {
+        type: "reorder",
+        team_id: "team-1",
+        project_id: "project-1",
+        direction_id: "direction-1",
+        parent_task_id: null,
+      },
+    });
+  } finally {
+    vi.useRealTimers();
+    Reflect.deleteProperty(document, "elementFromPoint");
+  }
 });

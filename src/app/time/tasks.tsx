@@ -2,14 +2,8 @@
 
 import React, { useRef, useState, useSyncExternalStore } from "react";
 import { useLocale, useTranslations } from "next-intl";
-import { CheckCircle2, Circle, MoreHorizontal, Plus, Search, X } from "lucide-react";
+import { CheckCircle2, Circle, Plus, Search, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Input } from "@/components/ui/input";
 import { TimeCatalogError, useTimeCatalog } from "@/hooks/use-time-catalog";
@@ -30,6 +24,7 @@ import {
   type TimeTaskAction,
   type TimeTaskState,
 } from "@/hooks/use-time-tasks";
+import { useTimeTaskBatch, type TaskBatchAction } from "@/hooks/use-time-task-batch";
 import type { TimeWorkspace } from "@/hooks/use-time-workspace";
 import { cn } from "@/lib/utils";
 import { TaskCard, TaskCreateDialog, TaskSelect, type TaskCreateContext } from "./task-dialog";
@@ -53,8 +48,14 @@ import {
   type TaskView,
 } from "./task-views";
 import { TaskLabelChip, TaskLabelManager, TaskLabels } from "./task-labels";
+import { TaskRowMenu } from "./task-row-menu";
 import { TaskParentPicker, TaskRelations, type TaskLinkChoice } from "./task-relations";
 import { TaskTransitionDialog, type TaskTransition } from "./task-transition";
+import { TaskBatchDialog, type TaskBatchIntent } from "./task-batch-dialog";
+import { TaskBatchFailure, TaskBatchFeedback, useTaskBatchFeedback } from "./task-batch-feedback";
+import { TaskBatchBar, TaskSelectionBox, useTaskListSelection } from "./task-list-batch";
+import { TaskSortHandle, TaskSortPreview, useTaskSortDrag } from "./task-sort-drag";
+import { orderTaskDrop, sameTaskSortScope, taskDropZone } from "./task-sort-model";
 
 type ProjectContext = { id: string; create: boolean; directionId?: string };
 const sevenDays = 7 * 24 * 60 * 60 * 1000;
@@ -78,18 +79,28 @@ export function TimeTasks({
   data,
   projectContext,
   features,
+  batch,
+  onOpenTrash,
 }: {
   data: TimeWorkspace;
   projectContext?: ProjectContext;
   features?: TaskFeatures;
+  batch?: ReturnType<typeof useTimeTaskBatch>;
+  onOpenTrash?: () => void;
 }) {
   const t = useTranslations("time.task");
+  const bt = useTranslations("time.batch");
   const common = useTranslations("common");
   const locale = useLocale();
   const workspaceId = data.workspace.id;
   const query = useTimeTasks(workspaceId);
   const catalog = useTimeCatalog(workspaceId);
   const mutation = useTimeTaskMutation(workspaceId);
+  const batchFeedback = useTaskBatchFeedback(batch);
+  const selection = useTaskListSelection();
+  const [batchIntent, setBatchIntent] = useState<TaskBatchIntent>();
+  const [phoneSorting, setPhoneSorting] = useState(false);
+  const drag = useTaskSortDrag({ resolveDrop, commitDrop });
   const offline = !useSyncExternalStore(
     subscribeOnline,
     () => navigator.onLine,
@@ -122,7 +133,11 @@ export function TimeTasks({
   );
   const detail = useTimeTaskDetail(workspaceId, selectedId);
   const reference = useTimeTaskReference(workspaceId, search);
-  const busy = mutation.isPending || Boolean(features?.mutation.isPending);
+  const busy =
+    mutation.isPending ||
+    Boolean(features?.mutation.isPending) ||
+    Boolean(batch?.isPending) ||
+    batchFeedback.applying;
   const canWrite = data.me.kind === "human" && ["member", "admin", "owner"].includes(data.me.role);
 
   async function saveFeature(action: TaskFeatureAction) {
@@ -311,8 +326,8 @@ export function TimeTasks({
   const openDirections = availableTaskDirections(directions, directionById);
   const openDirectionIds = new Set(openDirections.map((direction) => direction.id));
   const openProjectIds = new Set(createProjects.map((project) => project.id));
-  const writableTask = (task: TimeTask) =>
-    canWrite && activeTeamIds.has(task.team_id) && !task.archived_at;
+  const writableTeam = (task: TimeTask) => canWrite && activeTeamIds.has(task.team_id);
+  const writableTask = (task: TimeTask) => writableTeam(task) && !task.archived_at;
   const writablePlacement = (task: TimeTask) =>
     writableTask(task) &&
     (!task.project_id || openProjectIds.has(task.project_id)) &&
@@ -450,6 +465,33 @@ export function TimeTasks({
       blocked: new Set(blockersByTask.keys()),
     },
   );
+  const visible = sections.flatMap((section) => section.tasks);
+  const selectable = visible.filter(writableTeam);
+  const targets = selection
+    .items(selectable)
+    .map((item) => batchTarget(taskById.get(item.task_id)!, item.revision));
+  const sortable = Boolean(batch) && sort === "order" && !busy && !offline;
+  const sortLanes = new Map<string, TimeTask[]>();
+  const orderScope = (task: TimeTask, section: string) =>
+    JSON.stringify([
+      section,
+      task.team_id,
+      task.project_id,
+      task.direction_id,
+      task.parent_task_id,
+    ]);
+  const laneById = new Map<string, TimeTask[]>();
+  for (const section of sections) {
+    for (const task of section.tasks) {
+      if (!writablePlacement(task)) continue;
+      const key = orderScope(task, section.id);
+      const lane = sortLanes.get(key) ?? [];
+      lane.push(task);
+      sortLanes.set(key, lane);
+      laneById.set(task.id, lane);
+    }
+  }
+  const visibleIndex = new Map(visible.map((row, index) => [row.id, index]));
   const listedTask = tasks.find((task) => task.id === selectedId);
   const liveDetail = detail.data;
   const selected =
@@ -474,6 +516,97 @@ export function TimeTasks({
       : listedTask;
   const parent = selected && tasks.find((task) => task.id === selected.parent_task_id);
   const projectScope = projectFilter && projectById.get(projectFilter);
+
+  function batchTarget(task: TimeTask, revision = task.revision) {
+    return { task_id: task.id, title: task.title, identifier: shownId(task), revision };
+  }
+
+  function beginEdit(intent: TaskBatchIntent) {
+    batchFeedback.setError(undefined);
+    setBatchIntent(intent);
+  }
+
+  function reposition(source: TimeTask, target: TimeTask, zone: "before" | "after") {
+    const change = orderTaskDrop(tasks, source, target, zone);
+    if (!change) return;
+    return batchFeedback.apply(
+      change.items.map((item) => batchTarget(taskById.get(item.task_id)!, item.revision)),
+      change.action,
+    );
+  }
+
+  function resolveDrop(sourceId: string, targetId: string, y: number, rect: DOMRect) {
+    const source = taskById.get(sourceId);
+    const target = taskById.get(targetId);
+    if (!sortable || !source || !target || sourceId === targetId || !writablePlacement(target))
+      return;
+    const canNest =
+      source.team_id === target.team_id &&
+      parentChoices(source).some((item) => item.task.id === targetId);
+    const zone = taskDropZone(y, rect.top, rect.height, canNest);
+    if (zone === "inside") return { id: targetId, markerId: targetId, zone };
+    if (sameTaskSortScope(source, target) && laneById.get(sourceId) === laneById.get(targetId)) {
+      let markerId = targetId;
+      if (zone === "after") {
+        const descendants = new Set(taskDescendants(targetId, childrenById).map((task) => task.id));
+        for (let index = (visibleIndex.get(targetId) ?? -1) + 1; index < visible.length; index++) {
+          if (!descendants.has(visible[index].id)) break;
+          markerId = visible[index].id;
+        }
+      }
+      return { id: targetId, markerId, zone };
+    }
+    if (source.team_id !== target.team_id) return;
+    if (
+      source.parent_task_id &&
+      !target.parent_task_id &&
+      source.project_id === target.project_id &&
+      source.direction_id === target.direction_id
+    ) {
+      return { id: targetId, markerId: targetId, zone: "topLevel" as const };
+    }
+    if (
+      !source.parent_task_id &&
+      (source.project_id !== target.project_id || source.direction_id !== target.direction_id)
+    ) {
+      return { id: targetId, markerId: targetId, zone: "move" as const };
+    }
+  }
+
+  function commitDrop(
+    sourceId: string,
+    { id, zone }: { id: string; zone: ReturnType<typeof taskDropZone> },
+  ) {
+    const source = taskById.get(sourceId);
+    const target = taskById.get(id);
+    if (!sortable || !source || !target) return;
+    if (zone === "inside" || zone === "topLevel") {
+      void save({
+        type: "update",
+        id: source.id,
+        revision: source.revision,
+        patch: { parent_task_id: zone === "inside" ? target.id : null },
+      });
+    } else if (zone === "move") {
+      beginEdit({
+        targets: [batchTarget(source)],
+        action: { type: "move", project_id: target.project_id, direction_id: target.direction_id },
+        destination: target.direction_id
+          ? directionName(target.direction_id)
+          : projectName(target.project_id),
+      });
+    } else {
+      void reposition(source, target, zone);
+    }
+  }
+
+  async function submitBatch(action: TaskBatchAction) {
+    if (!batchIntent || offline) return;
+    if (await batchFeedback.apply(batchIntent.targets, action)) {
+      setBatchIntent(undefined);
+      selection.clear();
+    }
+  }
 
   function clearProject() {
     setProjectFilter("");
@@ -572,12 +705,46 @@ export function TimeTasks({
     const family = features ? familyStatus(task.id) : undefined;
     const depth = features ? Math.min(taskDepth(task, taskById), 3) : 0;
     const assigned = features ? taskLabels(task.id) : [];
+    const selectedForBatch = selection.picked.has(task.id);
+    const lane = laneById.get(task.id);
+    const index = lane?.indexOf(task) ?? -1;
+    const previous = lane?.[index - 1];
+    const nextSibling = index >= 0 ? lane?.[index + 1] : undefined;
+    const drop = drag.preview?.drop?.markerId === task.id ? drag.preview.drop.zone : undefined;
     return (
       <li
         key={task.id}
-        className="flex min-w-0 items-center gap-1 border-b p-1 last:border-b-0 sm:gap-2 sm:px-2"
+        data-task-sort-row={task.id}
+        className={cn(
+          "flex min-w-0 items-center gap-1 border-b p-1 last:border-b-0 sm:gap-2 sm:px-2",
+          selectedForBatch && "bg-muted/50",
+          drop === "before" && "shadow-[inset_0_2px_var(--color-primary)]",
+          drop === "after" && "shadow-[inset_0_-2px_var(--color-primary)]",
+          (drop === "inside" || drop === "move" || drop === "topLevel") &&
+            "bg-primary/10 ring-2 ring-inset ring-primary",
+        )}
         style={depth > 0 ? { marginInlineStart: depth * 20 } : undefined}
       >
+        {batch && writableTeam(task) && (
+          <TaskSelectionBox
+            title={task.title}
+            checked={selectedForBatch}
+            phoneMode={selection.phoneMode && !phoneSorting}
+            disabled={busy || offline}
+            toggle={(shift) =>
+              batchFeedback.setError(
+                selection.toggle(task.id, shift, selectable) ? undefined : "limit",
+              )
+            }
+          />
+        )}
+        {sortable && lane && (
+          <TaskSortHandle
+            title={task.title}
+            phoneMode={phoneSorting}
+            handleProps={drag.handle(task.id, task.title)}
+          />
+        )}
         <Button
           type="button"
           size="icon"
@@ -640,53 +807,63 @@ export function TimeTasks({
             </span>
           )}
         </button>
-        {features && memberAllowed && (canAddSubtask(task) || writablePlacement(task)) && (
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button
-                type="button"
-                size="icon"
-                variant="ghost"
-                className="size-9 shrink-0"
-                disabled={busy || offline}
-                aria-label={t("taskActions", { title: task.title })}
-              >
-                <MoreHorizontal aria-hidden />
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
-              {canAddSubtask(task) && (
-                <DropdownMenuItem onSelect={() => createNear(task, task)}>
-                  {t("newSubtask")}
-                </DropdownMenuItem>
-              )}
-              {writablePlacement(task) && (
-                <DropdownMenuItem
-                  onSelect={() => {
-                    mutation.reset();
-                    setMovingTask(task);
-                  }}
-                >
-                  {t("makeSubtask")}
-                </DropdownMenuItem>
-              )}
-              {task.parent_task_id && writablePlacement(task) && (
-                <DropdownMenuItem
-                  onSelect={() =>
-                    void save({
-                      type: "update",
-                      id: task.id,
-                      revision: task.revision,
-                      patch: { parent_task_id: null },
-                    })
-                  }
-                >
-                  {t("makeTopLevel")}
-                </DropdownMenuItem>
-              )}
-            </DropdownMenuContent>
-          </DropdownMenu>
-        )}
+        <TaskRowMenu
+          task={task}
+          busy={busy || offline}
+          actions={[
+            sortable &&
+              previous && { label: bt("up"), run: () => void reposition(task, previous, "before") },
+            sortable &&
+              nextSibling && {
+                label: bt("down"),
+                run: () => void reposition(task, nextSibling, "after"),
+              },
+            Boolean(batch) &&
+              writablePlacement(task) &&
+              !task.parent_task_id && {
+                label: bt("move"),
+                run: () => beginEdit({ targets: [batchTarget(task)], initial: "project" }),
+              },
+            Boolean(features) &&
+              canAddSubtask(task) && { label: t("newSubtask"), run: () => createNear(task, task) },
+            Boolean(features) &&
+              writablePlacement(task) && {
+                label: t("makeSubtask"),
+                run: () => {
+                  mutation.reset();
+                  setMovingTask(task);
+                },
+              },
+            Boolean(features) &&
+              Boolean(task.parent_task_id) &&
+              writablePlacement(task) && {
+                label: t("makeTopLevel"),
+                run: () =>
+                  void save({
+                    type: "update",
+                    id: task.id,
+                    revision: task.revision,
+                    patch: { parent_task_id: null },
+                  }),
+              },
+            Boolean(batch) &&
+              writableTeam(task) &&
+              (Boolean(task.archived_at) || closed) && {
+                label: bt(task.archived_at ? "actions.unarchive" : "actions.archive"),
+                run: () =>
+                  beginEdit({
+                    targets: [batchTarget(task)],
+                    initial: task.archived_at ? "unarchive" : "archive",
+                  }),
+              },
+            Boolean(batch) &&
+              writableTeam(task) && {
+                label: bt("actions.trash"),
+                destructive: true,
+                run: () => beginEdit({ targets: [batchTarget(task)], initial: "trash" }),
+              },
+          ]}
+        />
       </li>
     );
   }
@@ -822,6 +999,34 @@ export function TimeTasks({
           </Button>
         </div>
       )}
+      {batch && (
+        <>
+          <TaskBatchFeedback feedback={batchFeedback} busy={busy || offline} />
+          {!batchIntent && <TaskBatchFailure error={batchFeedback.error} />}
+          {selectable.length > 0 && (
+            <TaskBatchBar
+              count={targets.length}
+              busy={busy || offline || !featureReady}
+              selection={selection}
+              sorting={phoneSorting}
+              canSort={laneById.size > 0}
+              toggleSelecting={() => {
+                if (phoneSorting) setPhoneSorting(false);
+                selection.togglePhone();
+              }}
+              toggleSorting={() => {
+                if (!phoneSorting) {
+                  if (selection.phoneMode) selection.togglePhone();
+                  setSort("order");
+                }
+                setPhoneSorting(!phoneSorting);
+              }}
+              edit={() => beginEdit({ targets })}
+            />
+          )}
+          <TaskSortPreview preview={drag.preview} />
+        </>
+      )}
       <div className="space-y-3 rounded-xl border bg-card p-3 sm:p-4">
         <div className="relative">
           <Search aria-hidden className="absolute top-3 left-3 size-4 text-muted-foreground" />
@@ -838,7 +1043,14 @@ export function TimeTasks({
           <TaskSelect
             label={t("view")}
             value={view}
-            onChange={(event) => setView(event.target.value as TaskView)}
+            onChange={(event) => {
+              selection.clear();
+              if (event.target.value === "deleted") {
+                onOpenTrash?.();
+                return;
+              }
+              setView(event.target.value as TaskView);
+            }}
           >
             {taskViews
               .filter((item) => features || item !== "blocked")
@@ -847,6 +1059,7 @@ export function TimeTasks({
                   {t(`views.${item}`)}
                 </option>
               ))}
+            {onOpenTrash && <option value="deleted">{bt("deleted")}</option>}
           </TaskSelect>
           <TaskSelect
             label={t("groupBy")}
@@ -1002,6 +1215,84 @@ export function TimeTasks({
           <ul className="rounded-xl border bg-card">{section.tasks.map(renderTask)}</ul>
         </section>
       ))}
+      {batchIntent && (
+        <TaskBatchDialog
+          intent={batchIntent}
+          options={{
+            states: states
+              .filter(
+                (state) =>
+                  !state.is_duplicate_state &&
+                  batchIntent.targets.some(
+                    (item) => taskById.get(item.task_id)?.team_id === state.team_id,
+                  ),
+              )
+              .filter(
+                (state) =>
+                  state.type !== "triage" || settingsById.get(state.team_id)?.triage_enabled,
+              )
+              .map((state) => ({
+                ...state,
+                name: [teamById.get(state.team_id)?.key, stateName(state)]
+                  .filter(Boolean)
+                  .join(" · "),
+              })),
+            teams: activeTeams,
+            people: data.members
+              .filter((person) => person.kind === "human" && person.status === "active")
+              .map((person) => ({ id: person.id, name: person.display_name })),
+            projects: createProjects,
+            directions: openDirections.map((direction) => ({
+              ...direction,
+              name: `${projectName(direction.projectId)} · ${direction.name}`,
+            })),
+            labels: [...labelsById.values()].map((label) => ({
+              ...label,
+              name: `${label.name} · ${labelScope(label)}`,
+            })),
+            allArchived: batchIntent.targets.every(
+              (item) => taskById.get(item.task_id)?.archived_at,
+            ),
+            canArchive: batchIntent.targets.some((item) => {
+              const task = taskById.get(item.task_id);
+              return task && isClosedTask(stateById.get(task.state_id));
+            }),
+            hasSubtasks: batchIntent.targets.some(
+              (item) => familyStatus(item.task_id).family.length > 0,
+            ),
+            needsCloseMode: batchIntent.targets.some((item) => {
+              const task = taskById.get(item.task_id);
+              return (
+                task &&
+                (settingsById.get(task.team_id)?.subtask_close_policy ?? "ask") === "ask" &&
+                familyStatus(task.id).open.length > 0
+              );
+            }),
+            blockers: [
+              ...new Set(
+                batchIntent.targets.flatMap((item) =>
+                  [
+                    item.task_id,
+                    ...familyStatus(item.task_id).open.map((child) => child.id),
+                  ].flatMap((id) =>
+                    (blockersByTask.get(id) ?? []).map(
+                      (blocker) => `${shownId(blocker)} · ${blocker.title}`,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          }}
+          busy={busy}
+          offline={offline}
+          error={batchFeedback.error}
+          close={() => {
+            batchFeedback.setError(undefined);
+            setBatchIntent(undefined);
+          }}
+          apply={(action) => void submitBatch(action)}
+        />
+      )}
       {create && canWrite && (
         <TaskCreateDialog
           initial={{ ...create, teamId: teamForCreate(create) }}
@@ -1198,9 +1489,10 @@ export function TimeTasks({
 }
 
 export function TimeTasksWithFeatures(
-  props: Omit<React.ComponentProps<typeof TimeTasks>, "features">,
+  props: Omit<React.ComponentProps<typeof TimeTasks>, "features" | "batch">,
 ) {
   const query = useTimeTaskFeatures(props.data.workspace.id);
   const mutation = useTimeTaskFeatureMutation(props.data.workspace.id);
-  return <TimeTasks {...props} features={{ query, mutation }} />;
+  const batch = useTimeTaskBatch(props.data.workspace.id);
+  return <TimeTasks {...props} features={{ query, mutation }} batch={batch} />;
 }

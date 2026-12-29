@@ -1,0 +1,56 @@
+"use client";
+
+import React from "react";
+import { MoreHorizontal } from "lucide-react";
+import { useTranslations } from "next-intl";
+import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import type { TimeTask } from "@/hooks/use-time-tasks";
+
+type TaskRowAction = { label: string; run: () => void; destructive?: boolean };
+
+export function TaskRowMenu({
+  task,
+  actions,
+  busy,
+}: {
+  task: TimeTask;
+  actions: (TaskRowAction | false | undefined)[];
+  busy: boolean;
+}) {
+  const t = useTranslations("time.task");
+  const items = actions.filter((action): action is TaskRowAction => Boolean(action));
+  if (!items.length) return null;
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button
+          type="button"
+          size="icon"
+          variant="ghost"
+          className="size-11 shrink-0 sm:size-9"
+          disabled={busy}
+          aria-label={t("taskActions", { title: task.title })}
+        >
+          <MoreHorizontal aria-hidden />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end">
+        {items.map((item) => (
+          <DropdownMenuItem
+            key={item.label}
+            className={item.destructive ? "text-destructive focus:text-destructive" : undefined}
+            onSelect={item.run}
+          >
+            {item.label}
+          </DropdownMenuItem>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
