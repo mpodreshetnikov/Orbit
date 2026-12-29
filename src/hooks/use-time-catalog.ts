@@ -3,8 +3,8 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createClient } from "@/lib/supabase";
 import { authorization, useTimeUserId } from "@/hooks/use-time-workspace";
+import { catalogKey, tasksKey, timeWorkspaceQueries } from "@/hooks/time-query-keys";
 
-const catalogKey = "time-catalog";
 const pageSize = 500;
 type Client = ReturnType<typeof createClient>;
 type Scope = { id: string; revision: number };
@@ -200,8 +200,12 @@ export function useTimeCatalogMutation(workspaceId: string) {
       if (error) throw new TimeCatalogError(error.code);
     },
     onSettled: async (_data, error) => {
-      if (!error || (error instanceof TimeCatalogError && error.code === "PT409")) {
-        await cache.invalidateQueries({ queryKey: key });
+      if (!error) {
+        await cache.invalidateQueries(
+          timeWorkspaceQueries(userId, workspaceId, catalogKey, tasksKey),
+        );
+      } else if (error instanceof TimeCatalogError && error.code === "PT409") {
+        await cache.invalidateQueries(timeWorkspaceQueries(userId, workspaceId, catalogKey));
       }
     },
   });
