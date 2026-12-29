@@ -47,10 +47,9 @@ describe("task drop", () => {
   });
 
   it("rejects cross-context and already positioned reorder drops", () => {
+    const other = row("other", 10, { project_id: null });
     expect(orderTaskDrop([a, b], a, b, "before")).toBeUndefined();
-    expect(
-      orderTaskDrop([a, b], a, row("other", 10, { project_id: null }), "after"),
-    ).toBeUndefined();
+    expect(orderTaskDrop([a, b, other], a, other, "after")).toBeUndefined();
   });
 
   it("uses the middle as a child drop only for eligible parents", () => {
@@ -74,7 +73,7 @@ it("moves down through occupied order slots without submitting unaffected siblin
 });
 
 it("rejects a missing source or target, and a drop on itself", () => {
-  expect(orderTaskDrop([b, hidden], a, b, "after")).toBeUndefined();
+  expect(orderTaskDrop([b, hidden, row("last", 30)], a, b, "after")).toBeUndefined();
   expect(orderTaskDrop([a, hidden], a, b, "after")).toBeUndefined();
   expect(orderTaskDrop([a, b], a, a, "after")).toBeUndefined();
 });

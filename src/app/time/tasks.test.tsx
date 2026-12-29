@@ -594,6 +594,8 @@ it("uses the row menu to reorder siblings through the same atomic batch", async 
 
   await user.click(screen.getByRole("button", { name: "Actions for Buy seedlings" }));
   await user.click(screen.getByRole("menuitem", { name: "Move up" }));
+  expect(await screen.findByText("2 changed · 0 unchanged · 0 failed")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Undo" })).toBeEnabled();
   expect(mutateAsync).toHaveBeenLastCalledWith({
     items: [
       { task_id: "task-2", revision: 7 },
@@ -633,10 +635,13 @@ it("starts a phone reorder only after holding the grip", async () => {
     fireEvent.pointerDown(grip, pointer);
     fireEvent.pointerUp(grip, pointer);
     expect(mutateAsync).not.toHaveBeenCalled();
+    expect(screen.getAllByText("Buy seedlings")).toHaveLength(1);
 
     fireEvent.pointerDown(grip, pointer);
     await act(async () => vi.advanceTimersByTime(350));
+    expect(screen.getAllByText("Buy seedlings")).toHaveLength(2);
     await act(async () => fireEvent.pointerUp(grip, pointer));
+    expect(screen.getAllByText("Buy seedlings")).toHaveLength(1);
 
     expect(mutateAsync).toHaveBeenLastCalledWith({
       items: [

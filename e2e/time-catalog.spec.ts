@@ -192,6 +192,7 @@ test("Time tasks support editing, subtasks, status, filters, reload, and a 390px
   const childTitle = `E2E subtask ${nonce}`;
   const dialog = page.getByRole("dialog");
   const search = page.getByRole("searchbox", { name: "Search by title or identifier" });
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
   const taskIds: string[] = [];
   let taskWorkspaceId = "";
   let accessToken = "";
@@ -296,6 +297,60 @@ test("Time tasks support editing, subtasks, status, filters, reload, and a 390px
         ),
       )
       .toBe(0);
+
+    await search.fill("");
+    await page
+      .getByRole("combobox", { name: "View", exact: true })
+      .selectOption({ label: "All tasks" });
+    await button("Select tasks").click();
+    await page.getByRole("checkbox", { name: `Select ${editedTitle}`, exact: true }).check();
+    await page.getByRole("checkbox", { name: `Select ${childTitle}`, exact: true }).check();
+    await expect(page.getByRole("status").filter({ hasText: "2 tasks selected" })).toBeVisible();
+    await button("Bulk edit").click();
+    await dialog.getByRole("combobox", { name: "Action", exact: true }).selectOption({
+      label: "Change priority",
+    });
+    await dialog.getByRole("combobox", { name: "Priority", exact: true }).selectOption({
+      label: "Urgent",
+    });
+    await dialog.getByRole("button", { name: "Apply", exact: true }).click();
+    await expect(dialog).toBeHidden();
+    const parentTaskRow = page.locator(`[data-task-sort-row]`).filter({ hasText: editedTitle });
+    const childTaskRow = page.locator(`[data-task-sort-row]`).filter({ hasText: childTitle });
+    await expect(parentTaskRow).toContainText("Urgent");
+    await expect(childTaskRow).toContainText("Urgent");
+    await button("Undo").click();
+    await expect(
+      page.getByRole("status").filter({ hasText: "Batch changes undone." }),
+    ).toBeVisible();
+    await expect(parentTaskRow).not.toContainText("Urgent");
+    await expect(childTaskRow).not.toContainText("Urgent");
+
+    await button(`Actions for ${editedTitle}`).click();
+    await page.getByRole("menuitem", { name: "Move to Trash", exact: true }).click();
+    await expect(dialog.getByRole("heading", { name: "Move to Trash", exact: true })).toBeVisible();
+    await dialog.getByRole("button", { name: "Move to Trash", exact: true }).click();
+    await expect(dialog).toBeHidden();
+    await page.getByRole("combobox", { name: "View", exact: true }).selectOption({
+      label: "Deleted",
+    });
+    await expect(page.getByRole("heading", { name: "Trash", exact: true })).toBeVisible();
+    const deletedParent = page.getByRole("listitem").filter({ hasText: editedTitle });
+    await expect(deletedParent).toContainText("1 nested item");
+    await deletedParent
+      .locator(":scope > div")
+      .getByRole("button", { name: "Restore", exact: true })
+      .click();
+    await expect(deletedParent).toHaveCount(0);
+    await page.getByRole("button", { name: "Back to tasks", exact: true }).click();
+    await expect(page.getByRole("heading", { name: "Tasks", exact: true })).toBeVisible();
+    await page.getByRole("combobox", { name: "View", exact: true }).selectOption({
+      label: "All tasks",
+    });
+    await search.fill(editedTitle);
+    await expect(page.getByText(editedTitle, { exact: true })).toBeVisible();
+    await search.fill(childTitle);
+    await expect(page.getByText(childTitle, { exact: true })).toBeVisible();
   } catch (error) {
     testFailure = error;
     throw error;
@@ -307,21 +362,27 @@ test("Time tasks support editing, subtasks, status, filters, reload, and a 390px
           apikey: process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
           Authorization: accessToken,
         };
-        const parentQuery = `${base}/rest/v1/time_tasks?select=id,revision&workspace_id=eq.${taskWorkspaceId}&id=eq.${taskIds[0]}`;
+        const parentQuery = `${base}/rest/v1/time_tasks?select=id,revision,deleted_at&workspace_id=eq.${taskWorkspaceId}&id=eq.${taskIds[0]}`;
         const currentResponse = await context.request.get(parentQuery, { headers });
         expect(currentResponse.ok()).toBeTruthy();
-        const currentRows = (await currentResponse.json()) as { id: string; revision: number }[];
+        const currentRows = (await currentResponse.json()) as {
+          id: string;
+          revision: number;
+          deleted_at: string | null;
+        }[];
         if (currentRows.length) {
-          const trashed = await context.request.post(`${base}/rest/v1/rpc/time_trash_task`, {
-            headers,
-            data: {
-              p_workspace_id: taskWorkspaceId,
-              p_task_id: taskIds[0],
-              p_expected_revision: currentRows[0].revision,
-              p_keep_children: false,
-            },
-          });
-          expect(trashed.ok()).toBeTruthy();
+          if (!currentRows[0].deleted_at) {
+            const trashed = await context.request.post(`${base}/rest/v1/rpc/time_trash_task`, {
+              headers,
+              data: {
+                p_workspace_id: taskWorkspaceId,
+                p_task_id: taskIds[0],
+                p_expected_revision: currentRows[0].revision,
+                p_keep_children: false,
+              },
+            });
+            expect(trashed.ok()).toBeTruthy();
+          }
           const trashedResponse = await context.request.get(parentQuery, { headers });
           expect(trashedResponse.ok()).toBeTruthy();
           const trashedRows = (await trashedResponse.json()) as { id: string; revision: number }[];

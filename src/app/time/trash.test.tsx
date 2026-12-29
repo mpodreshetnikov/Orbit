@@ -94,7 +94,7 @@ it("shows one bundle, reveals nested matches and restores a task without its pro
 it("uses the same bundle for restore and requires a separate count confirmation for purge", async () => {
   const user = show();
   expect(screen.getByText("1 nested item")).toBeVisible();
-  await user.click(screen.getAllByRole("button", { name: "Restore", exact: true })[0]);
+  await user.click(screen.getAllByRole("button", { name: /^Restore$/ })[0]);
   expect(hooks.mutate.mock.results[0].value.mutateAsync).toHaveBeenCalledWith(
     expect.objectContaining({ type: "restore", kind: "project", id: "p1", mode: "bundle" }),
   );

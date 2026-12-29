@@ -68,12 +68,11 @@ function WorkspaceTabs({ data }: Context) {
   const t = useTranslations("time");
   const { workspace } = data;
   const [tab, setTab] = useState("teams");
-  const [trashEntry, setTrashEntry] = useState<{
-    kind?: "task" | "goal";
-    origin: "projects" | "tasks";
-  }>();
-  function openTrash(origin: "projects" | "tasks", kind?: "task" | "goal") {
-    setTrashEntry({ kind, origin });
+  const [trashEntry, setTrashEntry] = useState<
+    { origin: "projects"; week: string; kind?: "goal" } | { origin: "tasks"; kind: "task" }
+  >();
+  function openTrash(entry: NonNullable<typeof trashEntry>) {
+    setTrashEntry(entry);
     setTab("trash");
   }
   const [projectContext, setProjectContext] = useState<{
@@ -122,7 +121,8 @@ function WorkspaceTabs({ data }: Context) {
       <TabsContent value="projects">
         <TimeCatalog
           data={data}
-          onOpenTrash={(kind) => openTrash("projects", kind)}
+          initialWeek={trashEntry?.origin === "projects" ? trashEntry.week : undefined}
+          onOpenTrash={(week, kind) => openTrash({ origin: "projects", week, kind })}
           onShowTasks={(id, create, directionId) => {
             setProjectContext({ id, create, directionId });
             setTab("tasks");
@@ -133,7 +133,7 @@ function WorkspaceTabs({ data }: Context) {
         <TimeTasksWithFeatures
           data={data}
           projectContext={projectContext}
-          onOpenTrash={() => openTrash("tasks", "task")}
+          onOpenTrash={() => openTrash({ origin: "tasks", kind: "task" })}
         />
       </TabsContent>
       <TabsContent value="trash">
