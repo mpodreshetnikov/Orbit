@@ -233,30 +233,50 @@ test("Time tasks support editing, subtasks, status, filters, reload, and a 390px
     await dialog.getByRole("button", { name: "Create", exact: true }).click();
     await expect(dialog.getByRole("heading", { name: editedTitle, exact: true })).toBeVisible();
     await expect.poll(() => taskIds.length).toBe(2);
-    const statusResponse = page.waitForResponse((response) => {
-      if (!response.url().includes("/rest/v1/rpc/time_update_task")) return false;
-      const request = response.request().postDataJSON() as {
-        p_task_id?: string;
-        p_patch?: { state_id?: string };
-      };
-      return request.p_task_id === taskIds[0] && typeof request.p_patch?.state_id === "string";
-    });
     await dialog
       .getByRole("combobox", { name: "Status", exact: true })
       .selectOption({ label: "Done" });
-    const completed = await statusResponse;
+    const choiceDialog = page.getByRole("dialog").filter({ hasText: "Complete parent task" });
+    await expect(choiceDialog).toBeVisible();
+    await expect(choiceDialog).toContainText("1 open subtask");
+    const completionResponse = page.waitForResponse((response) => {
+      if (!response.url().includes("/rest/v1/rpc/time_complete_task")) return false;
+      const request = response.request().postDataJSON() as {
+        p_task_id?: string;
+        p_mode?: string;
+      };
+      return request.p_task_id === taskIds[0] && request.p_mode === "parent";
+    });
+    await choiceDialog.getByRole("button", { name: "Only the parent", exact: true }).click();
+    const completed = await completionResponse;
     expect(completed.ok()).toBeTruthy();
     const status = dialog.getByRole("combobox", { name: "Status", exact: true });
     await expect(status).toBeEnabled({ timeout: 60_000 });
     await expect(status.locator("option:checked")).toHaveText("Done");
     await expect(dialog.getByRole("heading", { name: editedTitle, exact: true })).toBeVisible();
+    await dialog.getByRole("button", { name: new RegExp(childTitle) }).click();
+    const childStatus = dialog.getByRole("combobox", { name: "Status", exact: true });
+    await expect(childStatus.locator("option:checked")).toHaveText("Todo");
+    await dialog.getByRole("button", { name: new RegExp(editedTitle) }).click();
+    await expect(status.locator("option:checked")).toHaveText("Done");
+    const undoResponse = page.waitForResponse((response) => {
+      if (!response.url().includes("/rest/v1/rpc/time_undo_task_completion")) return false;
+      const request = response.request().postDataJSON() as { p_completion_id?: string };
+      return typeof request.p_completion_id === "string";
+    });
+    await dialog.getByRole("button", { name: "Undo", exact: true }).click();
+    const undone = await undoResponse;
+    expect(undone.ok()).toBeTruthy();
+    await expect(status.locator("option:checked")).toHaveText("Todo");
+    await dialog.getByRole("button", { name: new RegExp(childTitle) }).click();
+    await expect(
+      dialog.getByRole("combobox", { name: "Status", exact: true }).locator("option:checked"),
+    ).toHaveText("Todo");
     await page.keyboard.press("Escape");
     await expect(dialog).toBeHidden();
-    const closedNotice = page
-      .getByRole("status")
-      .filter({ hasText: "Task closed. It remains in All tasks." });
-    await expect(closedNotice).toBeVisible();
-    await closedNotice.getByRole("button", { name: "All tasks", exact: true }).click();
+    await page
+      .getByRole("combobox", { name: "View", exact: true })
+      .selectOption({ label: "All tasks" });
     await search.fill(childTitle);
     await expect(page.getByText(childTitle, { exact: true })).toBeVisible();
 

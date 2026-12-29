@@ -17,6 +17,9 @@ import {
   localizedState,
   matchesTaskView,
   sortTaskRows,
+  taskChildren,
+  taskDepth,
+  taskDescendants,
   taskEstimates,
   taskFieldPatch,
   taskIdentifier,
@@ -204,6 +207,118 @@ describe("Time task view helpers", () => {
     expect(search("not in my view", "task-b")).toEqual(["task-b"]);
     expect(taskIdentifier(first, "TEAM")).toBe("TEAM-1");
     expect(taskIdentifier(first)).toBe("task-a");
+  });
+
+  it("filters the blocked view to open blocked tasks and excludes closed or archived blockers", () => {
+    const openBlocked = task({ id: "task-blocked", title: "Open blocker" });
+    const closedBlocked = task({
+      id: "task-closed-blocked",
+      state_id: "done",
+      completed_at: "2027-01-14T00:00:00Z",
+    });
+    const archivedBlocked = task({
+      id: "task-archived-blocked",
+      archived_at: "2027-01-14T00:00:00Z",
+    });
+    const blockedDisplay = {
+      ...display,
+      blocked: new Set([openBlocked.id, closedBlocked.id, archivedBlocked.id]),
+    };
+    const result = buildTaskSections(
+      [closedBlocked, archivedBlocked, openBlocked],
+      { ...criteria, view: "blocked", group: "none" },
+      blockedDisplay,
+    );
+    expect(result.flatMap((section) => section.tasks.map((item) => item.id))).toEqual([
+      openBlocked.id,
+    ]);
+    expect(buildTaskSections([openBlocked], { ...criteria, view: "blocked" }, display)).toEqual([]);
+  });
+
+  it("keeps visible task families together and sorts parents and siblings by order", () => {
+    const parentB = task({ id: "task-10", number: 10, title: "Parent ten", sort_order: 2 });
+    const childB = task({
+      id: "task-12",
+      number: 12,
+      title: "Child twelve",
+      parent_task_id: parentB.id,
+      sort_order: 4,
+    });
+    const childA = task({
+      id: "task-11",
+      number: 11,
+      title: "Child eleven",
+      parent_task_id: parentB.id,
+      sort_order: 3,
+    });
+    const parentA = task({ id: "task-2", number: 2, title: "Parent two", sort_order: 1 });
+    const result = buildTaskSections(
+      [childB, parentB, childA, parentA],
+      { ...criteria, keepFamilies: true, sort: "order" },
+      display,
+    );
+    expect(result.flatMap((section) => section.tasks.map((item) => item.id))).toEqual([
+      parentA.id,
+      parentB.id,
+      childA.id,
+      childB.id,
+    ]);
+    const filteredChild = buildTaskSections(
+      [parentB, childA],
+      { ...criteria, keepFamilies: true, search: "Child eleven" },
+      display,
+    );
+    expect(filteredChild.flatMap((section) => section.tasks.map((item) => item.id))).toEqual([
+      childA.id,
+    ]);
+  });
+
+  it("groups family tasks by the root task and uses natural identifier order for sort ties", () => {
+    const root = task({ id: "task-2", number: 2, title: "Root", sort_order: 1 });
+    const child = task({
+      id: "task-3",
+      number: 3,
+      title: "Child",
+      parent_task_id: root.id,
+      sort_order: 0,
+    });
+    const second = task({ id: "task-10", number: 10, title: "Second", sort_order: 1 });
+    const tied = buildTaskSections(
+      [second, root, child],
+      { ...criteria, keepFamilies: true },
+      display,
+    );
+    expect(tied.map((section) => section.tasks.map((item) => item.id))).toEqual([
+      [root.id, child.id, second.id],
+    ]);
+  });
+
+  it("walks task trees safely across multiple levels, missing parents, and cycles", () => {
+    const root = task({ id: "root", number: 1 });
+    const child = task({ id: "child", number: 2, parent_task_id: root.id });
+    const grandchild = task({ id: "grandchild", number: 3, parent_task_id: child.id });
+    const orphan = task({ id: "orphan", number: 4, parent_task_id: "missing" });
+    const cycleA = task({ id: "cycle-a", number: 5, parent_task_id: "cycle-b" });
+    const cycleB = task({ id: "cycle-b", number: 6, parent_task_id: "cycle-a" });
+    const all = [root, child, grandchild, orphan, cycleA, cycleB];
+    const byId = new Map(all.map((item) => [item.id, item]));
+    const children = taskChildren(all);
+
+    expect(taskDepth(root, byId)).toBe(0);
+    expect(taskDepth(child, byId)).toBe(1);
+    expect(taskDepth(grandchild, byId)).toBe(2);
+    expect(taskDepth(orphan, byId)).toBe(1);
+    expect(taskDepth(cycleA, byId)).toBe(8);
+    expect(children.get(root.id)?.map((item) => item.id)).toEqual([child.id]);
+    expect(children.get(child.id)?.map((item) => item.id)).toEqual([grandchild.id]);
+    expect(children.get("missing")?.map((item) => item.id)).toEqual([orphan.id]);
+    expect(taskDescendants(root.id, children).map((item) => item.id)).toEqual([
+      child.id,
+      grandchild.id,
+    ]);
+    expect(taskDescendants(cycleA.id, children).map((item) => item.id)).toEqual([
+      cycleB.id,
+    ]);
   });
 
   it("orders within groups by each supported sort and keeps state group order", () => {
