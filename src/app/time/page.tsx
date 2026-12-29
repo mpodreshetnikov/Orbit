@@ -21,6 +21,7 @@ import {
   type TimeAction,
   type TimeWorkspace,
 } from "@/hooks/use-time-workspace";
+import { TimeCatalog } from "./catalog";
 
 type Context = { data: TimeWorkspace };
 
@@ -70,12 +71,15 @@ export default function TimePage() {
             </p>
           </div>
         </div>
-        <TabsList aria-label={t("title")} className="h-11 w-full text-foreground/75 sm:w-auto">
-          {(["teams", "members", "profile"] as const).map((key) => (
+        <TabsList
+          aria-label={t("title")}
+          className="grid h-auto w-full grid-cols-2 text-foreground/75 min-[360px]:grid-cols-4 sm:inline-flex sm:w-auto"
+        >
+          {(["teams", "projects", "members", "profile"] as const).map((key) => (
             <TabsTrigger
               key={key}
               value={key}
-              className="h-full flex-1 px-2 text-xs sm:px-4 sm:text-sm"
+              className="min-h-9 flex-1 px-2 text-xs sm:px-4 sm:text-sm"
             >
               {t(key)}
             </TabsTrigger>
@@ -84,6 +88,9 @@ export default function TimePage() {
       </div>
       <TabsContent value="teams">
         <Directory data={data} teams />
+      </TabsContent>
+      <TabsContent value="projects">
+        <TimeCatalog data={data} />
       </TabsContent>
       <TabsContent value="members">
         <Directory data={data} />
