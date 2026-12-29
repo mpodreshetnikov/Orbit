@@ -321,9 +321,7 @@ describe("Time task regressions", () => {
     expect(card.getByLabelText("Description")).toHaveValue(localChanges.description);
     expect(card.getByRole("button", { name: "Save" })).toBeDisabled();
 
-    fireEvent.click(
-      card.getByRole("button", { name: "Keep my draft and use the latest version" }),
-    );
+    fireEvent.click(card.getByRole("button", { name: "Keep my draft and use the latest version" }));
     expect(reset).toHaveBeenCalled();
     expect(card.getByLabelText("Task title")).toHaveValue("Garden plan from another session");
     expect(card.getByLabelText("Description")).toHaveValue(localChanges.description);

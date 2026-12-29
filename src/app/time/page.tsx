@@ -22,7 +22,7 @@ import {
   type TimeWorkspace,
 } from "@/hooks/use-time-workspace";
 import { TimeCatalog } from "./catalog";
-import { TimeTasks } from "./tasks";
+import { TimeTasksWithFeatures } from "./tasks";
 
 type Context = { data: TimeWorkspace };
 
@@ -118,7 +118,7 @@ function WorkspaceTabs({ data }: Context) {
         />
       </TabsContent>
       <TabsContent value="tasks">
-        <TimeTasks data={data} projectContext={projectContext} />
+        <TimeTasksWithFeatures data={data} projectContext={projectContext} />
       </TabsContent>
       <TabsContent value="members">
         <Directory data={data} />

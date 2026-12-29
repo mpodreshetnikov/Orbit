@@ -1,12 +1,25 @@
 "use client";
 
-import React, { useState, useSyncExternalStore } from "react";
+import React, { useRef, useState, useSyncExternalStore } from "react";
 import { useLocale, useTranslations } from "next-intl";
-import { CheckCircle2, Circle, Plus, Search, X } from "lucide-react";
+import { CheckCircle2, Circle, MoreHorizontal, Plus, Search, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Input } from "@/components/ui/input";
 import { TimeCatalogError, useTimeCatalog } from "@/hooks/use-time-catalog";
+import {
+  useTimeTaskFeatureMutation,
+  useTimeTaskFeatures,
+  type TaskFeatureAction,
+  type TaskFeatures,
+  type TaskLabel,
+} from "@/hooks/use-time-task-features";
 import {
   TimeTaskError,
   useTimeTaskDetail,
@@ -20,6 +33,7 @@ import {
 import type { TimeWorkspace } from "@/hooks/use-time-workspace";
 import { cn } from "@/lib/utils";
 import { TaskCard, TaskCreateDialog, TaskSelect, type TaskCreateContext } from "./task-dialog";
+import type { TaskDescriptionDraft } from "./task-description";
 import {
   aliasesByTask,
   availableTaskDirections,
@@ -28,6 +42,9 @@ import {
   localDay,
   localizedState,
   taskGroups,
+  taskChildren,
+  taskDepth,
+  taskDescendants,
   taskIdentifier,
   taskSorts,
   taskViews,
@@ -35,6 +52,9 @@ import {
   type TaskSort,
   type TaskView,
 } from "./task-views";
+import { TaskLabelChip, TaskLabelManager, TaskLabels } from "./task-labels";
+import { TaskParentPicker, TaskRelations, type TaskLinkChoice } from "./task-relations";
+import { TaskTransitionDialog, type TaskTransition } from "./task-transition";
 
 type ProjectContext = { id: string; create: boolean; directionId?: string };
 const sevenDays = 7 * 24 * 60 * 60 * 1000;
@@ -57,9 +77,11 @@ function subscribeOnline(onChange: () => void) {
 export function TimeTasks({
   data,
   projectContext,
+  features,
 }: {
   data: TimeWorkspace;
   projectContext?: ProjectContext;
+  features?: TaskFeatures;
 }) {
   const t = useTranslations("time.task");
   const common = useTranslations("common");
@@ -83,10 +105,16 @@ export function TimeTasks({
   const [stateFilter, setStateFilter] = useState("");
   const [assigneeFilter, setAssigneeFilter] = useState("");
   const [priorityFilter, setPriorityFilter] = useState("");
+  const [labelFilter, setLabelFilter] = useState("");
   const [lastTeam, setLastTeam] = useState(data.settings.default_team_id ?? "");
   const [selectedId, setSelectedId] = useState<string>();
   const [notice, setNotice] = useState<string>();
   const [closedNotice, setClosedNotice] = useState(false);
+  const [completionId, setCompletionId] = useState<string>();
+  const descriptionDrafts = useRef(new Map<string, TaskDescriptionDraft>());
+  const [managingLabels, setManagingLabels] = useState(false);
+  const [movingTask, setMovingTask] = useState<TimeTask>();
+  const [transition, setTransition] = useState<TaskTransition>();
   const [create, setCreate] = useState<TaskCreateContext | undefined>(
     projectContext?.create
       ? { projectId: projectContext.id, directionId: projectContext.directionId }
@@ -94,11 +122,26 @@ export function TimeTasks({
   );
   const detail = useTimeTaskDetail(workspaceId, selectedId);
   const reference = useTimeTaskReference(workspaceId, search);
-  const busy = mutation.isPending;
+  const busy = mutation.isPending || Boolean(features?.mutation.isPending);
   const canWrite = data.me.kind === "human" && ["member", "admin", "owner"].includes(data.me.role);
+
+  async function saveFeature(action: TaskFeatureAction) {
+    if (!features || offline) return false;
+    try {
+      await features.mutation.mutateAsync(action);
+      if (action.type === "undoCompletion") {
+        setCompletionId(undefined);
+        setClosedNotice(false);
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  }
 
   function selectTask(id?: string) {
     mutation.reset();
+    features?.mutation.reset();
     setSelectedId(id);
   }
 
@@ -174,6 +217,43 @@ export function TimeTasks({
       editableProjects.has(project.id) && !["completed", "canceled"].includes(project.status),
   );
   const aliases = aliasesByTask(identifiers);
+  const taskById = new Map(tasks.map((task) => [task.id, task]));
+  const childrenById = taskChildren(tasks);
+  const featureData = features?.query.isError ? undefined : features?.query.data;
+  const featureReady = !features || Boolean(featureData);
+  const labels = featureData?.labels ?? [];
+  const inactiveGroups = new Set(
+    labels.filter((label) => label.is_group && label.archived_at).map((label) => label.id),
+  );
+  const labelsById = new Map(
+    labels
+      .filter(
+        (label) =>
+          !label.archived_at && !label.is_group && !inactiveGroups.has(label.parent_label_id ?? ""),
+      )
+      .map((label) => [label.id, label]),
+  );
+  const labelsByTask = new Map<string, Set<string>>();
+  for (const binding of featureData?.assignments ?? []) {
+    if (!labelsById.has(binding.label_id)) continue;
+    const assigned = labelsByTask.get(binding.task_id) ?? new Set<string>();
+    assigned.add(binding.label_id);
+    labelsByTask.set(binding.task_id, assigned);
+  }
+  const blockersByTask = new Map<string, TimeTask[]>();
+  for (const relation of featureData?.relations ?? []) {
+    const blocker = taskById.get(relation.task_id);
+    if (
+      relation.type !== "blocks" ||
+      !blocker ||
+      blocker.archived_at ||
+      isClosedTask(stateById.get(blocker.state_id))
+    )
+      continue;
+    const blockers = blockersByTask.get(relation.related_task_id) ?? [];
+    blockers.push(blocker);
+    blockersByTask.set(relation.related_task_id, blockers);
+  }
   const shownId = (task: TimeTask) =>
     taskIdentifier(
       task,
@@ -185,6 +265,7 @@ export function TimeTasks({
     states.filter(
       (state) =>
         state.team_id === teamId &&
+        (!state.is_duplicate_state || state.id === current) &&
         (state.type !== "triage" ||
           settingsById.get(teamId)?.triage_enabled ||
           state.id === current),
@@ -203,6 +284,137 @@ export function TimeTasks({
       : mutation.isError
         ? t("saveError")
         : null;
+  const action = mutation.variables;
+  const taskError = (id: string) =>
+    !action || (action.type === "update" && action.id === id) ? error : null;
+  const featureError =
+    features?.mutation.error instanceof TimeTaskError && features.mutation.error.code === "PT409"
+      ? t("featureStale")
+      : features?.mutation.isError
+        ? t("featureSaveError")
+        : null;
+  const workspaceAdmin = ["owner", "admin"].includes(data.me.role);
+  const labelScopes = activeTeams.filter(
+    (team) =>
+      workspaceAdmin ||
+      data.links.some(
+        (link) =>
+          link.team_id === team.id &&
+          link.member_id === data.me.id &&
+          link.team_role === "team_admin",
+      ),
+  );
+  const scopes = [
+    ...(workspaceAdmin ? [{ id: "", name: t("workspaceLabels") }] : []),
+    ...labelScopes,
+  ];
+  const openDirections = availableTaskDirections(directions, directionById);
+  const openDirectionIds = new Set(openDirections.map((direction) => direction.id));
+  const openProjectIds = new Set(createProjects.map((project) => project.id));
+  const writableTask = (task: TimeTask) =>
+    canWrite && activeTeamIds.has(task.team_id) && !task.archived_at;
+  const writablePlacement = (task: TimeTask) =>
+    writableTask(task) &&
+    (!task.project_id || openProjectIds.has(task.project_id)) &&
+    (!task.direction_id || openDirectionIds.has(task.direction_id));
+  const maxDepth = (task: TimeTask) => settingsById.get(task.team_id)?.subtask_max_depth ?? 1;
+  const canAddSubtask = (task: TimeTask) =>
+    writablePlacement(task) && taskDepth(task, taskById) < maxDepth(task);
+  const linkChoices: TaskLinkChoice[] = featureData
+    ? tasks.map((task) => ({
+        task,
+        identifier: shownId(task),
+        aliases: aliases.get(task.id)?.map((item) => item.identifier) ?? [],
+        editable: writableTask(task),
+        context: [
+          teamById.get(task.team_id)?.name,
+          projectName(task.project_id),
+          task.direction_id && directionName(task.direction_id),
+        ]
+          .filter(Boolean)
+          .join(" · "),
+      }))
+    : [];
+
+  function taskLabels(taskId: string) {
+    return [...(labelsByTask.get(taskId) ?? [])].flatMap((id) => labelsById.get(id) ?? []);
+  }
+
+  function labelScope(label: TaskLabel) {
+    return label.team_id ? (teamById.get(label.team_id)?.name ?? t("team")) : t("workspaceLabels");
+  }
+
+  function familyStatus(taskId: string) {
+    const family = taskDescendants(taskId, childrenById).filter((task) => !task.archived_at);
+    const open = family.filter((task) => !isClosedTask(stateById.get(task.state_id)));
+    return { family, open, closed: family.length - open.length };
+  }
+
+  async function applyTransition(intent: TaskTransition, mode?: "parent" | "all") {
+    const { task, state } = intent;
+    if (!features || !isClosedTask(state) || stateById.get(task.state_id)?.type === state.type) {
+      return save({
+        type: "update",
+        id: task.id,
+        revision: task.revision,
+        patch: { state_id: state.id },
+      });
+    }
+    try {
+      const completion = await features.mutation.mutateAsync({
+        type: "complete",
+        taskId: task.id,
+        revision: task.revision,
+        stateId: state.id,
+        mode,
+      });
+      setCompletionId(completion ?? undefined);
+      setClosedNotice(true);
+      return true;
+    } catch (error) {
+      if (error instanceof TimeTaskError && error.code === "PT422")
+        setTransition({ ...intent, family: true });
+      return false;
+    }
+  }
+
+  function requestTransition(task: TimeTask, stateId: string) {
+    const state = stateById.get(stateId);
+    if (!state || !featureReady || busy || offline) return;
+    if (!features) {
+      void save({
+        type: "update",
+        id: task.id,
+        revision: task.revision,
+        patch: { state_id: state.id },
+      });
+      return;
+    }
+    features.mutation.reset();
+    const { open } = familyStatus(task.id);
+    const policy = settingsById.get(task.team_id)?.subtask_close_policy ?? "ask";
+    const stateTypeChanged = stateById.get(task.state_id)?.type !== state.type;
+    const family = stateTypeChanged && isClosedTask(state) && open.length > 0 && policy === "ask";
+    const blockingTasks = [
+      task,
+      ...(state.type === "completed" && (family || policy === "cascade") ? open : []),
+    ];
+    const blockers =
+      stateTypeChanged && ["started", "completed"].includes(state.type)
+        ? [
+            ...new Set(
+              blockingTasks.flatMap((item) =>
+                (blockersByTask.get(item.id) ?? []).map(
+                  (blocker) => `${shownId(blocker)} · ${blocker.title}`,
+                ),
+              ),
+            ),
+          ]
+        : [];
+    const intent = { task, state, family, openCount: open.length, blockers };
+    if (family || blockers.length) setTransition(intent);
+    else void applyTransition(intent);
+  }
 
   const sections = buildTaskSections(
     tasks,
@@ -217,6 +429,8 @@ export function TimeTasks({
       stateId: stateFilter,
       assigneeId: assigneeFilter,
       priority: priorityFilter,
+      labelId: labelsById.has(labelFilter) ? labelFilter : undefined,
+      keepFamilies: Boolean(features),
       referenceId: reference.data,
       memberId: data.me.id,
       today,
@@ -232,9 +446,32 @@ export function TimeTasks({
       directionName,
       assigneeName,
       unknownState: t("unknownStatus"),
+      labelsByTask,
+      blocked: new Set(blockersByTask.keys()),
     },
   );
-  const selected = tasks.find((task) => task.id === selectedId);
+  const listedTask = tasks.find((task) => task.id === selectedId);
+  const liveDetail = detail.data;
+  const selected =
+    listedTask && liveDetail?.id === listedTask.id && liveDetail.revision >= listedTask.revision
+      ? {
+          ...listedTask,
+          revision: liveDetail.revision,
+          title: liveDetail.title,
+          state_id: liveDetail.state_id,
+          team_id: liveDetail.team_id ?? listedTask.team_id,
+          project_id:
+            liveDetail.project_id === undefined ? listedTask.project_id : liveDetail.project_id,
+          direction_id:
+            liveDetail.direction_id === undefined
+              ? listedTask.direction_id
+              : liveDetail.direction_id,
+          parent_task_id:
+            liveDetail.parent_task_id === undefined
+              ? listedTask.parent_task_id
+              : liveDetail.parent_task_id,
+        }
+      : listedTask;
   const parent = selected && tasks.find((task) => task.id === selected.parent_task_id);
   const projectScope = projectFilter && projectById.get(projectFilter);
 
@@ -246,6 +483,61 @@ export function TimeTasks({
   function openCreate(initial: TaskCreateContext) {
     mutation.reset();
     setCreate(initial);
+  }
+
+  function createNear(task: TimeTask, parent?: TimeTask, placement?: TaskCreateContext) {
+    openCreate({
+      teamId: task.team_id,
+      projectId: task.project_id ?? undefined,
+      directionId: task.direction_id ?? undefined,
+      ...placement,
+      parent,
+    });
+  }
+
+  function parentChoices(task: TimeTask) {
+    const subtree = taskDescendants(task.id, childrenById);
+    const invalid = new Set([task.id, task.parent_task_id, ...subtree.map((item) => item.id)]);
+    const height = Math.max(
+      0,
+      ...subtree.map((item) => taskDepth(item, taskById) - taskDepth(task, taskById)),
+    );
+    return linkChoices.filter(
+      (choice) =>
+        !invalid.has(choice.task.id) &&
+        writablePlacement(choice.task) &&
+        taskDepth(choice.task, taskById) + 1 + height <= maxDepth(choice.task),
+    );
+  }
+
+  function eligiblePeople(teamId: string, kind: "human" | "agent") {
+    const members = new Set(
+      links.filter((link) => link.team_id === teamId).map((link) => link.member_id),
+    );
+    return data.members
+      .filter(
+        (person) => person.kind === kind && person.status === "active" && members.has(person.id),
+      )
+      .map((person) => ({ id: person.id, name: person.display_name }));
+  }
+
+  function completionUndo() {
+    return completionId ? (
+      <div
+        role="status"
+        className="flex items-center justify-between gap-2 rounded-lg bg-muted px-3 py-1 text-sm"
+      >
+        {t("completionSaved")}
+        <Button
+          size="sm"
+          variant="ghost"
+          disabled={busy || offline}
+          onClick={() => void saveFeature({ type: "undoCompletion", completionId })}
+        >
+          {t("undoCompletion")}
+        </Button>
+      </div>
+    ) : null;
   }
 
   function teamForCreate(initial: TaskCreateContext) {
@@ -274,13 +566,17 @@ export function TimeTasks({
       (candidate) =>
         candidate.is_type_default && candidate.type === (closed ? "unstarted" : "completed"),
     );
-    const memberAllowed = canWrite && activeTeamIds.has(task.team_id) && !task.archived_at;
+    const memberAllowed = writableTask(task);
     const label = state ? stateName(state) : t("unknownStatus");
     const StatusIcon = closed ? CheckCircle2 : Circle;
+    const family = features ? familyStatus(task.id) : undefined;
+    const depth = features ? Math.min(taskDepth(task, taskById), 4) : 0;
+    const assigned = features ? taskLabels(task.id) : [];
     return (
       <li
         key={task.id}
         className="flex min-w-0 items-center gap-1 border-b p-1 last:border-b-0 sm:gap-2 sm:px-2"
+        style={depth > 0 ? { paddingInlineStart: depth * 8 + 4 } : undefined}
       >
         <Button
           type="button"
@@ -288,16 +584,12 @@ export function TimeTasks({
           variant="ghost"
           className="size-10 shrink-0"
           title={label}
-          disabled={!next || !memberAllowed || busy || offline}
+          disabled={
+            !next || !memberAllowed || busy || offline || !featureReady || state?.is_duplicate_state
+          }
           aria-label={t(closed ? "reopenTask" : "completeTask", { title: task.title })}
           onClick={() => {
-            if (next)
-              void save({
-                type: "update",
-                id: task.id,
-                revision: task.revision,
-                patch: { state_id: next.id },
-              });
+            if (next) requestTransition(task, next.id);
           }}
         >
           <StatusIcon
@@ -317,8 +609,16 @@ export function TimeTasks({
             <span className="min-w-0 break-words text-sm font-medium">{task.title}</span>
           </span>
           <span className="flex flex-wrap gap-x-2 text-xs text-muted-foreground">
-            {group !== "state" && <span>{label}</span>}
+            {(group !== "state" || depth > 0) && <span>{label}</span>}
             {task.parent_task_id && <span>{t("subtask")}</span>}
+            {family && family.family.length > 0 && (
+              <span>
+                {t("familyCount", { closed: family.closed, total: family.family.length })}
+              </span>
+            )}
+            {!closed && blockersByTask.has(task.id) && (
+              <span className="text-destructive">{t("views.blocked")}</span>
+            )}
             {!projectFilter && <span className="break-words">{projectName(task.project_id)}</span>}
             {task.due_date && (
               <span
@@ -332,7 +632,61 @@ export function TimeTasks({
               <span className="break-words">{assigneeName(task.assignee_member_id)}</span>
             )}
           </span>
+          {assigned.length > 0 && (
+            <span className="flex min-w-0 flex-wrap gap-1.5 pt-1">
+              {assigned.map((label) => (
+                <TaskLabelChip key={label.id} label={label} scope={labelScope(label)} />
+              ))}
+            </span>
+          )}
         </button>
+        {features && memberAllowed && (canAddSubtask(task) || writablePlacement(task)) && (
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button
+                type="button"
+                size="icon"
+                variant="ghost"
+                className="size-9 shrink-0"
+                disabled={busy || offline}
+                aria-label={t("taskActions", { title: task.title })}
+              >
+                <MoreHorizontal aria-hidden />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              {canAddSubtask(task) && (
+                <DropdownMenuItem onSelect={() => createNear(task, task)}>
+                  {t("newSubtask")}
+                </DropdownMenuItem>
+              )}
+              {writablePlacement(task) && (
+                <DropdownMenuItem
+                  onSelect={() => {
+                    mutation.reset();
+                    setMovingTask(task);
+                  }}
+                >
+                  {t("makeSubtask")}
+                </DropdownMenuItem>
+              )}
+              {task.parent_task_id && writablePlacement(task) && (
+                <DropdownMenuItem
+                  onSelect={() =>
+                    void save({
+                      type: "update",
+                      id: task.id,
+                      revision: task.revision,
+                      patch: { parent_task_id: null },
+                    })
+                  }
+                >
+                  {t("makeTopLevel")}
+                </DropdownMenuItem>
+              )}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        )}
       </li>
     );
   }
@@ -354,20 +708,34 @@ export function TimeTasks({
             </Button>
           )}
         </div>
-        {canWrite && activeTeams.length > 0 && (
-          <Button
-            disabled={busy || offline}
-            onClick={() =>
-              openCreate({
-                projectId: projectFilter || undefined,
-                directionId: directionFilter || undefined,
-              })
-            }
-          >
-            <Plus aria-hidden />
-            {t("newTask")}
-          </Button>
-        )}
+        <div className="flex flex-wrap gap-2">
+          {featureData && canWrite && scopes.length > 0 && (
+            <Button
+              variant="outline"
+              disabled={busy || offline}
+              onClick={() => {
+                features?.mutation.reset();
+                setManagingLabels(true);
+              }}
+            >
+              {t("manageLabels")}
+            </Button>
+          )}
+          {canWrite && activeTeams.length > 0 && (
+            <Button
+              disabled={busy || offline}
+              onClick={() =>
+                openCreate({
+                  projectId: projectFilter || undefined,
+                  directionId: directionFilter || undefined,
+                })
+              }
+            >
+              <Plus aria-hidden />
+              {t("newTask")}
+            </Button>
+          )}
+        </div>
       </div>
       {offline && (
         <p role="status" className="rounded-lg border p-3 text-sm">
@@ -400,6 +768,22 @@ export function TimeTasks({
           {error}
         </p>
       )}
+      {features?.query.isError && !offline && (
+        <div
+          role="alert"
+          className="flex items-center justify-between gap-2 rounded-lg border p-3 text-sm"
+        >
+          {t("featureLoadError")}
+          <Button size="sm" variant="outline" onClick={() => void features.query.refetch()}>
+            {common("retry")}
+          </Button>
+        </div>
+      )}
+      {featureError && !selected && !managingLabels && !transition && (
+        <p role="alert" className="text-sm text-destructive">
+          {featureError}
+        </p>
+      )}
       {notice && !selected && !create && (
         <div
           role="status"
@@ -418,6 +802,7 @@ export function TimeTasks({
           </Button>
         </div>
       )}
+      {!selected && !create && completionUndo()}
       {closedNotice && view === "active" && !selected && !create && (
         <div
           role="status"
@@ -455,11 +840,13 @@ export function TimeTasks({
             value={view}
             onChange={(event) => setView(event.target.value as TaskView)}
           >
-            {taskViews.map((item) => (
-              <option value={item} key={item}>
-                {t(`views.${item}`)}
-              </option>
-            ))}
+            {taskViews
+              .filter((item) => features || item !== "blocked")
+              .map((item) => (
+                <option value={item} key={item}>
+                  {t(`views.${item}`)}
+                </option>
+              ))}
           </TaskSelect>
           <TaskSelect
             label={t("groupBy")}
@@ -578,6 +965,22 @@ export function TimeTasks({
                 </option>
               ))}
             </TaskSelect>
+            {featureData && (
+              <TaskSelect
+                label={t("labelFilter")}
+                value={labelsById.has(labelFilter) ? labelFilter : ""}
+                onChange={(event) => setLabelFilter(event.target.value)}
+              >
+                <option value="">{t("any")}</option>
+                {[...labelsById.values()]
+                  .filter((label) => !teamFilter || !label.team_id || label.team_id === teamFilter)
+                  .map((label) => (
+                    <option key={label.id} value={label.id}>
+                      {label.name} · {labelScope(label)}
+                    </option>
+                  ))}
+              </TaskSelect>
+            )}
           </div>
         </details>
       </div>
@@ -604,12 +1007,40 @@ export function TimeTasks({
           initial={{ ...create, teamId: teamForCreate(create) }}
           teams={activeTeams}
           projects={createProjects}
-          directions={availableTaskDirections(directions, directionById)}
+          directions={openDirections}
           busy={busy}
           offline={offline}
-          error={error}
+          error={action?.type === "update" ? null : error}
           close={() => setCreate(undefined)}
           save={save}
+        />
+      )}
+      {managingLabels && featureData && (
+        <TaskLabelManager
+          labels={labels}
+          scopes={scopes}
+          busy={busy}
+          offline={offline}
+          error={featureError}
+          close={() => setManagingLabels(false)}
+          save={saveFeature}
+        />
+      )}
+      {movingTask && (
+        <TaskParentPicker
+          workspaceId={workspaceId}
+          choices={parentChoices(movingTask)}
+          busy={busy || offline}
+          error={taskError(movingTask.id)}
+          close={() => setMovingTask(undefined)}
+          save={(parentId) =>
+            save({
+              type: "update",
+              id: movingTask.id,
+              revision: movingTask.revision,
+              patch: { parent_task_id: parentId },
+            })
+          }
         />
       )}
       {!create &&
@@ -625,20 +1056,25 @@ export function TimeTasks({
             direction={selected.direction_id ? directionName(selected.direction_id) : undefined}
             unit={settingsById.get(selected.team_id)?.estimate_unit ?? "minutes"}
             states={teamStates(selected.team_id, detail.data.state_id)}
-            people={data.members
-              .filter(
-                (person) =>
-                  person.kind === "human" &&
-                  person.status === "active" &&
-                  links.some(
-                    (link) => link.team_id === selected.team_id && link.member_id === person.id,
-                  ),
-              )
-              .map((person) => ({ id: person.id, name: person.display_name }))}
+            people={eligiblePeople(selected.team_id, "human")}
             subtasks={tasks
               .filter((task) => task.parent_task_id === selected.id && !task.archived_at)
               .map((task) => ({ task, identifier: shownId(task) }))}
             parent={parent ? { task: parent, identifier: shownId(parent) } : undefined}
+            placement={{
+              teams: activeTeams,
+              projects: createProjects,
+              directions: openDirections,
+              delegates: eligiblePeople(selected.team_id, "agent"),
+              teamMembers: activeTeams.map((team) => ({
+                teamId: team.id,
+                people: eligiblePeople(team.id, "human"),
+                delegates: eligiblePeople(team.id, "agent"),
+                estimateUnit: settingsById.get(team.id)?.estimate_unit,
+              })),
+            }}
+            descriptionDrafts={descriptionDrafts.current}
+            statusDisabled={!featureReady}
             canWrite={
               canWrite &&
               !detail.isError &&
@@ -647,45 +1083,124 @@ export function TimeTasks({
             }
             busy={busy}
             offline={offline}
-            error={detail.isError ? t("loadError") : error}
+            error={detail.isError ? t("loadError") : taskError(selected.id)}
             close={() => selectTask()}
             selectTask={selectTask}
             save={save}
             resetError={mutation.reset}
             createSubtask={
-              !selected.project_id ||
-              createProjects.some((project) => project.id === selected.project_id)
-                ? () =>
-                    openCreate({
-                      teamId: selected.team_id,
-                      projectId: selected.project_id ?? undefined,
-                      directionId: selected.direction_id ?? undefined,
-                      parent: selected,
-                    })
+              canAddSubtask(selected)
+                ? (placement) => createNear(selected, selected, placement)
                 : undefined
+            }
+            newSibling={
+              writablePlacement(selected) && (!selected.parent_task_id || parent)
+                ? (placement) => createNear(selected, parent, placement)
+                : undefined
+            }
+            onStatusChange={
+              features
+                ? (stateId) =>
+                    requestTransition(
+                      {
+                        ...selected,
+                        revision: detail.data!.revision,
+                        state_id: detail.data!.state_id,
+                      },
+                      stateId,
+                    )
+                : undefined
+            }
+            taskFeatures={
+              featureData && (
+                <>
+                  {completionUndo()}
+                  {featureError && !transition && (
+                    <p role="alert" className="text-sm text-destructive">
+                      {featureError}
+                    </p>
+                  )}
+                  <TaskLabels
+                    labels={labels.filter(
+                      (label) => !inactiveGroups.has(label.parent_label_id ?? ""),
+                    )}
+                    assigned={taskLabels(selected.id)}
+                    teamId={selected.team_id}
+                    scope={labelScope}
+                    editable={writableTask(selected) && !detail.isError && !busy && !offline}
+                    onChange={(labelId, assigned) =>
+                      void saveFeature({
+                        type: "setLabel",
+                        taskId: selected.id,
+                        revision: detail.data!.revision,
+                        labelId,
+                        assigned,
+                      })
+                    }
+                  />
+                  <TaskRelations
+                    workspaceId={workspaceId}
+                    task={{ ...selected, revision: detail.data.revision }}
+                    choices={linkChoices}
+                    relations={featureData.relations}
+                    editable={writableTask(selected) && !detail.isError}
+                    busy={busy}
+                    offline={offline}
+                    error={featureError}
+                    save={saveFeature}
+                    openTask={selectTask}
+                  />
+                </>
+              )
             }
           />
         ) : (
-          <Dialog
+          <Sheet
             open
             onOpenChange={(open) => {
               if (!open) selectTask();
             }}
           >
-            <DialogContent className="w-[calc(100%-2rem)] rounded-xl">
-              <DialogHeader>
-                <DialogTitle>
+            <SheetContent
+              aria-describedby={undefined}
+              side="right"
+              className="h-dvh w-full sm:max-w-xl"
+            >
+              <SheetHeader>
+                <SheetTitle>
                   {detail.isPending ? common("loading") : t("unavailableTask")}
-                </DialogTitle>
-              </DialogHeader>
+                </SheetTitle>
+              </SheetHeader>
               {detail.isError && (
                 <Button variant="outline" onClick={() => void detail.refetch()}>
                   {common("retry")}
                 </Button>
               )}
-            </DialogContent>
-          </Dialog>
+            </SheetContent>
+          </Sheet>
         ))}
+      {transition && (
+        <TaskTransitionDialog
+          transition={{ ...transition, openCount: familyStatus(transition.task.id).open.length }}
+          busy={busy}
+          offline={offline}
+          error={featureError ?? taskError(transition.task.id)}
+          close={() => setTransition(undefined)}
+          proceed={(mode) => {
+            void applyTransition(transition, mode).then((success) => {
+              if (success) setTransition(undefined);
+            });
+          }}
+        />
+      )}
     </section>
   );
+}
+
+export function TimeTasksWithFeatures(
+  props: Omit<React.ComponentProps<typeof TimeTasks>, "features">,
+) {
+  const query = useTimeTaskFeatures(props.data.workspace.id);
+  const mutation = useTimeTaskFeatureMutation(props.data.workspace.id);
+  return <TimeTasks {...props} features={{ query, mutation }} />;
 }
