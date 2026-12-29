@@ -189,6 +189,68 @@
     "inherited": "Workspace default",
     "savePreferences": "Save preferences",
     "projects": "Projects",
+    "process": {
+      "entry": "Task settings",
+      "openForTeam": "Task settings for {team}",
+      "title": "Team settings · {team}",
+      "description": "Configure task states, estimates, subtasks, and automation for this team.",
+      "sections": "Team settings sections",
+      "workflow": "Workflow",
+      "rules": "Task rules",
+      "readOnly": "Team and workspace admins can edit these settings.",
+      "loadError": "Could not load team settings.",
+      "accessChanged": "You need an active membership in this team to open its settings.",
+      "stale": "These settings changed while you were editing. Load the latest values before saving.",
+      "loadLatest": "Load latest",
+      "stateTypes": {
+        "triage": "Triage",
+        "backlog": "Backlog",
+        "unstarted": "Unstarted",
+        "started": "Started",
+        "completed": "Completed",
+        "canceled": "Canceled"
+      },
+      "emptyStates": "No states of this type.",
+      "defaultState": "Default",
+      "duplicateState": "Used for duplicate tasks",
+      "addState": "Add state",
+      "editState": "Edit {name}",
+      "stateName": "State name",
+      "stateType": "State type",
+      "stateColor": "Color",
+      "statePosition": "Order within type",
+      "makeDefault": "Default for this type",
+      "changeDefault": "To change the default, make another state of this type the default.",
+      "replaceDefault": "This will replace {name} as the default.",
+      "estimateUnit": "Estimate unit",
+      "estimateWarning": "Clear existing estimates from the team’s tasks before changing the unit.",
+      "units": {
+        "minutes": "Minutes",
+        "points_linear": "Linear points (1–5)",
+        "points_fibonacci": "Fibonacci points",
+        "points_tshirt": "T-shirt sizes"
+      },
+      "subtaskDepth": "Maximum subtask depth",
+      "depthWarning": "Reduce the nesting of existing subtasks to fit the new limit before saving.",
+      "closePolicy": "Completing a parent with open subtasks",
+      "policies": {
+        "ask": "Ask what to complete",
+        "cascade": "Complete all open subtasks",
+        "none": "Complete only the parent"
+      },
+      "archiveDays": "Archive closed tasks after (days)",
+      "archiveDaysHelp": "Leave blank to turn off. The delay will apply when scheduled archiving is available.",
+      "switches": {
+        "auto_complete_parent": "Complete parent tasks automatically",
+        "auto_start_on_timer": "Move tasks to Started when the timer starts",
+        "triage_enabled": "Enable triage states"
+      },
+      "switchHelp": {
+        "auto_complete_parent": "Complete a parent once all its active subtasks are complete.",
+        "auto_start_on_timer": "This rule will apply when task timers are available.",
+        "triage_enabled": "Add a Triage state in Workflow to make it available for tasks. The triage inbox is planned separately."
+      }
+    },
     "batch": {
       "sortingHint": "Press and hold a grip, then drag. You can also use Move up or Move down in a task’s menu.",
       "edit": "Bulk edit",

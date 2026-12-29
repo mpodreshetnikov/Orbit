@@ -1,0 +1,348 @@
+import React from "react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { NextIntlClientProvider } from "next-intl";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { TimeTeamSettings, TimeWorkflowState } from "@/hooks/use-time-process";
+import type { TimeWorkspace } from "@/hooks/use-time-workspace";
+import messages from "@/messages/en.json";
+import { TeamProcessEntry } from "./team-process";
+
+type AuthListener = (event: string, session: { user: { id: string } } | null) => void;
+
+const io = vi.hoisted(() => ({
+  fetch: vi.fn<typeof fetch>(),
+  user: "user" as string | null,
+  listeners: new Set<AuthListener>(),
+}));
+
+vi.mock("@/lib/supabase", async () => {
+  const { createClient } = await import("@supabase/supabase-js");
+  const db = createClient("https://orbit.test", "public", {
+    accessToken: async () => "fallback",
+    global: { fetch: io.fetch },
+  });
+  return {
+    createClient: () => ({
+      from: db.from.bind(db),
+      rpc: db.rpc.bind(db),
+      auth: {
+        getSession: async () => ({
+          data: {
+            session: io.user && { user: { id: io.user }, access_token: `session-${io.user}` },
+          },
+        }),
+        onAuthStateChange: (listener: AuthListener) => {
+          io.listeners.add(listener);
+          listener("INITIAL_SESSION", io.user ? { user: { id: io.user } } : null);
+          return { data: { subscription: { unsubscribe: () => io.listeners.delete(listener) } } };
+        },
+      },
+    }),
+  };
+});
+
+const team = { id: "team", name: "Home", key: "HOME", color_index: 0, archived_at: null };
+const actor = {
+  id: "member",
+  kind: "human",
+  role: "member",
+  status: "active",
+  display_name: "Ari",
+  handle: "ari",
+  email: null,
+};
+const workspace: TimeWorkspace = {
+  workspace: {
+    id: "workspace",
+    mode: "family",
+    name: "Family",
+    time_zone: "UTC",
+    team_creation_policy: "members",
+  },
+  me: actor,
+  members: [actor],
+  settings: {
+    member_id: actor.id,
+    time_zone: null,
+    closed_on_top: false,
+    show_time_tracking: true,
+    default_team_id: team.id,
+  },
+  candidates: [],
+  teams: [team],
+  links: [{ team_id: team.id, member_id: actor.id, team_role: "team_admin" }],
+};
+const startingSettings: TimeTeamSettings = {
+  estimate_unit: "minutes",
+  subtask_max_depth: 3,
+  subtask_close_policy: "ask",
+  auto_complete_parent: false,
+  auto_start_on_timer: true,
+  auto_archive_after_days: 14,
+  triage_enabled: false,
+  revision: 5,
+};
+const started: TimeWorkflowState = {
+  id: "started",
+  name: "In progress",
+  type: "started",
+  color: "#123456",
+  position: 0,
+  is_type_default: true,
+  is_duplicate_state: false,
+  revision: 2,
+};
+const review: TimeWorkflowState = {
+  ...started,
+  id: "review",
+  name: "Review",
+  position: 3,
+  is_type_default: false,
+};
+
+type Request = { path: string; url: URL; body?: Record<string, unknown>; auth: string | null };
+
+function server() {
+  const requests: Request[] = [];
+  const data = { joined: true, settings: { ...startingSettings }, states: [started, review] };
+
+  io.fetch.mockImplementation(async (input, init) => {
+    const url = new URL(String(input));
+    const path = url.pathname.replace("/rest/v1/", "");
+    const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+    const auth = new Headers(init?.headers).get("Authorization");
+    requests.push({ path, url, body, auth });
+    switch (path) {
+      case "rpc/time_current_member":
+        return Response.json(auth === "Bearer session-user" ? actor.id : "different-member");
+      case "rpc/time_is_team_member":
+        return Response.json(data.joined);
+      case "time_teams":
+        return Response.json(data.settings);
+      case "time_workflow_states":
+        return Response.json(data.states);
+      case "time_labels":
+      case "time_task_labels":
+      case "time_task_relations":
+        return Response.json([]);
+      case "rpc/time_update_team": {
+        const { expected_revision, ...patch } = body.p_patch;
+        if (expected_revision !== data.settings.revision) {
+          return Response.json({ code: "PT409", message: "stale_revision" }, { status: 409 });
+        }
+        data.settings = { ...data.settings, ...patch, revision: expected_revision + 1 };
+        return new Response(null, { status: 204 });
+      }
+      case "rpc/time_save_workflow_state": {
+        const { id, revision, ...state } = body.p_state;
+        const updated = {
+          id: id ?? "new",
+          revision: (revision ?? 0) + 1,
+          is_duplicate_state: false,
+          ...state,
+        };
+        data.states = [
+          ...data.states
+            .filter((existing) => existing.id !== id)
+            .map((existing) =>
+              state.is_type_default && state.type === existing.type
+                ? { ...existing, is_type_default: false }
+                : existing,
+            ),
+          updated,
+        ];
+        return Response.json(updated.id);
+      }
+      default:
+        return Response.json({ code: "unexpected_request" }, { status: 500 });
+    }
+  });
+  return { data, requests };
+}
+
+function show(initial = workspace, selected = team) {
+  const cache = new QueryClient();
+  const element = (data: TimeWorkspace) => (
+    <QueryClientProvider client={cache}>
+      <NextIntlClientProvider locale="en" messages={messages} timeZone="UTC">
+        <TeamProcessEntry data={data} team={selected} />
+      </NextIntlClientProvider>
+    </QueryClientProvider>
+  );
+  const view = render(element(initial));
+  const user = userEvent.setup();
+  async function open() {
+    await user.click(screen.getByRole("button", { name: "Task settings for Home" }));
+    return within(await screen.findByRole("dialog", { name: "Team settings · Home" }));
+  }
+  return { cache, user, open, update: (data: TimeWorkspace) => view.rerender(element(data)) };
+}
+
+beforeEach(() => {
+  io.user = "user";
+  io.fetch.mockReset();
+});
+
+describe("Team process settings", () => {
+  it("loads RLS-scoped details for a joined team and closes the editor after a role change", async () => {
+    const { requests } = server();
+    const { open, update, user } = show();
+    const dialog = await open();
+    expect(await dialog.findByRole("button", { name: "Add state" })).toBeVisible();
+    await user.click(dialog.getByRole("button", { name: "Edit Review" }));
+    update({ ...workspace, links: [{ ...workspace.links[0], team_role: "member" }] });
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+
+    const readOnly = await open();
+    expect(await readOnly.findByText("Review")).toBeVisible();
+    expect(readOnly.queryByRole("button", { name: "Edit Review" })).not.toBeInTheDocument();
+    await user.click(readOnly.getByRole("tab", { name: "Task rules" }));
+    expect(readOnly.getByRole("combobox", { name: "Estimate unit" })).toBeDisabled();
+
+    expect(requests.map(({ auth }) => auth)).toEqual(
+      Array(requests.length).fill("Bearer session-user"),
+    );
+    expect(
+      requests.find(({ path }) => path === "time_workflow_states")?.url.searchParams.get("team_id"),
+    ).toBe("eq.team");
+    update({ ...workspace, links: [] });
+    expect(
+      screen.queryByRole("button", { name: "Task settings for Home" }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("rejects a stale directory association before reading settings and clears loaded states on sign-out", async () => {
+    const { data, requests } = server();
+    data.joined = false;
+    const { open, user } = show();
+    const dialog = await open();
+    expect(await dialog.findByRole("alert")).toHaveTextContent("You need an active membership");
+    expect(requests.map(({ path }) => path)).toEqual([
+      "rpc/time_current_member",
+      "rpc/time_is_team_member",
+    ]);
+    await user.keyboard("{Escape}");
+    data.joined = true;
+    const reopened = await open();
+    expect(await reopened.findByText("Review")).toBeVisible();
+
+    act(() => {
+      io.user = null;
+      io.listeners.forEach((listen) => listen("SIGNED_OUT", null));
+    });
+    expect(reopened.queryByText("Review")).not.toBeInTheDocument();
+    expect(reopened.getByRole("status")).toHaveTextContent("Loading");
+  });
+
+  it("saves only changed team rules with the loaded revision and refreshes the actor's task cache", async () => {
+    const { requests } = server();
+    const { cache, open, user } = show();
+    const tasksKey = ["time-tasks", "user", "workspace", "list"];
+    const otherKey = ["time-tasks", "other-user", "workspace", "list"];
+    cache.setQueryData(tasksKey, []);
+    cache.setQueryData(otherKey, []);
+    const dialog = await open();
+    await user.click(await dialog.findByRole("tab", { name: "Task rules" }));
+    await user.selectOptions(
+      dialog.getByRole("combobox", { name: "Estimate unit" }),
+      "points_linear",
+    );
+    expect(dialog.getByText(/Clear existing estimates/)).toBeVisible();
+    await user.clear(dialog.getByRole("spinbutton", { name: "Archive closed tasks after (days)" }));
+    await user.click(dialog.getByRole("switch", { name: "Complete parent tasks automatically" }));
+    await user.click(dialog.getByRole("button", { name: "Save" }));
+
+    expect(await dialog.findByRole("status")).toHaveTextContent("Saved");
+    expect(requests.find(({ path }) => path === "rpc/time_update_team")?.body).toEqual({
+      p_workspace_id: "workspace",
+      p_team_id: "team",
+      p_patch: {
+        expected_revision: 5,
+        estimate_unit: "points_linear",
+        auto_archive_after_days: null,
+        auto_complete_parent: true,
+      },
+    });
+    expect(cache.getQueryState(tasksKey)?.isInvalidated).toBe(true);
+    expect(cache.getQueryState(otherKey)?.isInvalidated).toBe(false);
+  });
+
+  it("keeps a stale draft visible until the user loads the current team revision", async () => {
+    const { data, requests } = server();
+    const { open, user } = show();
+    const dialog = await open();
+    await user.click(await dialog.findByRole("tab", { name: "Task rules" }));
+    await user.selectOptions(
+      dialog.getByRole("combobox", { name: "Estimate unit" }),
+      "points_linear",
+    );
+    data.settings = { ...data.settings, revision: 6, estimate_unit: "points_tshirt" };
+    await user.click(dialog.getByRole("button", { name: "Save" }));
+
+    expect(await dialog.findByRole("alert")).toHaveTextContent("changed while you were editing");
+    expect(dialog.getByRole("combobox", { name: "Estimate unit" })).toHaveValue("points_linear");
+    expect(dialog.getByRole("button", { name: "Save" })).toBeDisabled();
+    await user.click(dialog.getByRole("button", { name: "Load latest" }));
+    expect(dialog.getByRole("combobox", { name: "Estimate unit" })).toHaveValue("points_tshirt");
+    await user.selectOptions(dialog.getByRole("combobox", { name: "Estimate unit" }), "minutes");
+    await user.click(dialog.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(data.settings.estimate_unit).toBe("minutes"));
+    const updates = requests.filter(({ path }) => path === "rpc/time_update_team");
+    expect(updates.map(({ body }) => body?.p_patch)).toEqual([
+      { expected_revision: 5, estimate_unit: "points_linear" },
+      { expected_revision: 6, estimate_unit: "minutes" },
+    ]);
+  });
+
+  it("creates the default for an empty type and can promote a versioned state", async () => {
+    const { requests } = server();
+    const { open, user } = show();
+    const dialog = await open();
+    await user.click(await dialog.findByRole("button", { name: "Add state" }));
+    await user.type(dialog.getByRole("textbox", { name: "State name" }), "Inbox");
+    await user.selectOptions(dialog.getByRole("combobox", { name: "State type" }), "triage");
+    const defaultSwitch = dialog.getByRole("switch", { name: "Default for this type" });
+    expect(defaultSwitch).toBeChecked();
+    expect(defaultSwitch).toBeDisabled();
+    const workflow = dialog.getByRole("tabpanel", { name: "Workflow" });
+    await user.click(within(workflow).getByRole("button", { name: "Save" }));
+    const triage = within(dialog.getByRole("region", { name: "Triage" }));
+    expect(await triage.findByText("Default")).toBeVisible();
+
+    await dialog.findByRole("button", { name: "Add state" });
+    await user.click(dialog.getByRole("button", { name: "Edit Review" }));
+    expect(dialog.getByRole("combobox", { name: "State type" })).toBeDisabled();
+    await user.click(dialog.getByRole("switch", { name: "Default for this type" }));
+    expect(dialog.getByText("This will replace In progress as the default.")).toBeVisible();
+    await user.click(within(workflow).getByRole("button", { name: "Save" }));
+    const group = within(dialog.getByRole("region", { name: "Started" }));
+    await waitFor(() =>
+      expect(group.getByText("Review").parentElement).toHaveTextContent("Default"),
+    );
+    const writes = requests.filter(({ path }) => path === "rpc/time_save_workflow_state");
+    expect(writes.map(({ body }) => body?.p_state)).toEqual([
+      { type: "triage", name: "Inbox", color: "#0d9488", position: 0, is_type_default: true },
+      {
+        id: "review",
+        revision: 2,
+        type: "started",
+        name: "Review",
+        color: "#123456",
+        position: 3,
+        is_type_default: true,
+      },
+    ]);
+  });
+
+  it("reuses the existing labels manager for the selected team", async () => {
+    server();
+    const { open, user } = show();
+    const dialog = await open();
+    await user.click(await dialog.findByRole("button", { name: "Manage labels" }));
+    const labels = within(await screen.findByRole("dialog", { name: "Labels" }));
+    expect(await labels.findByRole("combobox", { name: "Label scope" })).toHaveValue("team");
+    expect(labels.getAllByRole("option").map((option) => option.textContent)).toEqual(["Home"]);
+  });
+});
