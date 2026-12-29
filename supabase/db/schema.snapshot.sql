@@ -144,6 +144,23 @@ CREATE TABLE "public"."time_labels" (
 
 
 --
+-- Name: time_task_batches; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE "public"."time_task_batches" (
+    "id" "uuid" DEFAULT "gen_random_uuid"() NOT NULL,
+    "workspace_id" "uuid" NOT NULL,
+    "actor_member_id" "uuid" NOT NULL,
+    "phase" "text" DEFAULT 'applying'::"text" NOT NULL,
+    "created_at" timestamp with time zone DEFAULT "clock_timestamp"() NOT NULL,
+    "undo_group_id" "uuid",
+    "reorder_scope" "jsonb",
+    "sibling_ids" "uuid"[],
+    CONSTRAINT "time_task_batches_phase_check" CHECK (("phase" = ANY (ARRAY['applying'::"text", 'applied'::"text", 'undoing'::"text", 'undone'::"text"])))
+);
+
+
+--
 -- Name: allowed_users; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -1465,6 +1482,55 @@ CREATE TABLE "public"."time_task_activity_contexts" (
 
 
 --
+-- Name: time_task_batch_entries; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE "public"."time_task_batch_entries" (
+    "batch_id" "uuid" NOT NULL,
+    "task_id" "uuid" NOT NULL,
+    "before_revision" integer NOT NULL,
+    "before_fields" "jsonb" NOT NULL,
+    "before_labels" "uuid"[] NOT NULL,
+    "expected_revision" integer
+);
+
+
+--
+-- Name: time_task_batch_families; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE "public"."time_task_batch_families" (
+    "batch_id" "uuid" NOT NULL,
+    "root_task_id" "uuid" NOT NULL,
+    "expected_members" "uuid"[]
+);
+
+
+--
+-- Name: time_task_batch_labels; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE "public"."time_task_batch_labels" (
+    "batch_id" "uuid" NOT NULL,
+    "label_id" "uuid" NOT NULL,
+    "expected_revision" integer NOT NULL
+);
+
+
+--
+-- Name: time_task_batch_project_links; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE "public"."time_task_batch_project_links" (
+    "batch_id" "uuid" NOT NULL,
+    "project_id" "uuid" NOT NULL,
+    "team_id" "uuid" NOT NULL,
+    "event_id" "uuid" NOT NULL,
+    "expected_revision" integer
+);
+
+
+--
 -- Name: time_task_completion_entries; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -2590,6 +2656,54 @@ ALTER TABLE ONLY "public"."time_strategy_settings"
 
 ALTER TABLE ONLY "public"."time_task_activity_contexts"
     ADD CONSTRAINT "time_task_activity_contexts_pkey" PRIMARY KEY ("task_id");
+
+
+--
+-- Name: time_task_batch_entries time_task_batch_entries_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_task_batch_entries"
+    ADD CONSTRAINT "time_task_batch_entries_pkey" PRIMARY KEY ("batch_id", "task_id");
+
+
+--
+-- Name: time_task_batch_families time_task_batch_families_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_task_batch_families"
+    ADD CONSTRAINT "time_task_batch_families_pkey" PRIMARY KEY ("batch_id", "root_task_id");
+
+
+--
+-- Name: time_task_batch_labels time_task_batch_labels_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_task_batch_labels"
+    ADD CONSTRAINT "time_task_batch_labels_pkey" PRIMARY KEY ("batch_id", "label_id");
+
+
+--
+-- Name: time_task_batch_project_links time_task_batch_project_links_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_task_batch_project_links"
+    ADD CONSTRAINT "time_task_batch_project_links_pkey" PRIMARY KEY ("batch_id", "project_id", "team_id");
+
+
+--
+-- Name: time_task_batches time_task_batches_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_task_batches"
+    ADD CONSTRAINT "time_task_batches_pkey" PRIMARY KEY ("id");
+
+
+--
+-- Name: time_task_batches time_task_batches_undo_group_id_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_task_batches"
+    ADD CONSTRAINT "time_task_batches_undo_group_id_key" UNIQUE ("undo_group_id");
 
 
 --
@@ -3945,6 +4059,20 @@ CREATE INDEX "time_projects_visible_order" ON "public"."time_projects" USING "bt
 
 
 --
+-- Name: time_task_batch_active; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX "time_task_batch_active" ON "public"."time_task_batches" USING "btree" ("workspace_id") WHERE ("phase" = 'applying'::"text");
+
+
+--
+-- Name: time_task_batch_undoing; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX "time_task_batch_undoing" ON "public"."time_task_batches" USING "btree" ("workspace_id") WHERE ("phase" = 'undoing'::"text");
+
+
+--
 -- Name: time_task_completion_entries_by_task; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -4199,6 +4327,9 @@ CREATE INDEX "time_workspace_feed" ON "public"."time_activity" USING "btree" ("w
 --
 --
 -- Name: time_tasks time_task_remove_old_team_labels; Type: TRIGGER; Schema: public; Owner: -
+--
+--
+-- Name: time_tasks time_task_restore_batch_dates; Type: TRIGGER; Schema: public; Owner: -
 --
 --
 -- Name: time_tasks time_task_restore_completion_dates; Type: TRIGGER; Schema: public; Owner: -
@@ -5399,6 +5530,54 @@ ALTER TABLE ONLY "public"."time_strategy_settings"
 
 ALTER TABLE ONLY "public"."time_strategy_settings"
     ADD CONSTRAINT "time_strategy_settings_workspace_id_updated_by_fkey" FOREIGN KEY ("workspace_id", "updated_by") REFERENCES "public"."time_members"("workspace_id", "id");
+
+
+--
+-- Name: time_task_batch_entries time_task_batch_entries_batch_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_task_batch_entries"
+    ADD CONSTRAINT "time_task_batch_entries_batch_id_fkey" FOREIGN KEY ("batch_id") REFERENCES "public"."time_task_batches"("id") ON DELETE CASCADE;
+
+
+--
+-- Name: time_task_batch_families time_task_batch_families_batch_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_task_batch_families"
+    ADD CONSTRAINT "time_task_batch_families_batch_id_fkey" FOREIGN KEY ("batch_id") REFERENCES "public"."time_task_batches"("id") ON DELETE CASCADE;
+
+
+--
+-- Name: time_task_batch_labels time_task_batch_labels_batch_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_task_batch_labels"
+    ADD CONSTRAINT "time_task_batch_labels_batch_id_fkey" FOREIGN KEY ("batch_id") REFERENCES "public"."time_task_batches"("id") ON DELETE CASCADE;
+
+
+--
+-- Name: time_task_batch_project_links time_task_batch_project_links_batch_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_task_batch_project_links"
+    ADD CONSTRAINT "time_task_batch_project_links_batch_id_fkey" FOREIGN KEY ("batch_id") REFERENCES "public"."time_task_batches"("id") ON DELETE CASCADE;
+
+
+--
+-- Name: time_task_batches time_task_batches_workspace_id_actor_member_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_task_batches"
+    ADD CONSTRAINT "time_task_batches_workspace_id_actor_member_id_fkey" FOREIGN KEY ("workspace_id", "actor_member_id") REFERENCES "public"."time_members"("workspace_id", "id");
+
+
+--
+-- Name: time_task_batches time_task_batches_workspace_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_task_batches"
+    ADD CONSTRAINT "time_task_batches_workspace_id_fkey" FOREIGN KEY ("workspace_id") REFERENCES "public"."time_workspaces"("id") ON DELETE CASCADE;
 
 
 --

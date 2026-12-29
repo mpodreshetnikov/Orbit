@@ -8,6 +8,7 @@ DECLARE
   v_binding_changed boolean;
   v_map_state boolean := false;
   v_at timestamptz := clock_timestamp();
+  v_previous_number integer;
   v_system_change boolean := TG_OP = 'UPDATE' AND public.time_task_system_change(to_jsonb(OLD),to_jsonb(NEW));
 BEGIN
   -- Catalog RPCs run with elevated table privileges. Check the actual task
@@ -72,8 +73,20 @@ BEGIN
     RAISE check_violation USING MESSAGE = 'Task team must participate in the project';
   END IF;
   IF v_allocate THEN
-    UPDATE public.time_teams SET next_task_number = next_task_number + 1
-    WHERE workspace_id = NEW.workspace_id AND id = NEW.team_id RETURNING next_task_number - 1 INTO NEW.number;
+    IF TG_OP = 'UPDATE' THEN
+      v_previous_number := (public.time_task_batch_undo_fields(NEW.id)->>'number')::integer;
+    END IF;
+    IF v_previous_number IS NULL THEN
+      UPDATE public.time_teams SET next_task_number = next_task_number + 1
+      WHERE workspace_id = NEW.workspace_id AND id = NEW.team_id RETURNING next_task_number - 1 INTO NEW.number;
+    ELSE
+      IF NOT EXISTS (SELECT FROM public.time_task_identifiers i
+        WHERE i.workspace_id = NEW.workspace_id AND i.team_id = NEW.team_id AND i.number = v_previous_number
+          AND i.task_id = NEW.id AND NOT i.is_current) THEN
+        RAISE check_violation USING MESSAGE = 'Former task identifier is unavailable';
+      END IF;
+      NEW.number := v_previous_number;
+    END IF;
   END IF;
 
   NEW.started_at := CASE WHEN TG_OP = 'UPDATE' THEN OLD.started_at END;
@@ -97,7 +110,10 @@ BEGIN
   UPDATE public.time_task_identifiers SET is_current = false WHERE task_id = NEW.id AND is_current;
   INSERT INTO public.time_task_identifiers (workspace_id,team_id,number,task_id,identifier)
   SELECT NEW.workspace_id,NEW.team_id,NEW.number,NEW.id,g.key || '-' || NEW.number
-  FROM public.time_teams g WHERE g.id = NEW.team_id;
+  FROM public.time_teams g WHERE g.id = NEW.team_id
+  ON CONFLICT (team_id,number) DO UPDATE SET is_current = true,identifier = excluded.identifier
+  WHERE public.time_task_identifiers.task_id = excluded.task_id;
+  IF NOT FOUND THEN RAISE unique_violation USING MESSAGE = 'Task identifier already allocated'; END IF;
   RETURN NULL;
 END;
 $$;
@@ -144,7 +160,8 @@ BEGIN
     FROM jsonb_each(to_jsonb(NEW)) f(key,value)
     WHERE f.key = ANY(ARRAY['title','description','state_id','team_id','number','project_id','direction_id',
       'parent_task_id','assignee_member_id','delegate_member_id','priority','estimate','due_date','sort_order',
-      'color_index','milestone_id','cycle_id','archived_at','deleted_at','started_at','completed_at','canceled_at'])
+      'color_index','milestone_id','cycle_id','archived_at','deleted_at','started_at','completed_at','canceled_at',
+      'is_unplanned','unplanned_on'])
       AND v_before->f.key IS DISTINCT FROM f.value;
     IF v_changes = '[]' THEN RETURN NULL; END IF;
     IF NEW.state_id IS DISTINCT FROM OLD.state_id THEN
@@ -173,12 +190,15 @@ BEGIN
         'duplicate_original_unavailable','system_run',v_state_changes,v_context,NEW.revision);
     ELSE
       PERFORM public.time_append_activity(NEW.workspace_id,NEW.team_id,'task.state_type_changed',NEW.id,
-        v_state_changes,v_context,NEW.revision,v_group,v_group_kind,v_undo_of_id);
+        v_state_changes,v_context,NEW.revision,v_group,v_group_kind,
+        CASE WHEN v_group_kind = 'undo' THEN
+          coalesce(public.time_task_batch_undo_event(NEW.id,'state'),v_undo_of_id) END);
     END IF;
     IF v_code = 'task.updated' THEN RETURN NULL; END IF;
   END IF;
   PERFORM public.time_append_activity(NEW.workspace_id,v_audience_team,v_code,NEW.id,v_changes,v_context,NEW.revision,
-    v_group,v_group_kind,v_undo_of_id);
+    v_group,v_group_kind,CASE WHEN v_group_kind = 'undo' THEN
+      coalesce(public.time_task_batch_undo_event(NEW.id,'row'),v_undo_of_id) END);
   RETURN NULL;
 END;
 $$;

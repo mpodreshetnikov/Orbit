@@ -87,7 +87,9 @@ $$;
 
 CREATE OR REPLACE FUNCTION public.time_remove_previous_team_labels()
 RETURNS trigger LANGUAGE plpgsql SET search_path = '' AS $$
-DECLARE v_removed jsonb;
+DECLARE
+  v_removed jsonb;
+  v_context record;
 BEGIN
   WITH removed AS (
     DELETE FROM public.time_task_labels tl USING public.time_labels l
@@ -96,9 +98,13 @@ BEGIN
   )
   SELECT jsonb_agg(label_id ORDER BY label_id) INTO v_removed FROM removed;
   IF v_removed IS NOT NULL AND public.time_is_human_actor() AND public.time_is_team_member(OLD.team_id) THEN
+    SELECT * INTO v_context FROM public.time_task_activity_group(NEW.id);
     PERFORM public.time_append_activity(NEW.workspace_id,OLD.team_id,'task.updated',NEW.id,
       jsonb_build_array(jsonb_build_object('field','labels','add','[]'::jsonb,'remove',v_removed)),
-      jsonb_build_object('title',OLD.title),NEW.revision);
+      jsonb_build_object('title',OLD.title),NEW.revision,
+      coalesce(v_context.group_id,gen_random_uuid()),coalesce(v_context.group_kind,'single'),
+      CASE WHEN v_context.group_kind = 'undo' THEN
+        coalesce(public.time_task_batch_undo_event(NEW.id,'labels'),v_context.undo_of_id) END);
   END IF;
   RETURN NULL;
 END;

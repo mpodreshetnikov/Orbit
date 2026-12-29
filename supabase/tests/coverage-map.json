@@ -191,6 +191,12 @@
     "supabase/db/functions/time_task_families.sql": [
       "supabase/tests/functions/time_task_families_test.sql"
     ],
+    "supabase/db/functions/time_task_batches.sql": [
+      "supabase/tests/functions/time_task_batches_test.sql"
+    ],
+    "supabase/db/functions/time_workflow_states.sql": [
+      "supabase/tests/functions/time_task_batches_test.sql"
+    ],
     "supabase/db/functions/time_project_strategy.sql": [
       "supabase/tests/functions/time_project_strategy_test.sql"
     ],

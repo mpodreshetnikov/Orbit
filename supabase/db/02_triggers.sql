@@ -62,6 +62,7 @@ BEGIN;
 \i triggers/time_task_fields.sql
 \i triggers/time_task_links.sql
 \i triggers/time_task_families.sql
+\i triggers/time_task_batches.sql
 
 -- ============================================================================
 -- Checkup triggers

@@ -13,6 +13,7 @@ DECLARE
   v_parent public.time_tasks;
   v_done_state uuid;
   v_group_kind text;
+  v_outer_group uuid := (public.time_task_batch_active(p_workspace_id)).id;
 BEGIN
   IF p_mode IS NOT NULL AND p_mode NOT IN ('parent','all') THEN
     RAISE invalid_parameter_value USING MESSAGE = 'Unknown subtask completion choice';
@@ -53,7 +54,7 @@ BEGIN
 
   INSERT INTO public.time_task_activity_contexts (task_id,group_id,group_kind)
   SELECT task_id,v_completion_id,v_group_kind FROM public.time_task_completion_entries
-  WHERE completion_id = v_completion_id AND target_state_id IS NOT NULL;
+  WHERE completion_id = v_completion_id AND target_state_id IS NOT NULL ON CONFLICT (task_id) DO NOTHING;
   UPDATE public.time_tasks t SET state_id = e.target_state_id,updated_by = v_actor
   FROM public.time_task_completion_entries e WHERE e.completion_id = v_completion_id
     AND e.task_id = t.id AND e.target_state_id IS NOT NULL;
@@ -76,12 +77,19 @@ BEGIN
       VALUES (v_completion_id,v_parent.id,v_parent.state_id,v_done_state,v_parent.started_at,
         v_parent.completed_at,v_parent.canceled_at,v_parent.revision + 1,false);
       INSERT INTO public.time_task_activity_contexts (task_id,group_id,group_kind)
-      VALUES (v_parent.id,v_completion_id,v_group_kind);
+      VALUES (v_parent.id,v_completion_id,v_group_kind) ON CONFLICT (task_id) DO NOTHING;
       UPDATE public.time_tasks SET state_id = v_done_state,updated_by = v_actor WHERE id = v_parent.id;
       v_parent_id := v_parent.parent_task_id;
     END LOOP;
   END IF;
 
+  IF v_outer_group IS NOT NULL THEN
+    -- D5 owns the undo for every row in the bulk transaction. Avoid a
+    -- second receipt that could undo one family independently.
+    DELETE FROM public.time_task_activity_contexts WHERE group_id = v_completion_id;
+    DELETE FROM public.time_task_completions WHERE id = v_completion_id;
+    RETURN v_outer_group;
+  END IF;
   UPDATE public.time_task_completion_entries e SET event_id = a.id
   FROM public.time_activity a WHERE e.completion_id = v_completion_id AND e.task_id = a.entity_id
     AND e.target_state_id IS NOT NULL AND a.group_id = v_completion_id AND a.event_type = 'task.state_type_changed';

@@ -91,15 +91,21 @@ $$;
 CREATE OR REPLACE FUNCTION public.time_record_task_link_change(p_task public.time_tasks,p_actor uuid,p_field text,
   p_add jsonb,p_remove jsonb,p_counterparty uuid DEFAULT NULL)
 RETURNS void LANGUAGE plpgsql SET search_path = '' AS $$
-DECLARE v_revision integer;
+DECLARE
+  v_revision integer;
+  v_context record;
 BEGIN
   -- Duplicate state changes may have advanced the revision already.
   UPDATE public.time_tasks SET revision = revision + 1,updated_by = p_actor
   WHERE id = p_task.id AND revision = p_task.revision RETURNING revision INTO v_revision;
   IF NOT FOUND THEN SELECT revision INTO v_revision FROM public.time_tasks WHERE id = p_task.id; END IF;
+  SELECT * INTO v_context FROM public.time_task_activity_group(p_task.id);
   PERFORM public.time_append_activity(p_task.workspace_id,p_task.team_id,'task.updated',p_task.id,
     jsonb_build_array(jsonb_build_object('field',p_field,'add',p_add,'remove',p_remove)),
-    jsonb_strip_nulls(jsonb_build_object('title',p_task.title,'related_task_id',p_counterparty)),v_revision);
+    jsonb_strip_nulls(jsonb_build_object('title',p_task.title,'related_task_id',p_counterparty)),v_revision,
+    coalesce(v_context.group_id,gen_random_uuid()),coalesce(v_context.group_kind,'single'),
+    CASE WHEN v_context.group_kind = 'undo' THEN
+      coalesce(public.time_task_batch_undo_event(p_task.id,p_field),v_context.undo_of_id) END);
 END;
 $$;
 

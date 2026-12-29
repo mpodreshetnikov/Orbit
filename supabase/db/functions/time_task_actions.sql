@@ -90,6 +90,8 @@ CREATE OR REPLACE FUNCTION public.time_attach_task_project(
 ) RETURNS void LANGUAGE plpgsql SET search_path = '' AS $$
 DECLARE
   v_project public.time_projects;
+  v_batch public.time_task_batches;
+  v_event_id uuid;
 BEGIN
   IF p_project_id IS NULL THEN
     IF p_direction_id IS NOT NULL THEN RAISE check_violation USING MESSAGE = 'Direction requires a project'; END IF;
@@ -103,9 +105,15 @@ BEGIN
   IF NOT FOUND THEN RETURN; END IF;
   UPDATE public.time_projects SET updated_by = p_actor,updated_at = clock_timestamp(),revision = revision + 1
   WHERE workspace_id = p_workspace_id AND id = p_project_id RETURNING * INTO v_project;
-  PERFORM public.time_append_activity(p_workspace_id,p_team_id,'project.updated',p_project_id,
+  v_batch := public.time_task_batch_active(p_workspace_id);
+  v_event_id := public.time_append_activity(p_workspace_id,p_team_id,'project.updated',p_project_id,
     jsonb_build_array(jsonb_build_object('field','team_ids','add',jsonb_build_array(p_team_id),'remove','[]'::jsonb)),
-    jsonb_build_object('title',v_project.name),v_project.revision);
+    jsonb_build_object('title',v_project.name),v_project.revision,coalesce(v_batch.id,gen_random_uuid()),
+    CASE WHEN v_batch.id IS NULL THEN 'single' ELSE 'bulk' END);
+  IF v_batch.id IS NOT NULL THEN
+    INSERT INTO public.time_task_batch_project_links(batch_id,project_id,team_id,event_id)
+    VALUES (v_batch.id,p_project_id,p_team_id,v_event_id);
+  END IF;
 END;
 $$;
 
@@ -247,7 +255,8 @@ DECLARE
   v_actor uuid := public.time_lock_actor(p_workspace_id,'member');
   v_before public.time_tasks := public.time_get_task_for_update(p_workspace_id,p_task_id,p_expected_revision,p_restore);
   v_after public.time_tasks := v_before;
-  v_trashed_at timestamptz := CASE WHEN NOT p_restore THEN clock_timestamp() END;
+  v_trashed_at timestamptz := CASE WHEN NOT p_restore THEN
+    coalesce((public.time_task_batch_active(p_workspace_id)).created_at,clock_timestamp()) END;
   v_relocated boolean := false;
 BEGIN
   IF p_restore THEN

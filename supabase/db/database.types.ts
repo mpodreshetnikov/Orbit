@@ -3669,6 +3669,173 @@ export type Database = {
         }
         Relationships: []
       }
+      time_task_batch_entries: {
+        Row: {
+          batch_id: string
+          before_fields: Json
+          before_labels: string[]
+          before_revision: number
+          expected_revision: number | null
+          task_id: string
+        }
+        Insert: {
+          batch_id: string
+          before_fields: Json
+          before_labels: string[]
+          before_revision: number
+          expected_revision?: number | null
+          task_id: string
+        }
+        Update: {
+          batch_id?: string
+          before_fields?: Json
+          before_labels?: string[]
+          before_revision?: number
+          expected_revision?: number | null
+          task_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "time_task_batch_entries_batch_id_fkey"
+            columns: ["batch_id"]
+            isOneToOne: false
+            referencedRelation: "time_task_batches"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      time_task_batch_families: {
+        Row: {
+          batch_id: string
+          expected_members: string[] | null
+          root_task_id: string
+        }
+        Insert: {
+          batch_id: string
+          expected_members?: string[] | null
+          root_task_id: string
+        }
+        Update: {
+          batch_id?: string
+          expected_members?: string[] | null
+          root_task_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "time_task_batch_families_batch_id_fkey"
+            columns: ["batch_id"]
+            isOneToOne: false
+            referencedRelation: "time_task_batches"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      time_task_batch_labels: {
+        Row: {
+          batch_id: string
+          expected_revision: number
+          label_id: string
+        }
+        Insert: {
+          batch_id: string
+          expected_revision: number
+          label_id: string
+        }
+        Update: {
+          batch_id?: string
+          expected_revision?: number
+          label_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "time_task_batch_labels_batch_id_fkey"
+            columns: ["batch_id"]
+            isOneToOne: false
+            referencedRelation: "time_task_batches"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      time_task_batch_project_links: {
+        Row: {
+          batch_id: string
+          event_id: string
+          expected_revision: number | null
+          project_id: string
+          team_id: string
+        }
+        Insert: {
+          batch_id: string
+          event_id: string
+          expected_revision?: number | null
+          project_id: string
+          team_id: string
+        }
+        Update: {
+          batch_id?: string
+          event_id?: string
+          expected_revision?: number | null
+          project_id?: string
+          team_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "time_task_batch_project_links_batch_id_fkey"
+            columns: ["batch_id"]
+            isOneToOne: false
+            referencedRelation: "time_task_batches"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      time_task_batches: {
+        Row: {
+          actor_member_id: string
+          created_at: string
+          id: string
+          phase: string
+          reorder_scope: Json | null
+          sibling_ids: string[] | null
+          undo_group_id: string | null
+          workspace_id: string
+        }
+        Insert: {
+          actor_member_id: string
+          created_at?: string
+          id?: string
+          phase?: string
+          reorder_scope?: Json | null
+          sibling_ids?: string[] | null
+          undo_group_id?: string | null
+          workspace_id: string
+        }
+        Update: {
+          actor_member_id?: string
+          created_at?: string
+          id?: string
+          phase?: string
+          reorder_scope?: Json | null
+          sibling_ids?: string[] | null
+          undo_group_id?: string | null
+          workspace_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "time_task_batches_workspace_id_actor_member_id_fkey"
+            columns: ["workspace_id", "actor_member_id"]
+            isOneToOne: false
+            referencedRelation: "time_members"
+            referencedColumns: ["workspace_id", "id"]
+          },
+          {
+            foreignKeyName: "time_task_batches_workspace_id_fkey"
+            columns: ["workspace_id"]
+            isOneToOne: false
+            referencedRelation: "time_workspaces"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       time_task_completion_entries: {
         Row: {
           before_canceled_at: string | null
@@ -5340,6 +5507,15 @@ export type Database = {
         }
         Returns: string
       }
+      time_apply_task_batch_item: {
+        Args: {
+          p_action: Json
+          p_actor: string
+          p_task: Database["public"]["Tables"]["time_tasks"]["Row"]
+          p_workspace_id: string
+        }
+        Returns: undefined
+      }
       time_attach_task_project: {
         Args: {
           p_actor: string
@@ -5349,6 +5525,10 @@ export type Database = {
           p_workspace_id: string
         }
         Returns: undefined
+      }
+      time_batch_tasks: {
+        Args: { p_action: Json; p_items: Json; p_workspace_id: string }
+        Returns: Json
       }
       time_bootstrap_family: {
         Args: { p_owner_email?: string }
@@ -5824,6 +6004,16 @@ export type Database = {
         }
         Returns: undefined
       }
+      time_reorder_task_batch: {
+        Args: {
+          p_actor: string
+          p_batch_id: string
+          p_items: Json
+          p_scope: Json
+          p_workspace_id: string
+        }
+        Returns: Json
+      }
       time_reorder_weekly_goal: {
         Args: {
           p_before_id?: string
@@ -5857,6 +6047,10 @@ export type Database = {
           p_workspace_id: string
         }
         Returns: undefined
+      }
+      time_save_workflow_state: {
+        Args: { p_state: Json; p_team_id: string; p_workspace_id: string }
+        Returns: string
       }
       time_seed_workflow_states: {
         Args: { p_team_id: string }
@@ -5939,6 +6133,49 @@ export type Database = {
           p_workspace_id: string
         }
         Returns: number
+      }
+      time_task_batch_active: {
+        Args: { p_workspace_id: string }
+        Returns: {
+          actor_member_id: string
+          created_at: string
+          id: string
+          phase: string
+          reorder_scope: Json | null
+          sibling_ids: string[] | null
+          undo_group_id: string | null
+          workspace_id: string
+        }
+        SetofOptions: {
+          from: "*"
+          to: "time_task_batches"
+          isOneToOne: true
+          isSetofReturn: false
+        }
+      }
+      time_task_batch_capture: {
+        Args: { p_batch_id: string; p_task_ids: string[] }
+        Returns: undefined
+      }
+      time_task_batch_family_ids: {
+        Args: { p_root_id: string; p_workspace_id: string }
+        Returns: string[]
+      }
+      time_task_batch_label_ids: {
+        Args: { p_task_id: string }
+        Returns: string[]
+      }
+      time_task_batch_sibling_ids: {
+        Args: { p_scope: Json; p_workspace_id: string }
+        Returns: string[]
+      }
+      time_task_batch_undo_event: {
+        Args: { p_kind: string; p_task_id: string }
+        Returns: string
+      }
+      time_task_batch_undo_fields: {
+        Args: { p_task_id: string }
+        Returns: Json
       }
       time_task_default_state: {
         Args: { p_team_id: string; p_type: string; p_workspace_id: string }
@@ -6035,6 +6272,10 @@ export type Database = {
         }
         Returns: undefined
       }
+      time_undo_task_batch: {
+        Args: { p_group_id: string; p_workspace_id: string }
+        Returns: undefined
+      }
       time_undo_task_completion: {
         Args: { p_completion_id: string; p_workspace_id: string }
         Returns: undefined
@@ -6127,6 +6368,10 @@ export type Database = {
       }
       time_validate_strategy_patch: {
         Args: { p_keys: string[]; p_patch: Json }
+        Returns: undefined
+      }
+      time_validate_task_batch: {
+        Args: { p_action: Json; p_items: Json }
         Returns: undefined
       }
       time_validate_task_patch: {
