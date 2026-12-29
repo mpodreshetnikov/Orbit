@@ -131,6 +131,7 @@ BEGIN;
 \i functions/time_catalog_access.sql
 \i functions/time_catalog_actions.sql
 \i functions/time_project_strategy.sql
+\i functions/time_task_access.sql
 
 -- Cron entry point functions
 \i functions/run_med_event_generation_for_all_users.sql

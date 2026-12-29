@@ -27,8 +27,8 @@ SELECT throws_ok($$INSERT INTO public.time_event_types
 INSERT INTO public.time_event_types
   (code, entity_type, owner_section, category, i18n_key, template_ru, template_en, quiet_in_grace, aliases)
 VALUES
-  ('task.created','task','S3','create','testCreate','Создано','Created',false,'{}'),
-  ('task.updated','task','S3','update','testUpdate','Изменено','Changed',true,'{}'),
+  ('task.fixture_created','task','S3','create','testCreate','Создано','Created',false,'{}'),
+  ('task.fixture_updated','task','S3','update','testUpdate','Изменено','Changed',true,'{}'),
   ('plan.trashed','plan','S4','trash','testTrash','В корзине','Trashed',false,'{plan.deleted}');
 
 CREATE FUNCTION pg_temp.aid(label text) RETURNS uuid LANGUAGE sql IMMUTABLE AS $$
@@ -70,45 +70,45 @@ SELECT throws_ok($$SELECT time_record_catalog_migration(pg_temp.aid('ws'),pg_tem
   '23514', NULL, 'a conflicting number of transferred rows is not a replay');
 
 SELECT throws_ok($$SELECT time_append_activity(pg_temp.aid('ws'),pg_temp.aid('team'),
-  'task.updated',pg_temp.aid('task'))$$, '42501', NULL, 'a human write needs a live session');
+  'task.fixture_updated',pg_temp.aid('task'))$$, '42501', NULL, 'a human write needs a live session');
 SELECT set_config('request.jwt.claims', jsonb_build_object('sub',pg_temp.aid('user'))::text, true);
 SELECT throws_ok($$SELECT time_append_activity(pg_temp.aid('ws'),pg_temp.aid('other'),
-  'task.updated',pg_temp.aid('task'))$$, '42501', NULL, 'membership in the specific team is required');
+  'task.fixture_updated',pg_temp.aid('task'))$$, '42501', NULL, 'membership in the specific team is required');
 SELECT throws_ok($$SELECT time_append_activity(pg_temp.aid('ws'),pg_temp.aid('team'),
   'task.unknown',pg_temp.aid('task'))$$, '23503', NULL, 'unknown event code rejected');
 SELECT throws_ok($$SELECT time_append_activity(pg_temp.aid('ws'),pg_temp.aid('team'),
-  'task.updated',pg_temp.aid('task'),'[{}]')$$, '23514', NULL, 'each delta needs a field');
+  'task.fixture_updated',pg_temp.aid('task'),'[{}]')$$, '23514', NULL, 'each delta needs a field');
 SELECT throws_ok($$SELECT time_append_activity(pg_temp.aid('ws'),pg_temp.aid('team'),
   'system.migrated',pg_temp.aid('team'))$$, '23514', NULL, 'a human cannot claim migration');
 SELECT throws_ok($$SELECT time_append_activity(pg_temp.aid('ws'),pg_temp.aid('team'),
-  'task.updated',pg_temp.aid('task'),p_group_kind:='draft_apply')$$,
+  'task.fixture_updated',pg_temp.aid('task'),p_group_kind:='draft_apply')$$,
   '23514', NULL, 'a direct edit cannot be presented as a confirmed draft');
 SELECT throws_ok($$INSERT INTO time_activity(workspace_id, team_id, event_type, entity_id, actor_kind,
-  actor_member_id, via) VALUES (pg_temp.aid('away'),pg_temp.aid('team'),'task.updated',
+  actor_member_id, via) VALUES (pg_temp.aid('away'),pg_temp.aid('team'),'task.fixture_updated',
   pg_temp.aid('task'),'human',pg_temp.aid('member'),'web')$$,
   '23503', NULL, 'no cross-workspace activity');
 SELECT throws_ok($$INSERT INTO time_activity(workspace_id, team_id, event_type, entity_id, actor_kind,
-  actor_member_id, via) VALUES (pg_temp.aid('ws'),pg_temp.aid('team'),'task.updated',
+  actor_member_id, via) VALUES (pg_temp.aid('ws'),pg_temp.aid('team'),'task.fixture_updated',
   pg_temp.aid('task'),'agent',pg_temp.aid('member'),'mcp')$$,
   '23514', NULL, 'an agent action needs a real agent, draft and confirming human');
 
 SAVEPOINT before_write;
-SELECT time_append_activity(pg_temp.aid('ws'),pg_temp.aid('team'),'task.created',pg_temp.aid('rollback'));
+SELECT time_append_activity(pg_temp.aid('ws'),pg_temp.aid('team'),'task.fixture_created',pg_temp.aid('rollback'));
 SELECT is((SELECT count(*) FROM time_activity_outbox WHERE workspace_id = pg_temp.aid('ws')),
           2::bigint,'the outbox is written in the transaction');
 ROLLBACK TO before_write;
 SELECT is((SELECT count(*) FROM time_activity_outbox WHERE workspace_id = pg_temp.aid('ws')),
           1::bigint, 'rollback leaves no outbox orphan');
 
-SELECT time_append_activity(pg_temp.aid('ws'),pg_temp.aid('team'),'task.created',pg_temp.aid('task'),
+SELECT time_append_activity(pg_temp.aid('ws'),pg_temp.aid('team'),'task.fixture_created',pg_temp.aid('task'),
                            p_context := '{"title":"Original"}', p_revision_after := 1);
-SELECT time_append_activity(pg_temp.aid('ws'),pg_temp.aid('team'),'task.updated',pg_temp.aid('task'),
+SELECT time_append_activity(pg_temp.aid('ws'),pg_temp.aid('team'),'task.fixture_updated',pg_temp.aid('task'),
                            '[{"field":"title","from":"Original","to":"New"}]', '{"title":"New"}', 2);
 SELECT ok((SELECT quiet AND actor_member_id = pg_temp.aid('member') AND actor_kind='human'
   AND revision_after=2 AND changes->0->>'from'='Original'
-  FROM time_activity WHERE entity_id=pg_temp.aid('task') AND event_type='task.updated'),
+  FROM time_activity WHERE entity_id=pg_temp.aid('task') AND event_type='task.fixture_updated'),
   'creator edits during the grace period retain the old value and trusted identity');
-SELECT time_append_activity(pg_temp.aid('ws'),pg_temp.aid('team'),'task.updated',pg_temp.aid('other-task'),
+SELECT time_append_activity(pg_temp.aid('ws'),pg_temp.aid('team'),'task.fixture_updated',pg_temp.aid('other-task'),
                            '[{"field":"sort_order","from":0,"to":1}]');
 SELECT ok((SELECT quiet FROM time_activity WHERE entity_id=pg_temp.aid('other-task')),
           'pure sort changes are quiet even outside the grace window');
@@ -136,7 +136,7 @@ SELECT ok((SELECT redacted_at IS NULL AND context->>'title'='New'
   FROM time_activity WHERE entity_id=pg_temp.aid('task') AND event_type='task.purged'),
   'purge leaves a single title snapshot');
 SELECT throws_ok($$SELECT time_append_activity(pg_temp.aid('ws'),pg_temp.aid('team'),
-  'task.updated',pg_temp.aid('task'))$$, '23514', NULL, 'a stale write cannot revive purged history');
+  'task.fixture_updated',pg_temp.aid('task'))$$, '23514', NULL, 'a stale write cannot revive purged history');
 SELECT is((SELECT count(*) FROM time_activity a JOIN time_activity_outbox o ON a.id=o.activity_id
   WHERE a.workspace_id=pg_temp.aid('ws') AND o.processed_at IS NULL AND o.attempts=0),
   6::bigint, 'every event, even a quiet one, has one pending outbox row');

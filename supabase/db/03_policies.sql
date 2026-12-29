@@ -235,6 +235,10 @@ BEGIN;
 \i policies/time_project_strategy.sql
 COMMIT;
 
+BEGIN;
+\i policies/time_tasks.sql
+COMMIT;
+
 -- ============================================================================
 -- Notifications
 -- ============================================================================

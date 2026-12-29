@@ -493,6 +493,7 @@ DECLARE
   v_group_id uuid := gen_random_uuid();
   v_target record;
   v_title text;
+  v_task_team_id uuid;
 BEGIN
   PERFORM public.time_lock_actor(p_workspace_id, 'admin');
   v_item := public.time_catalog_item(p_workspace_id, p_kind, p_id, p_expected_revision, true);
@@ -505,13 +506,15 @@ BEGIN
   LOOP
     EXECUTE format($purge$
       DELETE FROM %s AS item WHERE workspace_id = $1 AND id = $2 AND deleted_at IS NOT NULL
-      RETURNING coalesce(to_jsonb(item)->>'title', to_jsonb(item)->>'name')
+      RETURNING coalesce(to_jsonb(item)->>'title', to_jsonb(item)->>'name'), (to_jsonb(item)->>'team_id')::uuid
     $purge$, public.time_catalog_table(v_target.item_kind))
-    INTO v_title USING p_workspace_id, v_target.item_id;
+    INTO v_title, v_task_team_id USING p_workspace_id, v_target.item_id;
     IF v_title IS NULL THEN
       RAISE check_violation USING MESSAGE = 'Move all catalog items to the trash before purging';
     END IF;
-    PERFORM public.time_append_activity(p_workspace_id, v_team_id, v_target.item_kind || '.purged', v_target.item_id,
+    PERFORM public.time_append_activity(p_workspace_id,
+      CASE WHEN v_target.item_kind = 'task' THEN v_task_team_id ELSE v_team_id END,
+      v_target.item_kind || '.purged', v_target.item_id,
       p_context => jsonb_build_object('title', v_title), p_group_id => v_group_id,
       p_group_kind => CASE WHEN p_kind = 'goal' THEN 'single' ELSE 'cascade' END);
   END LOOP;

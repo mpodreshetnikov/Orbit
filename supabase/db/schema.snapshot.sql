@@ -1372,6 +1372,58 @@ CREATE TABLE "public"."time_strategy_settings" (
 
 
 --
+-- Name: time_task_identifiers; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE "public"."time_task_identifiers" (
+    "workspace_id" "uuid" NOT NULL,
+    "team_id" "uuid" NOT NULL,
+    "number" integer NOT NULL,
+    "task_id" "uuid" NOT NULL,
+    "identifier" "text" NOT NULL,
+    "is_current" boolean DEFAULT true NOT NULL,
+    "created_at" timestamp with time zone DEFAULT "now"() NOT NULL,
+    CONSTRAINT "time_task_identifiers_identifier_check" CHECK (("identifier" ~ '^[A-Z]{2,5}-[1-9][0-9]*$'::"text")),
+    CONSTRAINT "time_task_identifiers_number_check" CHECK (("number" > 0))
+);
+
+
+--
+-- Name: time_tasks; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE "public"."time_tasks" (
+    "id" "uuid" DEFAULT "gen_random_uuid"() NOT NULL,
+    "workspace_id" "uuid" NOT NULL,
+    "team_id" "uuid" NOT NULL,
+    "title" "text" NOT NULL,
+    "project_id" "uuid",
+    "direction_id" "uuid",
+    "sort_order" numeric DEFAULT 0 NOT NULL,
+    "revision" integer DEFAULT 1 NOT NULL,
+    "created_at" timestamp with time zone DEFAULT "now"() NOT NULL,
+    "updated_at" timestamp with time zone DEFAULT "now"() NOT NULL,
+    "deleted_at" timestamp with time zone,
+    "completed_at" timestamp with time zone,
+    "created_by" "uuid",
+    "updated_by" "uuid",
+    "number" integer NOT NULL,
+    "state_id" "uuid" NOT NULL,
+    "milestone_id" "uuid",
+    "cycle_id" "uuid",
+    "creator_member_id" "uuid",
+    "origin_draft_id" "uuid",
+    "started_at" timestamp with time zone,
+    "canceled_at" timestamp with time zone,
+    CONSTRAINT "time_tasks_direction_requires_project" CHECK ((("direction_id" IS NULL) OR ("project_id" IS NOT NULL))),
+    CONSTRAINT "time_tasks_number_valid" CHECK (("number" > 0)),
+    CONSTRAINT "time_tasks_revision_valid" CHECK (("revision" > 0)),
+    CONSTRAINT "time_tasks_terminal_timestamps" CHECK ((("completed_at" IS NULL) OR ("canceled_at" IS NULL))),
+    CONSTRAINT "time_tasks_title_valid" CHECK ((("title" ~ '[^[:space:]]'::"text") AND ("char_length"("title") <= 500)))
+);
+
+
+--
 -- Name: time_team_key_history; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -2340,6 +2392,54 @@ ALTER TABLE ONLY "public"."time_strategy_counters"
 
 ALTER TABLE ONLY "public"."time_strategy_settings"
     ADD CONSTRAINT "time_strategy_settings_pkey" PRIMARY KEY ("workspace_id");
+
+
+--
+-- Name: time_task_identifiers time_task_identifiers_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_task_identifiers"
+    ADD CONSTRAINT "time_task_identifiers_pkey" PRIMARY KEY ("team_id", "number");
+
+
+--
+-- Name: time_task_identifiers time_task_identifiers_workspace_id_identifier_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_task_identifiers"
+    ADD CONSTRAINT "time_task_identifiers_workspace_id_identifier_key" UNIQUE ("workspace_id", "identifier");
+
+
+--
+-- Name: time_tasks time_tasks_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_tasks"
+    ADD CONSTRAINT "time_tasks_pkey" PRIMARY KEY ("id");
+
+
+--
+-- Name: time_tasks time_tasks_team_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_tasks"
+    ADD CONSTRAINT "time_tasks_team_key" UNIQUE ("workspace_id", "team_id", "id");
+
+
+--
+-- Name: time_tasks time_tasks_team_number_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_tasks"
+    ADD CONSTRAINT "time_tasks_team_number_key" UNIQUE ("team_id", "number");
+
+
+--
+-- Name: time_tasks time_tasks_workspace_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_tasks"
+    ADD CONSTRAINT "time_tasks_workspace_key" UNIQUE ("workspace_id", "id");
 
 
 --
@@ -3545,6 +3645,41 @@ CREATE INDEX "time_projects_visible_order" ON "public"."time_projects" USING "bt
 
 
 --
+-- Name: time_task_identifiers_by_task; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX "time_task_identifiers_by_task" ON "public"."time_task_identifiers" USING "btree" ("task_id");
+
+
+--
+-- Name: time_task_one_current_identifier; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX "time_task_one_current_identifier" ON "public"."time_task_identifiers" USING "btree" ("task_id") WHERE "is_current";
+
+
+--
+-- Name: time_tasks_project_order; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX "time_tasks_project_order" ON "public"."time_tasks" USING "btree" ("project_id", "direction_id", "sort_order", "id");
+
+
+--
+-- Name: time_tasks_state; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX "time_tasks_state" ON "public"."time_tasks" USING "btree" ("state_id");
+
+
+--
+-- Name: time_tasks_trash; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX "time_tasks_trash" ON "public"."time_tasks" USING "btree" ("workspace_id", "team_id", "deleted_at") WHERE ("deleted_at" IS NOT NULL);
+
+
+--
 -- Name: time_team_members_by_member; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -3682,10 +3817,22 @@ CREATE INDEX "time_workspace_feed" ON "public"."time_activity" USING "btree" ("w
 -- Name: time_member_settings time_settings_revision; Type: TRIGGER; Schema: public; Owner: -
 --
 --
+-- Name: time_tasks time_task_prepare_workflow; Type: TRIGGER; Schema: public; Owner: -
+--
+--
+-- Name: time_tasks time_task_publish_change; Type: TRIGGER; Schema: public; Owner: -
+--
+--
+-- Name: time_tasks time_task_register_identifier; Type: TRIGGER; Schema: public; Owner: -
+--
+--
 -- Name: time_team_members time_team_member_revision; Type: TRIGGER; Schema: public; Owner: -
 --
 --
 -- Name: time_team_members time_team_membership_recheck_project_leads; Type: TRIGGER; Schema: public; Owner: -
+--
+--
+-- Name: time_teams time_team_refresh_task_identifiers; Type: TRIGGER; Schema: public; Owner: -
 --
 --
 -- Name: time_teams time_team_revision; Type: TRIGGER; Schema: public; Owner: -
@@ -4814,6 +4961,78 @@ ALTER TABLE ONLY "public"."time_strategy_settings"
 
 ALTER TABLE ONLY "public"."time_strategy_settings"
     ADD CONSTRAINT "time_strategy_settings_workspace_id_updated_by_fkey" FOREIGN KEY ("workspace_id", "updated_by") REFERENCES "public"."time_members"("workspace_id", "id");
+
+
+--
+-- Name: time_task_identifiers time_task_identifiers_workspace_id_task_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_task_identifiers"
+    ADD CONSTRAINT "time_task_identifiers_workspace_id_task_id_fkey" FOREIGN KEY ("workspace_id", "task_id") REFERENCES "public"."time_tasks"("workspace_id", "id") ON DELETE CASCADE;
+
+
+--
+-- Name: time_task_identifiers time_task_identifiers_workspace_id_team_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_task_identifiers"
+    ADD CONSTRAINT "time_task_identifiers_workspace_id_team_id_fkey" FOREIGN KEY ("workspace_id", "team_id") REFERENCES "public"."time_teams"("workspace_id", "id");
+
+
+--
+-- Name: time_tasks time_tasks_author_fk; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_tasks"
+    ADD CONSTRAINT "time_tasks_author_fk" FOREIGN KEY ("workspace_id", "created_by") REFERENCES "public"."time_members"("workspace_id", "id");
+
+
+--
+-- Name: time_tasks time_tasks_creator_fk; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_tasks"
+    ADD CONSTRAINT "time_tasks_creator_fk" FOREIGN KEY ("workspace_id", "creator_member_id") REFERENCES "public"."time_members"("workspace_id", "id");
+
+
+--
+-- Name: time_tasks time_tasks_direction_fk; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_tasks"
+    ADD CONSTRAINT "time_tasks_direction_fk" FOREIGN KEY ("workspace_id", "project_id", "direction_id") REFERENCES "public"."time_directions"("workspace_id", "project_id", "id") ON DELETE RESTRICT DEFERRABLE;
+
+
+--
+-- Name: time_tasks time_tasks_editor_fk; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_tasks"
+    ADD CONSTRAINT "time_tasks_editor_fk" FOREIGN KEY ("workspace_id", "updated_by") REFERENCES "public"."time_members"("workspace_id", "id");
+
+
+--
+-- Name: time_tasks time_tasks_project_fk; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_tasks"
+    ADD CONSTRAINT "time_tasks_project_fk" FOREIGN KEY ("workspace_id", "project_id") REFERENCES "public"."time_projects"("workspace_id", "id") ON DELETE RESTRICT;
+
+
+--
+-- Name: time_tasks time_tasks_scope_fk; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_tasks"
+    ADD CONSTRAINT "time_tasks_scope_fk" FOREIGN KEY ("workspace_id", "team_id") REFERENCES "public"."time_teams"("workspace_id", "id");
+
+
+--
+-- Name: time_tasks time_tasks_state_fk; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_tasks"
+    ADD CONSTRAINT "time_tasks_state_fk" FOREIGN KEY ("workspace_id", "team_id", "state_id") REFERENCES "public"."time_workflow_states"("workspace_id", "team_id", "id");
 
 
 --

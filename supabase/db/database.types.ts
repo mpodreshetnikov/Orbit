@@ -3564,6 +3564,176 @@ export type Database = {
           },
         ]
       }
+      time_task_identifiers: {
+        Row: {
+          created_at: string
+          identifier: string
+          is_current: boolean
+          number: number
+          task_id: string
+          team_id: string
+          workspace_id: string
+        }
+        Insert: {
+          created_at?: string
+          identifier: string
+          is_current?: boolean
+          number: number
+          task_id: string
+          team_id: string
+          workspace_id: string
+        }
+        Update: {
+          created_at?: string
+          identifier?: string
+          is_current?: boolean
+          number?: number
+          task_id?: string
+          team_id?: string
+          workspace_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "time_task_identifiers_workspace_id_task_id_fkey"
+            columns: ["workspace_id", "task_id"]
+            isOneToOne: false
+            referencedRelation: "time_tasks"
+            referencedColumns: ["workspace_id", "id"]
+          },
+          {
+            foreignKeyName: "time_task_identifiers_workspace_id_team_id_fkey"
+            columns: ["workspace_id", "team_id"]
+            isOneToOne: false
+            referencedRelation: "time_teams"
+            referencedColumns: ["workspace_id", "id"]
+          },
+        ]
+      }
+      time_tasks: {
+        Row: {
+          canceled_at: string | null
+          completed_at: string | null
+          created_at: string
+          created_by: string | null
+          creator_member_id: string | null
+          cycle_id: string | null
+          deleted_at: string | null
+          direction_id: string | null
+          id: string
+          milestone_id: string | null
+          number: number
+          origin_draft_id: string | null
+          project_id: string | null
+          revision: number
+          sort_order: number
+          started_at: string | null
+          state_id: string
+          team_id: string
+          title: string
+          updated_at: string
+          updated_by: string | null
+          workspace_id: string
+        }
+        Insert: {
+          canceled_at?: string | null
+          completed_at?: string | null
+          created_at?: string
+          created_by?: string | null
+          creator_member_id?: string | null
+          cycle_id?: string | null
+          deleted_at?: string | null
+          direction_id?: string | null
+          id?: string
+          milestone_id?: string | null
+          number: number
+          origin_draft_id?: string | null
+          project_id?: string | null
+          revision?: number
+          sort_order?: number
+          started_at?: string | null
+          state_id: string
+          team_id: string
+          title: string
+          updated_at?: string
+          updated_by?: string | null
+          workspace_id: string
+        }
+        Update: {
+          canceled_at?: string | null
+          completed_at?: string | null
+          created_at?: string
+          created_by?: string | null
+          creator_member_id?: string | null
+          cycle_id?: string | null
+          deleted_at?: string | null
+          direction_id?: string | null
+          id?: string
+          milestone_id?: string | null
+          number?: number
+          origin_draft_id?: string | null
+          project_id?: string | null
+          revision?: number
+          sort_order?: number
+          started_at?: string | null
+          state_id?: string
+          team_id?: string
+          title?: string
+          updated_at?: string
+          updated_by?: string | null
+          workspace_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "time_tasks_author_fk"
+            columns: ["workspace_id", "created_by"]
+            isOneToOne: false
+            referencedRelation: "time_members"
+            referencedColumns: ["workspace_id", "id"]
+          },
+          {
+            foreignKeyName: "time_tasks_creator_fk"
+            columns: ["workspace_id", "creator_member_id"]
+            isOneToOne: false
+            referencedRelation: "time_members"
+            referencedColumns: ["workspace_id", "id"]
+          },
+          {
+            foreignKeyName: "time_tasks_direction_fk"
+            columns: ["workspace_id", "project_id", "direction_id"]
+            isOneToOne: false
+            referencedRelation: "time_directions"
+            referencedColumns: ["workspace_id", "project_id", "id"]
+          },
+          {
+            foreignKeyName: "time_tasks_editor_fk"
+            columns: ["workspace_id", "updated_by"]
+            isOneToOne: false
+            referencedRelation: "time_members"
+            referencedColumns: ["workspace_id", "id"]
+          },
+          {
+            foreignKeyName: "time_tasks_project_fk"
+            columns: ["workspace_id", "project_id"]
+            isOneToOne: false
+            referencedRelation: "time_projects"
+            referencedColumns: ["workspace_id", "id"]
+          },
+          {
+            foreignKeyName: "time_tasks_scope_fk"
+            columns: ["workspace_id", "team_id"]
+            isOneToOne: false
+            referencedRelation: "time_teams"
+            referencedColumns: ["workspace_id", "id"]
+          },
+          {
+            foreignKeyName: "time_tasks_state_fk"
+            columns: ["workspace_id", "team_id", "state_id"]
+            isOneToOne: false
+            referencedRelation: "time_workflow_states"
+            referencedColumns: ["workspace_id", "team_id", "id"]
+          },
+        ]
+      }
       time_team_key_history: {
         Row: {
           active_from: string
@@ -4700,6 +4870,7 @@ export type Database = {
         Args: { p_project_id: string }
         Returns: boolean
       }
+      time_can_read_task: { Args: { p_task_id: string }; Returns: boolean }
       time_candidate: { Args: { p_email: string }; Returns: string }
       time_catalog_batch: {
         Args: {
@@ -4854,6 +5025,10 @@ export type Database = {
         Args: { p_reference: string; p_workspace_id: string }
         Returns: string
       }
+      time_find_task: {
+        Args: { p_reference: string; p_workspace_id: string }
+        Returns: string
+      }
       time_get_project_assignments: {
         Args: { p_project_id: string; p_workspace_id: string }
         Returns: {
@@ -4965,6 +5140,10 @@ export type Database = {
         }
         Returns: undefined
       }
+      time_require_task_team: {
+        Args: { p_team_id: string; p_workspace_id: string }
+        Returns: undefined
+      }
       time_restore_catalog_item: {
         Args: {
           p_expected_revision: number
@@ -5017,6 +5196,10 @@ export type Database = {
       time_share_project_team: {
         Args: { p_member_id: string; p_project_id: string }
         Returns: boolean
+      }
+      time_task_default_state: {
+        Args: { p_team_id: string; p_type: string; p_workspace_id: string }
+        Returns: string
       }
       time_trash_catalog_item: {
         Args: {

@@ -180,6 +180,9 @@
       "supabase/tests/functions/time_bootstrap_family_fallback_test.sql"
     ],
     "supabase/db/functions/time_activity.sql": ["supabase/tests/functions/time_activity_test.sql"],
+    "supabase/db/functions/time_task_access.sql": [
+      "supabase/tests/policies/time_task_access_test.sql"
+    ],
     "supabase/db/functions/time_project_strategy.sql": [
       "supabase/tests/functions/time_project_strategy_test.sql"
     ],
@@ -343,6 +346,7 @@
       "supabase/tests/functions/time_bootstrap_family_test.sql"
     ],
     "supabase/db/policies/time_activity.sql": ["supabase/tests/policies/time_activity_test.sql"],
+    "supabase/db/policies/time_tasks.sql": ["supabase/tests/policies/time_task_access_test.sql"],
     "supabase/db/policies/time_project_strategy.sql": [
       "supabase/tests/functions/time_project_strategy_test.sql"
     ],
