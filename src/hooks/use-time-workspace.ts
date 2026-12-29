@@ -29,7 +29,7 @@ async function read<T>(
 
 // The shared browser client normally resolves the latest token at each fetch.
 // Pin one session to an operation, including every page, without caching its token.
-async function authorization(db: Client, userId: string | null | undefined) {
+export async function authorization(db: Client, userId: string | null | undefined) {
   const {
     data: { session },
   } = await db.auth.getSession();
@@ -125,7 +125,7 @@ async function fetchWorkspace(userId: string, signal: AbortSignal) {
 
 export type TimeWorkspace = NonNullable<Awaited<ReturnType<typeof fetchWorkspace>>>;
 
-function useTimeUserId() {
+export function useTimeUserId() {
   const [userId, setUserId] = useState<string | null>();
   useEffect(
     () => {
