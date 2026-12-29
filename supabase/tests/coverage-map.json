@@ -184,6 +184,13 @@
       "supabase/tests/policies/time_task_access_test.sql"
     ],
     "supabase/db/functions/time_task_actions.sql": ["supabase/tests/functions/time_tasks_test.sql"],
+    "supabase/db/functions/time_task_links.sql": [
+      "supabase/tests/functions/time_task_labels_relations_test.sql",
+      "supabase/tests/policies/time_task_relation_activity_test.sql"
+    ],
+    "supabase/db/functions/time_task_families.sql": [
+      "supabase/tests/functions/time_task_families_test.sql"
+    ],
     "supabase/db/functions/time_project_strategy.sql": [
       "supabase/tests/functions/time_project_strategy_test.sql"
     ],
@@ -347,8 +354,15 @@
       "supabase/tests/functions/time_bootstrap_family_test.sql"
     ],
     "supabase/db/policies/time_activity.sql": ["supabase/tests/policies/time_activity_test.sql"],
-    "supabase/db/policies/time_tasks.sql": ["supabase/tests/policies/time_task_access_test.sql"],
+    "supabase/db/policies/time_tasks.sql": [
+      "supabase/tests/policies/time_task_access_test.sql",
+      "supabase/tests/policies/time_task_relation_activity_test.sql"
+    ],
     "supabase/db/policies/time_task_fields.sql": ["supabase/tests/functions/time_tasks_test.sql"],
+    "supabase/db/policies/time_task_links.sql": [
+      "supabase/tests/functions/time_task_labels_relations_test.sql",
+      "supabase/tests/policies/time_task_relation_activity_test.sql"
+    ],
     "supabase/db/policies/time_project_strategy.sql": [
       "supabase/tests/functions/time_project_strategy_test.sql"
     ],

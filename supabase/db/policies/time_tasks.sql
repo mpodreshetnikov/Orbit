@@ -17,4 +17,9 @@ CREATE POLICY time_task_identifiers_read ON public.time_task_identifiers FOR SEL
 DROP POLICY IF EXISTS time_activity_task_read ON public.time_activity;
 CREATE POLICY time_activity_task_read ON public.time_activity FOR SELECT TO authenticated
   USING (entity_type = 'task' AND (SELECT public.time_is_team_member(team_id))
-    AND (SELECT public.time_can_read_task(entity_id)));
+    AND (SELECT public.time_can_read_task(entity_id)) AND (
+      NOT context ? 'related_task_id' OR (
+        EXISTS (SELECT FROM public.time_tasks t WHERE t.id = entity_id AND t.deleted_at IS NULL)
+        AND EXISTS (SELECT FROM public.time_tasks t WHERE t.deleted_at IS NULL AND t.id = CASE
+          WHEN context->>'related_task_id' ~* '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$'
+          THEN (context->>'related_task_id')::uuid END))));

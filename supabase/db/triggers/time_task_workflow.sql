@@ -8,10 +8,11 @@ DECLARE
   v_binding_changed boolean;
   v_map_state boolean := false;
   v_at timestamptz := clock_timestamp();
+  v_system_change boolean := TG_OP = 'UPDATE' AND public.time_task_system_change(to_jsonb(OLD),to_jsonb(NEW));
 BEGIN
   -- Catalog RPCs run with elevated table privileges. Check the actual task
   -- team on every affected row, independently of access to the project.
-  IF auth.uid() IS NOT NULL THEN
+  IF auth.uid() IS NOT NULL AND NOT v_system_change THEN
     IF TG_OP = 'INSERT' THEN
       IF NOT public.time_is_human_actor() OR NOT public.time_has_role(NEW.workspace_id, 'member') THEN
         RAISE insufficient_privilege USING MESSAGE = 'Forbidden';
@@ -124,8 +125,14 @@ DECLARE
   v_moved boolean := false;
   v_audience_team uuid := NEW.team_id;
   v_state_changes jsonb;
+  v_group_kind text := 'single';
+  v_undo_of_id uuid;
+  v_system_change boolean := TG_OP = 'UPDATE' AND public.time_task_system_change(to_jsonb(OLD),to_jsonb(NEW));
 BEGIN
-  IF v_actor IS NULL OR NOT public.time_is_human_actor() THEN RETURN NULL; END IF;
+  IF NOT v_system_change AND (v_actor IS NULL OR NOT public.time_is_human_actor()) THEN RETURN NULL; END IF;
+  SELECT g.group_id,g.group_kind,g.undo_of_id INTO v_group,v_group_kind,v_undo_of_id
+  FROM public.time_task_activity_group(NEW.id) g;
+  IF NOT FOUND THEN v_group := gen_random_uuid(); v_group_kind := 'single'; END IF;
   SELECT jsonb_build_object('title',NEW.title,'identifier',g.key || '-' || NEW.number) INTO v_context
     FROM public.time_teams g WHERE g.id = NEW.team_id;
   IF TG_OP = 'INSERT' THEN
@@ -159,11 +166,19 @@ BEGIN
   IF v_type IS DISTINCT FROM v_old_type THEN
     v_state_changes := jsonb_build_array(jsonb_build_object('field','state_type','from',v_old_type,'to',v_type));
     IF v_audience_team = NEW.team_id THEN v_state_changes := v_changes || v_state_changes; END IF;
-    PERFORM public.time_append_activity(NEW.workspace_id,NEW.team_id,'task.state_type_changed',NEW.id,
-      v_state_changes,v_context,NEW.revision,v_group);
+    IF v_system_change THEN
+      INSERT INTO public.time_activity (workspace_id,team_id,event_type,entity_id,actor_kind,via,
+        system_reason,group_kind,changes,context,revision_after)
+      VALUES (NEW.workspace_id,NEW.team_id,'task.state_type_changed',NEW.id,'system','db',
+        'duplicate_original_unavailable','system_run',v_state_changes,v_context,NEW.revision);
+    ELSE
+      PERFORM public.time_append_activity(NEW.workspace_id,NEW.team_id,'task.state_type_changed',NEW.id,
+        v_state_changes,v_context,NEW.revision,v_group,v_group_kind,v_undo_of_id);
+    END IF;
     IF v_code = 'task.updated' THEN RETURN NULL; END IF;
   END IF;
-  PERFORM public.time_append_activity(NEW.workspace_id,v_audience_team,v_code,NEW.id,v_changes,v_context,NEW.revision,v_group);
+  PERFORM public.time_append_activity(NEW.workspace_id,v_audience_team,v_code,NEW.id,v_changes,v_context,NEW.revision,
+    v_group,v_group_kind,v_undo_of_id);
   RETURN NULL;
 END;
 $$;

@@ -60,6 +60,8 @@ BEGIN;
 \i triggers/time_project_strategy.sql
 \i triggers/time_task_workflow.sql
 \i triggers/time_task_fields.sql
+\i triggers/time_task_links.sql
+\i triggers/time_task_families.sql
 
 -- ============================================================================
 -- Checkup triggers

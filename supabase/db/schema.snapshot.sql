@@ -119,6 +119,31 @@ CREATE TABLE "public"."time_tasks" (
 
 
 --
+-- Name: time_labels; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE "public"."time_labels" (
+    "id" "uuid" DEFAULT "gen_random_uuid"() NOT NULL,
+    "workspace_id" "uuid" NOT NULL,
+    "team_id" "uuid",
+    "parent_label_id" "uuid",
+    "name" "text" NOT NULL,
+    "color" "text" NOT NULL,
+    "is_group" boolean DEFAULT false NOT NULL,
+    "archived_at" timestamp with time zone,
+    "revision" integer DEFAULT 1 NOT NULL,
+    "created_at" timestamp with time zone DEFAULT "now"() NOT NULL,
+    "updated_at" timestamp with time zone DEFAULT "now"() NOT NULL,
+    "created_by" "uuid",
+    "updated_by" "uuid",
+    CONSTRAINT "time_labels_check" CHECK (((NOT "is_group") OR ("parent_label_id" IS NULL))),
+    CONSTRAINT "time_labels_color_check" CHECK (("color" ~ '^#[0-9A-Fa-f]{6}$'::"text")),
+    CONSTRAINT "time_labels_name_check" CHECK ((("name" ~ '[^[:space:]]'::"text") AND ("char_length"("name") <= 200))),
+    CONSTRAINT "time_labels_revision_check" CHECK (("revision" > 0))
+);
+
+
+--
 -- Name: allowed_users; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -1426,6 +1451,58 @@ CREATE TABLE "public"."time_strategy_settings" (
 
 
 --
+-- Name: time_task_activity_contexts; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE "public"."time_task_activity_contexts" (
+    "task_id" "uuid" NOT NULL,
+    "group_id" "uuid" NOT NULL,
+    "group_kind" "text" NOT NULL,
+    "undo_of_id" "uuid",
+    CONSTRAINT "time_task_activity_contexts_check" CHECK ((("group_kind" = 'undo'::"text") = ("undo_of_id" IS NOT NULL))),
+    CONSTRAINT "time_task_activity_contexts_group_kind_check" CHECK (("group_kind" = ANY (ARRAY['single'::"text", 'bulk'::"text", 'undo'::"text"])))
+);
+
+
+--
+-- Name: time_task_completion_entries; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE "public"."time_task_completion_entries" (
+    "completion_id" "uuid" NOT NULL,
+    "task_id" "uuid" NOT NULL,
+    "before_state_id" "uuid" NOT NULL,
+    "target_state_id" "uuid",
+    "before_started_at" timestamp with time zone,
+    "before_completed_at" timestamp with time zone,
+    "before_canceled_at" timestamp with time zone,
+    "expected_revision" integer NOT NULL,
+    "event_id" "uuid",
+    "in_root_family" boolean DEFAULT true NOT NULL,
+    CONSTRAINT "time_task_completion_entries_expected_revision_check" CHECK (("expected_revision" > 0))
+);
+
+
+--
+-- Name: time_task_completions; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE "public"."time_task_completions" (
+    "id" "uuid" DEFAULT "gen_random_uuid"() NOT NULL,
+    "workspace_id" "uuid" NOT NULL,
+    "team_id" "uuid" NOT NULL,
+    "actor_member_id" "uuid" NOT NULL,
+    "root_task_id" "uuid" NOT NULL,
+    "mode" "text" NOT NULL,
+    "phase" "text" DEFAULT 'applying'::"text" NOT NULL,
+    "undo_group_id" "uuid",
+    "created_at" timestamp with time zone DEFAULT "now"() NOT NULL,
+    CONSTRAINT "time_task_completions_mode_check" CHECK (("mode" = ANY (ARRAY['parent'::"text", 'all'::"text"]))),
+    CONSTRAINT "time_task_completions_phase_check" CHECK (("phase" = ANY (ARRAY['applying'::"text", 'completed'::"text", 'undoing'::"text", 'undone'::"text"])))
+);
+
+
+--
 -- Name: time_task_create_requests; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -1436,6 +1513,17 @@ CREATE TABLE "public"."time_task_create_requests" (
     "task_id" "uuid" NOT NULL,
     "payload_digest" "bytea" NOT NULL,
     CONSTRAINT "time_task_create_requests_payload_digest_check" CHECK (("octet_length"("payload_digest") = 32))
+);
+
+
+--
+-- Name: time_task_duplicate_resets; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE "public"."time_task_duplicate_resets" (
+    "task_id" "uuid" NOT NULL,
+    "workspace_id" "uuid" NOT NULL,
+    "state_id" "uuid" NOT NULL
 );
 
 
@@ -1453,6 +1541,59 @@ CREATE TABLE "public"."time_task_identifiers" (
     "created_at" timestamp with time zone DEFAULT "now"() NOT NULL,
     CONSTRAINT "time_task_identifiers_identifier_check" CHECK (("identifier" ~ '^[A-Z]{2,5}-[1-9][0-9]*$'::"text")),
     CONSTRAINT "time_task_identifiers_number_check" CHECK (("number" > 0))
+);
+
+
+--
+-- Name: time_task_label_detachments; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE "public"."time_task_label_detachments" (
+    "task_id" "uuid" NOT NULL,
+    "workspace_id" "uuid" NOT NULL
+);
+
+
+--
+-- Name: time_task_labels; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE "public"."time_task_labels" (
+    "workspace_id" "uuid" NOT NULL,
+    "task_id" "uuid" NOT NULL,
+    "label_id" "uuid" NOT NULL,
+    "parent_label_id" "uuid",
+    "created_at" timestamp with time zone DEFAULT "now"() NOT NULL,
+    "created_by" "uuid"
+);
+
+
+--
+-- Name: time_task_relation_locks; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE "public"."time_task_relation_locks" (
+    "workspace_id" "uuid" NOT NULL
+);
+
+
+--
+-- Name: time_task_relations; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE "public"."time_task_relations" (
+    "id" "uuid" DEFAULT "gen_random_uuid"() NOT NULL,
+    "workspace_id" "uuid" NOT NULL,
+    "task_id" "uuid" NOT NULL,
+    "related_task_id" "uuid" NOT NULL,
+    "type" "text" NOT NULL,
+    "created_at" timestamp with time zone DEFAULT "now"() NOT NULL,
+    "updated_at" timestamp with time zone DEFAULT "now"() NOT NULL,
+    "created_by" "uuid",
+    "updated_by" "uuid",
+    CONSTRAINT "time_task_relations_check" CHECK (("task_id" <> "related_task_id")),
+    CONSTRAINT "time_task_relations_check1" CHECK ((("type" <> 'related'::"text") OR ("task_id" < "related_task_id"))),
+    CONSTRAINT "time_task_relations_type_check" CHECK (("type" = ANY (ARRAY['blocks'::"text", 'related'::"text", 'duplicate'::"text"])))
 );
 
 
@@ -2316,6 +2457,22 @@ ALTER TABLE ONLY "public"."time_event_types"
 
 
 --
+-- Name: time_labels time_labels_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_labels"
+    ADD CONSTRAINT "time_labels_pkey" PRIMARY KEY ("id");
+
+
+--
+-- Name: time_labels time_labels_workspace_id_id_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_labels"
+    ADD CONSTRAINT "time_labels_workspace_id_id_key" UNIQUE ("workspace_id", "id");
+
+
+--
 -- Name: time_member_settings time_member_settings_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -2428,11 +2585,51 @@ ALTER TABLE ONLY "public"."time_strategy_settings"
 
 
 --
+-- Name: time_task_activity_contexts time_task_activity_contexts_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_task_activity_contexts"
+    ADD CONSTRAINT "time_task_activity_contexts_pkey" PRIMARY KEY ("task_id");
+
+
+--
+-- Name: time_task_completion_entries time_task_completion_entries_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_task_completion_entries"
+    ADD CONSTRAINT "time_task_completion_entries_pkey" PRIMARY KEY ("completion_id", "task_id");
+
+
+--
+-- Name: time_task_completions time_task_completions_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_task_completions"
+    ADD CONSTRAINT "time_task_completions_pkey" PRIMARY KEY ("id");
+
+
+--
+-- Name: time_task_completions time_task_completions_undo_group_id_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_task_completions"
+    ADD CONSTRAINT "time_task_completions_undo_group_id_key" UNIQUE ("undo_group_id");
+
+
+--
 -- Name: time_task_create_requests time_task_create_requests_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
 ALTER TABLE ONLY "public"."time_task_create_requests"
     ADD CONSTRAINT "time_task_create_requests_pkey" PRIMARY KEY ("workspace_id", "creator_member_id", "request_id");
+
+
+--
+-- Name: time_task_duplicate_resets time_task_duplicate_resets_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_task_duplicate_resets"
+    ADD CONSTRAINT "time_task_duplicate_resets_pkey" PRIMARY KEY ("task_id");
 
 
 --
@@ -2449,6 +2646,54 @@ ALTER TABLE ONLY "public"."time_task_identifiers"
 
 ALTER TABLE ONLY "public"."time_task_identifiers"
     ADD CONSTRAINT "time_task_identifiers_workspace_id_identifier_key" UNIQUE ("workspace_id", "identifier");
+
+
+--
+-- Name: time_task_label_detachments time_task_label_detachments_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_task_label_detachments"
+    ADD CONSTRAINT "time_task_label_detachments_pkey" PRIMARY KEY ("task_id");
+
+
+--
+-- Name: time_task_labels time_task_labels_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_task_labels"
+    ADD CONSTRAINT "time_task_labels_pkey" PRIMARY KEY ("task_id", "label_id");
+
+
+--
+-- Name: time_task_labels time_task_labels_task_id_parent_label_id_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_task_labels"
+    ADD CONSTRAINT "time_task_labels_task_id_parent_label_id_key" UNIQUE ("task_id", "parent_label_id");
+
+
+--
+-- Name: time_task_relation_locks time_task_relation_locks_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_task_relation_locks"
+    ADD CONSTRAINT "time_task_relation_locks_pkey" PRIMARY KEY ("workspace_id");
+
+
+--
+-- Name: time_task_relations time_task_relations_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_task_relations"
+    ADD CONSTRAINT "time_task_relations_pkey" PRIMARY KEY ("id");
+
+
+--
+-- Name: time_task_relations time_task_relations_task_id_related_task_id_type_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_task_relations"
+    ADD CONSTRAINT "time_task_relations_task_id_related_task_id_type_key" UNIQUE ("task_id", "related_task_id", "type");
 
 
 --
@@ -3630,6 +3875,20 @@ CREATE INDEX "time_entity_feed" ON "public"."time_activity" USING "btree" ("enti
 
 
 --
+-- Name: time_labels_parent; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX "time_labels_parent" ON "public"."time_labels" USING "btree" ("parent_label_id");
+
+
+--
+-- Name: time_labels_scope_name; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX "time_labels_scope_name" ON "public"."time_labels" USING "btree" ("workspace_id", "team_id", "parent_label_id", "lower"("btrim"("name"))) NULLS NOT DISTINCT;
+
+
+--
 -- Name: time_members_by_user; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -3686,6 +3945,13 @@ CREATE INDEX "time_projects_visible_order" ON "public"."time_projects" USING "bt
 
 
 --
+-- Name: time_task_completion_entries_by_task; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX "time_task_completion_entries_by_task" ON "public"."time_task_completion_entries" USING "btree" ("task_id");
+
+
+--
 -- Name: time_task_identifiers_by_task; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -3693,10 +3959,31 @@ CREATE INDEX "time_task_identifiers_by_task" ON "public"."time_task_identifiers"
 
 
 --
+-- Name: time_task_labels_by_label; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX "time_task_labels_by_label" ON "public"."time_task_labels" USING "btree" ("label_id");
+
+
+--
 -- Name: time_task_one_current_identifier; Type: INDEX; Schema: public; Owner: -
 --
 
 CREATE UNIQUE INDEX "time_task_one_current_identifier" ON "public"."time_task_identifiers" USING "btree" ("task_id") WHERE "is_current";
+
+
+--
+-- Name: time_task_one_duplicate; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX "time_task_one_duplicate" ON "public"."time_task_relations" USING "btree" ("task_id") WHERE ("type" = 'duplicate'::"text");
+
+
+--
+-- Name: time_task_relations_incoming; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX "time_task_relations_incoming" ON "public"."time_task_relations" USING "btree" ("related_task_id", "type");
 
 
 --
@@ -3839,6 +4126,18 @@ CREATE INDEX "time_workspace_feed" ON "public"."time_activity" USING "btree" ("w
 -- Name: time_activity time_guard_activity; Type: TRIGGER; Schema: public; Owner: -
 --
 --
+-- Name: time_labels time_label_assignments; Type: TRIGGER; Schema: public; Owner: -
+--
+--
+-- Name: time_labels time_label_prepare; Type: TRIGGER; Schema: public; Owner: -
+--
+--
+-- Name: time_labels time_label_publish; Type: TRIGGER; Schema: public; Owner: -
+--
+--
+-- Name: time_labels time_label_remove_assignments; Type: TRIGGER; Schema: public; Owner: -
+--
+--
 -- Name: time_members time_member_recheck_project_leads; Type: TRIGGER; Schema: public; Owner: -
 --
 --
@@ -3872,6 +4171,18 @@ CREATE INDEX "time_workspace_feed" ON "public"."time_activity" USING "btree" ("w
 -- Name: time_member_settings time_settings_revision; Type: TRIGGER; Schema: public; Owner: -
 --
 --
+-- Name: time_tasks time_task_auto_complete_parent; Type: TRIGGER; Schema: public; Owner: -
+--
+--
+-- Name: time_tasks time_task_family_require_choice; Type: TRIGGER; Schema: public; Owner: -
+--
+--
+-- Name: time_task_labels time_task_label_prepare; Type: TRIGGER; Schema: public; Owner: -
+--
+--
+-- Name: time_tasks time_task_links_prepare_state; Type: TRIGGER; Schema: public; Owner: -
+--
+--
 -- Name: time_tasks time_task_prepare_workflow; Type: TRIGGER; Schema: public; Owner: -
 --
 --
@@ -3879,6 +4190,18 @@ CREATE INDEX "time_workspace_feed" ON "public"."time_activity" USING "btree" ("w
 --
 --
 -- Name: time_tasks time_task_register_identifier; Type: TRIGGER; Schema: public; Owner: -
+--
+--
+-- Name: time_task_relations time_task_relation_duplicate; Type: TRIGGER; Schema: public; Owner: -
+--
+--
+-- Name: time_task_relations time_task_relation_prepare; Type: TRIGGER; Schema: public; Owner: -
+--
+--
+-- Name: time_tasks time_task_remove_old_team_labels; Type: TRIGGER; Schema: public; Owner: -
+--
+--
+-- Name: time_tasks time_task_restore_completion_dates; Type: TRIGGER; Schema: public; Owner: -
 --
 --
 -- Name: time_tasks time_task_tree_insert; Type: TRIGGER; Schema: public; Owner: -
@@ -3896,6 +4219,9 @@ CREATE CONSTRAINT TRIGGER "time_task_tree_update" AFTER UPDATE ON "public"."time
 
 --
 -- Name: time_tasks time_task_validate_fields; Type: TRIGGER; Schema: public; Owner: -
+--
+--
+-- Name: time_teams time_team_check_subtask_depth; Type: TRIGGER; Schema: public; Owner: -
 --
 --
 -- Name: time_team_members time_team_member_revision; Type: TRIGGER; Schema: public; Owner: -
@@ -4860,6 +5186,46 @@ ALTER TABLE ONLY "public"."time_directions"
 
 
 --
+-- Name: time_labels time_labels_workspace_id_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_labels"
+    ADD CONSTRAINT "time_labels_workspace_id_created_by_fkey" FOREIGN KEY ("workspace_id", "created_by") REFERENCES "public"."time_members"("workspace_id", "id");
+
+
+--
+-- Name: time_labels time_labels_workspace_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_labels"
+    ADD CONSTRAINT "time_labels_workspace_id_fkey" FOREIGN KEY ("workspace_id") REFERENCES "public"."time_workspaces"("id") ON DELETE CASCADE;
+
+
+--
+-- Name: time_labels time_labels_workspace_id_parent_label_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_labels"
+    ADD CONSTRAINT "time_labels_workspace_id_parent_label_id_fkey" FOREIGN KEY ("workspace_id", "parent_label_id") REFERENCES "public"."time_labels"("workspace_id", "id") ON DELETE CASCADE;
+
+
+--
+-- Name: time_labels time_labels_workspace_id_team_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_labels"
+    ADD CONSTRAINT "time_labels_workspace_id_team_id_fkey" FOREIGN KEY ("workspace_id", "team_id") REFERENCES "public"."time_teams"("workspace_id", "id");
+
+
+--
+-- Name: time_labels time_labels_workspace_id_updated_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_labels"
+    ADD CONSTRAINT "time_labels_workspace_id_updated_by_fkey" FOREIGN KEY ("workspace_id", "updated_by") REFERENCES "public"."time_members"("workspace_id", "id");
+
+
+--
 -- Name: time_member_settings time_member_settings_workspace_id_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -5036,6 +5402,38 @@ ALTER TABLE ONLY "public"."time_strategy_settings"
 
 
 --
+-- Name: time_task_completion_entries time_task_completion_entries_completion_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_task_completion_entries"
+    ADD CONSTRAINT "time_task_completion_entries_completion_id_fkey" FOREIGN KEY ("completion_id") REFERENCES "public"."time_task_completions"("id") ON DELETE CASCADE;
+
+
+--
+-- Name: time_task_completions time_task_completions_workspace_id_actor_member_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_task_completions"
+    ADD CONSTRAINT "time_task_completions_workspace_id_actor_member_id_fkey" FOREIGN KEY ("workspace_id", "actor_member_id") REFERENCES "public"."time_members"("workspace_id", "id");
+
+
+--
+-- Name: time_task_completions time_task_completions_workspace_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_task_completions"
+    ADD CONSTRAINT "time_task_completions_workspace_id_fkey" FOREIGN KEY ("workspace_id") REFERENCES "public"."time_workspaces"("id") ON DELETE CASCADE;
+
+
+--
+-- Name: time_task_completions time_task_completions_workspace_id_team_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_task_completions"
+    ADD CONSTRAINT "time_task_completions_workspace_id_team_id_fkey" FOREIGN KEY ("workspace_id", "team_id") REFERENCES "public"."time_teams"("workspace_id", "id");
+
+
+--
 -- Name: time_task_create_requests time_task_create_requests_workspace_id_creator_member_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -5065,6 +5463,70 @@ ALTER TABLE ONLY "public"."time_task_identifiers"
 
 ALTER TABLE ONLY "public"."time_task_identifiers"
     ADD CONSTRAINT "time_task_identifiers_workspace_id_team_id_fkey" FOREIGN KEY ("workspace_id", "team_id") REFERENCES "public"."time_teams"("workspace_id", "id");
+
+
+--
+-- Name: time_task_labels time_task_labels_workspace_id_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_task_labels"
+    ADD CONSTRAINT "time_task_labels_workspace_id_created_by_fkey" FOREIGN KEY ("workspace_id", "created_by") REFERENCES "public"."time_members"("workspace_id", "id");
+
+
+--
+-- Name: time_task_labels time_task_labels_workspace_id_label_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_task_labels"
+    ADD CONSTRAINT "time_task_labels_workspace_id_label_id_fkey" FOREIGN KEY ("workspace_id", "label_id") REFERENCES "public"."time_labels"("workspace_id", "id") ON DELETE CASCADE;
+
+
+--
+-- Name: time_task_labels time_task_labels_workspace_id_task_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_task_labels"
+    ADD CONSTRAINT "time_task_labels_workspace_id_task_id_fkey" FOREIGN KEY ("workspace_id", "task_id") REFERENCES "public"."time_tasks"("workspace_id", "id") ON DELETE CASCADE;
+
+
+--
+-- Name: time_task_relation_locks time_task_relation_locks_workspace_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_task_relation_locks"
+    ADD CONSTRAINT "time_task_relation_locks_workspace_id_fkey" FOREIGN KEY ("workspace_id") REFERENCES "public"."time_workspaces"("id") ON DELETE CASCADE;
+
+
+--
+-- Name: time_task_relations time_task_relations_workspace_id_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_task_relations"
+    ADD CONSTRAINT "time_task_relations_workspace_id_created_by_fkey" FOREIGN KEY ("workspace_id", "created_by") REFERENCES "public"."time_members"("workspace_id", "id");
+
+
+--
+-- Name: time_task_relations time_task_relations_workspace_id_related_task_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_task_relations"
+    ADD CONSTRAINT "time_task_relations_workspace_id_related_task_id_fkey" FOREIGN KEY ("workspace_id", "related_task_id") REFERENCES "public"."time_tasks"("workspace_id", "id") ON DELETE CASCADE;
+
+
+--
+-- Name: time_task_relations time_task_relations_workspace_id_task_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_task_relations"
+    ADD CONSTRAINT "time_task_relations_workspace_id_task_id_fkey" FOREIGN KEY ("workspace_id", "task_id") REFERENCES "public"."time_tasks"("workspace_id", "id") ON DELETE CASCADE;
+
+
+--
+-- Name: time_task_relations time_task_relations_workspace_id_updated_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_task_relations"
+    ADD CONSTRAINT "time_task_relations_workspace_id_updated_by_fkey" FOREIGN KEY ("workspace_id", "updated_by") REFERENCES "public"."time_members"("workspace_id", "id");
 
 
 --
