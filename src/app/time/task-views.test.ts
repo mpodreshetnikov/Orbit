@@ -309,6 +309,9 @@ describe("Time task view helpers", () => {
     expect(taskDepth(grandchild, byId)).toBe(2);
     expect(taskDepth(orphan, byId)).toBe(1);
     expect(taskDepth(cycleA, byId)).toBe(8);
+    expect([...children.keys()].sort()).toEqual(
+      [root.id, child.id, "missing", cycleA.id, cycleB.id].sort(),
+    );
     expect(children.get(root.id)?.map((item) => item.id)).toEqual([child.id]);
     expect(children.get(child.id)?.map((item) => item.id)).toEqual([grandchild.id]);
     expect(children.get("missing")?.map((item) => item.id)).toEqual([orphan.id]);
@@ -316,9 +319,7 @@ describe("Time task view helpers", () => {
       child.id,
       grandchild.id,
     ]);
-    expect(taskDescendants(cycleA.id, children).map((item) => item.id)).toEqual([
-      cycleB.id,
-    ]);
+    expect(taskDescendants(cycleA.id, children).map((item) => item.id)).toEqual([cycleB.id]);
   });
 
   it("orders within groups by each supported sort and keeps state group order", () => {

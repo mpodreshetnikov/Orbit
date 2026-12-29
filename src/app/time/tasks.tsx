@@ -570,13 +570,13 @@ export function TimeTasks({
     const label = state ? stateName(state) : t("unknownStatus");
     const StatusIcon = closed ? CheckCircle2 : Circle;
     const family = features ? familyStatus(task.id) : undefined;
-    const depth = features ? Math.min(taskDepth(task, taskById), 4) : 0;
+    const depth = features ? Math.min(taskDepth(task, taskById), 3) : 0;
     const assigned = features ? taskLabels(task.id) : [];
     return (
       <li
         key={task.id}
         className="flex min-w-0 items-center gap-1 border-b p-1 last:border-b-0 sm:gap-2 sm:px-2"
-        style={depth > 0 ? { paddingInlineStart: depth * 8 + 4 } : undefined}
+        style={depth > 0 ? { marginInlineStart: depth * 20 } : undefined}
       >
         <Button
           type="button"
@@ -617,7 +617,7 @@ export function TimeTasks({
               </span>
             )}
             {!closed && blockersByTask.has(task.id) && (
-              <span className="text-destructive">{t("views.blocked")}</span>
+              <span className="text-destructive">{t("taskBlocked")}</span>
             )}
             {!projectFilter && <span className="break-words">{projectName(task.project_id)}</span>}
             {task.due_date && (
