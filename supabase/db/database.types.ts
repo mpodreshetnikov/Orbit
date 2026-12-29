@@ -3206,6 +3206,79 @@ export type Database = {
           },
         ]
       }
+      time_workflow_states: {
+        Row: {
+          color: string
+          created_at: string
+          created_by: string | null
+          id: string
+          is_duplicate_state: boolean
+          is_type_default: boolean
+          name: string
+          position: number
+          revision: number
+          team_id: string
+          type: string
+          updated_at: string
+          updated_by: string | null
+          workspace_id: string
+        }
+        Insert: {
+          color: string
+          created_at?: string
+          created_by?: string | null
+          id?: string
+          is_duplicate_state?: boolean
+          is_type_default?: boolean
+          name: string
+          position: number
+          revision?: number
+          team_id: string
+          type: string
+          updated_at?: string
+          updated_by?: string | null
+          workspace_id: string
+        }
+        Update: {
+          color?: string
+          created_at?: string
+          created_by?: string | null
+          id?: string
+          is_duplicate_state?: boolean
+          is_type_default?: boolean
+          name?: string
+          position?: number
+          revision?: number
+          team_id?: string
+          type?: string
+          updated_at?: string
+          updated_by?: string | null
+          workspace_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "time_workflow_states_workspace_id_created_by_fkey"
+            columns: ["workspace_id", "created_by"]
+            isOneToOne: false
+            referencedRelation: "time_members"
+            referencedColumns: ["workspace_id", "id"]
+          },
+          {
+            foreignKeyName: "time_workflow_states_workspace_id_team_id_fkey"
+            columns: ["workspace_id", "team_id"]
+            isOneToOne: false
+            referencedRelation: "time_teams"
+            referencedColumns: ["workspace_id", "id"]
+          },
+          {
+            foreignKeyName: "time_workflow_states_workspace_id_updated_by_fkey"
+            columns: ["workspace_id", "updated_by"]
+            isOneToOne: false
+            referencedRelation: "time_members"
+            referencedColumns: ["workspace_id", "id"]
+          },
+        ]
+      }
       time_workspaces: {
         Row: {
           auto_join_all_teams: boolean
@@ -3958,6 +4031,10 @@ export type Database = {
         }
         Returns: string
       }
+      time_bootstrap_family: {
+        Args: { p_owner_email?: string }
+        Returns: string
+      }
       time_can_manage_team: { Args: { p_team_id: string }; Returns: boolean }
       time_candidate: { Args: { p_email: string }; Returns: string }
       time_create_team: {
@@ -3991,6 +4068,10 @@ export type Database = {
       time_is_human_actor: { Args: never; Returns: boolean }
       time_is_member: { Args: { p_workspace_id: string }; Returns: boolean }
       time_is_team_member: { Args: { p_team_id: string }; Returns: boolean }
+      time_legacy_catalog_seed: {
+        Args: never
+        Returns: Record<string, unknown>
+      }
       time_list_addable_people: {
         Args: { p_workspace_id: string }
         Returns: {
@@ -4021,6 +4102,10 @@ export type Database = {
           display_name: string
           handle: string
         }[]
+      }
+      time_seed_workflow_states: {
+        Args: { p_team_id: string }
+        Returns: undefined
       }
       time_set_member_active: {
         Args: { p_active: boolean; p_member_id: string; p_workspace_id: string }

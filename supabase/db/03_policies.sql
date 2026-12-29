@@ -223,6 +223,10 @@ BEGIN;
 \i policies/time_access.sql
 COMMIT;
 
+BEGIN;
+\i policies/time_workflow_states.sql
+COMMIT;
+
 -- ============================================================================
 -- Notifications
 -- ============================================================================
