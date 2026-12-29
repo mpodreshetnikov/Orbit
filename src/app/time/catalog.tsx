@@ -227,7 +227,6 @@ export function TimeCatalog({
     completed: Boolean(g.completed_at),
     deletedAt: g.deleted_at,
   }));
-  const projectsById = new Map(projects.map((project) => [project.id, project]));
   const directionsById = new Map(directions.map((direction) => [direction.id, direction]));
   const activeProjects = projects.filter((project) => !project.deletedAt);
   const current = activeProjects.find((project) => project.id === projectId);

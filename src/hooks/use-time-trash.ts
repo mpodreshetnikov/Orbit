@@ -4,14 +4,13 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createClient } from "@/lib/supabase";
 import { authorization, useTimeUserId } from "@/hooks/use-time-workspace";
 import { catalogKey, tasksKey, timeWorkspaceQueries } from "@/hooks/time-query-keys";
-import type { Database } from "../../supabase/db/database.types";
+import type { Database } from "@/types/database";
 
 export const trashKey = "time-trash";
 const pageSize = 500;
 
 type ListedRow = Database["public"]["Functions"]["time_list_trash"]["Returns"][number];
-const trashKinds = ["project", "direction", "task", "goal"] as const;
-export type TrashKind = (typeof trashKinds)[number];
+export type TrashKind = "project" | "direction" | "task" | "goal";
 export type TrashRow = Pick<
   ListedRow,
   | "id"
