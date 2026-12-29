@@ -119,6 +119,54 @@ CREATE TABLE "public"."time_tasks" (
 
 
 --
+-- Name: time_activity; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE "public"."time_activity" (
+    "id" "uuid" DEFAULT "gen_random_uuid"() NOT NULL,
+    "seq" bigint NOT NULL,
+    "workspace_id" "uuid" NOT NULL,
+    "team_id" "uuid",
+    "occurred_at" timestamp with time zone DEFAULT "statement_timestamp"() NOT NULL,
+    "entity_type" "text" NOT NULL,
+    "entity_id" "uuid" NOT NULL,
+    "event_type" "text" NOT NULL,
+    "actor_kind" "text" NOT NULL,
+    "actor_member_id" "uuid",
+    "confirmed_by_member_id" "uuid",
+    "system_reason" "text",
+    "via" "text" NOT NULL,
+    "draft_id" "uuid",
+    "agent_session_id" "uuid",
+    "group_id" "uuid" DEFAULT "gen_random_uuid"() NOT NULL,
+    "group_kind" "text" DEFAULT 'single'::"text" NOT NULL,
+    "changes" "jsonb" DEFAULT '[]'::"jsonb" NOT NULL,
+    "context" "jsonb" DEFAULT '{}'::"jsonb" NOT NULL,
+    "revision_after" integer,
+    "quiet" boolean DEFAULT false NOT NULL,
+    "is_undo" boolean DEFAULT false NOT NULL,
+    "undo_of_id" "uuid",
+    "redacted_at" timestamp with time zone,
+    CONSTRAINT "time_activity_actor_kind_check" CHECK (("actor_kind" = ANY (ARRAY['human'::"text", 'agent'::"text", 'system'::"text"]))),
+    CONSTRAINT "time_activity_changes_check" CHECK (("jsonb_typeof"("changes") = 'array'::"text")),
+    CONSTRAINT "time_activity_check" CHECK ((("is_undo" = ("undo_of_id" IS NOT NULL)) AND ("is_undo" = ("group_kind" = 'undo'::"text")))),
+    CONSTRAINT "time_activity_check1" CHECK (
+CASE "actor_kind"
+    WHEN 'human'::"text" THEN (("actor_member_id" IS NOT NULL) AND ("confirmed_by_member_id" IS NULL) AND ("draft_id" IS NULL) AND ("agent_session_id" IS NULL) AND ("system_reason" IS NULL) AND ("via" = 'web'::"text"))
+    WHEN 'agent'::"text" THEN (("actor_member_id" IS NOT NULL) AND ("confirmed_by_member_id" IS NOT NULL) AND ("draft_id" IS NOT NULL) AND ("system_reason" IS NULL) AND ("via" = ANY (ARRAY['web'::"text", 'mcp'::"text"])))
+    WHEN 'system'::"text" THEN (("actor_member_id" IS NULL) AND ("confirmed_by_member_id" IS NULL) AND ("draft_id" IS NULL) AND ("agent_session_id" IS NULL) AND ("system_reason" IS NOT NULL) AND ("via" = ANY (ARRAY['system'::"text", 'calendar_sync'::"text", 'migration'::"text", 'allowlist_sync'::"text", 'db'::"text"])))
+    ELSE NULL::boolean
+END),
+    CONSTRAINT "time_activity_check2" CHECK ((("event_type" <> 'system.migrated'::"text") OR (("team_id" IS NOT NULL) AND ("team_id" = "entity_id") AND ("entity_type" = 'team'::"text") AND ("actor_kind" = 'system'::"text") AND ("via" = 'migration'::"text") AND ("system_reason" = 'migration'::"text") AND ("group_kind" = 'system_run'::"text") AND ("context" = '{}'::"jsonb") AND ("changes" = '[]'::"jsonb")))),
+    CONSTRAINT "time_activity_context_check" CHECK (("jsonb_typeof"("context") = 'object'::"text")),
+    CONSTRAINT "time_activity_group_kind_check" CHECK (("group_kind" = ANY (ARRAY['single'::"text", 'bulk'::"text", 'cascade'::"text", 'draft_apply'::"text", 'system_run'::"text", 'undo'::"text"]))),
+    CONSTRAINT "time_activity_revision_after_check" CHECK (("revision_after" > 0)),
+    CONSTRAINT "time_activity_system_reason_check" CHECK (("btrim"("system_reason") <> ''::"text")),
+    CONSTRAINT "time_activity_via_check" CHECK (("via" = ANY (ARRAY['web'::"text", 'mcp'::"text", 'system'::"text", 'calendar_sync'::"text", 'migration'::"text", 'allowlist_sync'::"text", 'db'::"text"])))
+);
+
+
+--
 -- Name: time_labels; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -1105,54 +1153,6 @@ CREATE TABLE "public"."record_observations" (
 
 
 --
--- Name: time_activity; Type: TABLE; Schema: public; Owner: -
---
-
-CREATE TABLE "public"."time_activity" (
-    "id" "uuid" DEFAULT "gen_random_uuid"() NOT NULL,
-    "seq" bigint NOT NULL,
-    "workspace_id" "uuid" NOT NULL,
-    "team_id" "uuid",
-    "occurred_at" timestamp with time zone DEFAULT "statement_timestamp"() NOT NULL,
-    "entity_type" "text" NOT NULL,
-    "entity_id" "uuid" NOT NULL,
-    "event_type" "text" NOT NULL,
-    "actor_kind" "text" NOT NULL,
-    "actor_member_id" "uuid",
-    "confirmed_by_member_id" "uuid",
-    "system_reason" "text",
-    "via" "text" NOT NULL,
-    "draft_id" "uuid",
-    "agent_session_id" "uuid",
-    "group_id" "uuid" DEFAULT "gen_random_uuid"() NOT NULL,
-    "group_kind" "text" DEFAULT 'single'::"text" NOT NULL,
-    "changes" "jsonb" DEFAULT '[]'::"jsonb" NOT NULL,
-    "context" "jsonb" DEFAULT '{}'::"jsonb" NOT NULL,
-    "revision_after" integer,
-    "quiet" boolean DEFAULT false NOT NULL,
-    "is_undo" boolean DEFAULT false NOT NULL,
-    "undo_of_id" "uuid",
-    "redacted_at" timestamp with time zone,
-    CONSTRAINT "time_activity_actor_kind_check" CHECK (("actor_kind" = ANY (ARRAY['human'::"text", 'agent'::"text", 'system'::"text"]))),
-    CONSTRAINT "time_activity_changes_check" CHECK (("jsonb_typeof"("changes") = 'array'::"text")),
-    CONSTRAINT "time_activity_check" CHECK ((("is_undo" = ("undo_of_id" IS NOT NULL)) AND ("is_undo" = ("group_kind" = 'undo'::"text")))),
-    CONSTRAINT "time_activity_check1" CHECK (
-CASE "actor_kind"
-    WHEN 'human'::"text" THEN (("actor_member_id" IS NOT NULL) AND ("confirmed_by_member_id" IS NULL) AND ("draft_id" IS NULL) AND ("agent_session_id" IS NULL) AND ("system_reason" IS NULL) AND ("via" = 'web'::"text"))
-    WHEN 'agent'::"text" THEN (("actor_member_id" IS NOT NULL) AND ("confirmed_by_member_id" IS NOT NULL) AND ("draft_id" IS NOT NULL) AND ("system_reason" IS NULL) AND ("via" = ANY (ARRAY['web'::"text", 'mcp'::"text"])))
-    WHEN 'system'::"text" THEN (("actor_member_id" IS NULL) AND ("confirmed_by_member_id" IS NULL) AND ("draft_id" IS NULL) AND ("agent_session_id" IS NULL) AND ("system_reason" IS NOT NULL) AND ("via" = ANY (ARRAY['system'::"text", 'calendar_sync'::"text", 'migration'::"text", 'allowlist_sync'::"text", 'db'::"text"])))
-    ELSE NULL::boolean
-END),
-    CONSTRAINT "time_activity_check2" CHECK ((("event_type" <> 'system.migrated'::"text") OR (("team_id" IS NOT NULL) AND ("team_id" = "entity_id") AND ("entity_type" = 'team'::"text") AND ("actor_kind" = 'system'::"text") AND ("via" = 'migration'::"text") AND ("system_reason" = 'migration'::"text") AND ("group_kind" = 'system_run'::"text") AND ("context" = '{}'::"jsonb") AND ("changes" = '[]'::"jsonb")))),
-    CONSTRAINT "time_activity_context_check" CHECK (("jsonb_typeof"("context") = 'object'::"text")),
-    CONSTRAINT "time_activity_group_kind_check" CHECK (("group_kind" = ANY (ARRAY['single'::"text", 'bulk'::"text", 'cascade'::"text", 'draft_apply'::"text", 'system_run'::"text", 'undo'::"text"]))),
-    CONSTRAINT "time_activity_revision_after_check" CHECK (("revision_after" > 0)),
-    CONSTRAINT "time_activity_system_reason_check" CHECK (("btrim"("system_reason") <> ''::"text")),
-    CONSTRAINT "time_activity_via_check" CHECK (("via" = ANY (ARRAY['web'::"text", 'mcp'::"text", 'system'::"text", 'calendar_sync'::"text", 'migration'::"text", 'allowlist_sync'::"text", 'db'::"text"])))
-);
-
-
---
 -- Name: time_activity_outbox; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -1477,7 +1477,7 @@ CREATE TABLE "public"."time_task_activity_contexts" (
     "group_kind" "text" NOT NULL,
     "undo_of_id" "uuid",
     CONSTRAINT "time_task_activity_contexts_check" CHECK ((("group_kind" = 'undo'::"text") = ("undo_of_id" IS NOT NULL))),
-    CONSTRAINT "time_task_activity_contexts_group_kind_check" CHECK (("group_kind" = ANY (ARRAY['single'::"text", 'bulk'::"text", 'undo'::"text"])))
+    CONSTRAINT "time_task_activity_contexts_group_kind_check" CHECK (("group_kind" = ANY (ARRAY['single'::"text", 'bulk'::"text", 'cascade'::"text", 'undo'::"text"])))
 );
 
 
@@ -4345,7 +4345,7 @@ CREATE CONSTRAINT TRIGGER "time_task_tree_insert" AFTER INSERT ON "public"."time
 -- Name: time_tasks time_task_tree_update; Type: TRIGGER; Schema: public; Owner: -
 --
 
-CREATE CONSTRAINT TRIGGER "time_task_tree_update" AFTER UPDATE ON "public"."time_tasks" DEFERRABLE INITIALLY IMMEDIATE FOR EACH ROW WHEN ((("old"."parent_task_id" IS DISTINCT FROM "new"."parent_task_id") OR ("old"."team_id" <> "new"."team_id") OR ("old"."project_id" IS DISTINCT FROM "new"."project_id") OR ("old"."direction_id" IS DISTINCT FROM "new"."direction_id"))) EXECUTE FUNCTION "public"."time_check_task_tree"();
+CREATE CONSTRAINT TRIGGER "time_task_tree_update" AFTER UPDATE ON "public"."time_tasks" DEFERRABLE INITIALLY IMMEDIATE FOR EACH ROW WHEN ((("old"."parent_task_id" IS DISTINCT FROM "new"."parent_task_id") OR ("old"."team_id" <> "new"."team_id") OR ("old"."project_id" IS DISTINCT FROM "new"."project_id") OR ("old"."direction_id" IS DISTINCT FROM "new"."direction_id") OR (("old"."deleted_at" IS NOT NULL) AND ("new"."deleted_at" IS NULL)))) EXECUTE FUNCTION "public"."time_check_task_tree"();
 
 
 --

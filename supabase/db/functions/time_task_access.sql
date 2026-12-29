@@ -2,7 +2,12 @@ CREATE OR REPLACE FUNCTION public.time_can_read_task(p_task_id uuid)
 RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $$
   SELECT EXISTS (
     SELECT FROM public.time_tasks t WHERE t.id = p_task_id AND public.time_is_team_member(t.team_id)
-      AND (t.deleted_at IS NULL OR NOT public.time_is_human_actor() OR public.time_has_role(t.workspace_id, 'member'))
+      AND (t.deleted_at IS NULL OR NOT public.time_is_human_actor() OR public.time_has_role(t.workspace_id, 'member')
+        OR coalesce((
+          SELECT (a.actor_member_id = public.time_current_member(t.workspace_id)) IS TRUE FROM public.time_activity a
+          WHERE a.workspace_id=t.workspace_id AND a.entity_type='task' AND a.entity_id=t.id AND a.event_type='task.trashed'
+          ORDER BY a.seq DESC LIMIT 1
+        ),t.updated_by = public.time_current_member(t.workspace_id),false))
   );
 $$;
 

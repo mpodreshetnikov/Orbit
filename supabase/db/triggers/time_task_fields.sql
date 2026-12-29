@@ -47,8 +47,12 @@ BEGIN
   IF NOT FOUND THEN RETURN NULL; END IF;
   IF EXISTS (SELECT FROM public.time_tasks t
     WHERE (t.id = v_task.parent_task_id OR t.parent_task_id = v_task.id)
-      AND (t.workspace_id <> v_task.workspace_id OR t.team_id <> v_task.team_id
-        OR t.project_id IS DISTINCT FROM v_task.project_id OR t.direction_id IS DISTINCT FROM v_task.direction_id)
+      AND (t.workspace_id <> v_task.workspace_id OR t.team_id <> v_task.team_id OR (
+        -- A deleted child retains its old placement until its own restore
+        -- even when the parent is kept or restored to a different placement.
+        (CASE WHEN t.id = v_task.parent_task_id THEN v_task.deleted_at ELSE t.deleted_at END) IS NULL
+        AND (t.project_id IS DISTINCT FROM v_task.project_id OR t.direction_id IS DISTINCT FROM v_task.direction_id)
+      ))
   ) THEN
     RAISE check_violation USING MESSAGE = 'Subtasks must share the placement of the parent';
   END IF;
@@ -81,4 +85,5 @@ DROP TRIGGER IF EXISTS time_task_tree_update ON public.time_tasks;
 CREATE CONSTRAINT TRIGGER time_task_tree_update AFTER UPDATE ON public.time_tasks
   DEFERRABLE INITIALLY IMMEDIATE FOR EACH ROW WHEN (OLD.parent_task_id IS DISTINCT FROM NEW.parent_task_id
     OR OLD.team_id <> NEW.team_id OR OLD.project_id IS DISTINCT FROM NEW.project_id
-    OR OLD.direction_id IS DISTINCT FROM NEW.direction_id) EXECUTE FUNCTION public.time_check_task_tree();
+    OR OLD.direction_id IS DISTINCT FROM NEW.direction_id
+    OR (OLD.deleted_at IS NOT NULL AND NEW.deleted_at IS NULL)) EXECUTE FUNCTION public.time_check_task_tree();

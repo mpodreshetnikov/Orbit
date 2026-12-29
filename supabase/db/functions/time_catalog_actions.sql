@@ -446,28 +446,8 @@ $$;
 CREATE OR REPLACE FUNCTION public.time_set_catalog_trash(
   p_workspace_id uuid, p_kind text, p_id uuid, p_expected_revision integer, p_restore boolean
 ) RETURNS void LANGUAGE plpgsql SET search_path = '' AS $$
-DECLARE
-  v_actor uuid := public.time_lock_actor(p_workspace_id, 'member');
-  v_item jsonb := public.time_catalog_item(p_workspace_id, p_kind, p_id, p_expected_revision, p_restore);
-  v_project_id uuid := (v_item->>'project_id')::uuid;
-  v_previous_batch timestamptz := (v_item->>'deleted_at')::timestamptz;
-  v_changed_at timestamptz := clock_timestamp();
-  v_deleted_at timestamptz := CASE WHEN NOT p_restore THEN v_changed_at END;
-  v_group record;
 BEGIN
-  IF p_restore AND p_kind <> 'project' THEN
-    PERFORM public.time_catalog_open_project(p_workspace_id, v_project_id, true);
-    IF p_kind = 'direction' THEN
-      PERFORM public.time_catalog_parent(p_workspace_id, v_project_id, (v_item->>'parent_id')::uuid, NULL, true);
-    END IF;
-  END IF;
-  FOR v_group IN SELECT item_kind, array_agg(item_id) AS ids
-    FROM public.time_catalog_batch(p_workspace_id, p_kind, p_id, v_previous_batch, false) GROUP BY item_kind
-  LOOP
-    EXECUTE format('UPDATE %s SET deleted_at = $1, updated_by = $2, updated_at = $3, revision = revision + 1
-      WHERE workspace_id = $4 AND id = ANY($5)', public.time_catalog_table(v_group.item_kind))
-    USING v_deleted_at, v_actor, v_changed_at, p_workspace_id, v_group.ids;
-  END LOOP;
+  PERFORM public.time_apply_catalog_trash(p_workspace_id,p_kind,p_id,p_expected_revision,p_restore,true,false);
 END;
 $$;
 
@@ -493,11 +473,21 @@ DECLARE
   v_group_id uuid := gen_random_uuid();
   v_target record;
   v_title text;
+  v_identifier text;
+  v_number text;
   v_task_team_id uuid;
 BEGIN
   PERFORM public.time_lock_actor(p_workspace_id, 'admin');
   v_item := public.time_catalog_item(p_workspace_id, p_kind, p_id, p_expected_revision, true);
   v_project_id := CASE WHEN p_kind = 'project' THEN p_id ELSE (v_item->>'project_id')::uuid END;
+  IF EXISTS (
+    SELECT item_kind,item_id FROM public.time_catalog_batch(p_workspace_id,p_kind,p_id,NULL,true)
+    EXCEPT
+    SELECT item_kind,item_id FROM public.time_catalog_batch(
+      p_workspace_id,p_kind,p_id,(v_item->>'deleted_at')::timestamptz,false)
+  ) THEN
+    RAISE check_violation USING MESSAGE = 'Trash scope contains items outside this bundle';
+  END IF;
   SELECT lead_team_id INTO STRICT v_team_id FROM public.time_projects
     WHERE workspace_id = p_workspace_id AND id = v_project_id;
   IF NOT public.time_is_team_member(v_team_id) THEN v_team_id := NULL; END IF;
@@ -506,16 +496,22 @@ BEGIN
   LOOP
     EXECUTE format($purge$
       DELETE FROM %s AS item WHERE workspace_id = $1 AND id = $2 AND deleted_at IS NOT NULL
-      RETURNING coalesce(to_jsonb(item)->>'title', to_jsonb(item)->>'name'), (to_jsonb(item)->>'team_id')::uuid
+      RETURNING coalesce(to_jsonb(item)->>'title', to_jsonb(item)->>'name'),
+        (to_jsonb(item)->>'team_id')::uuid, to_jsonb(item)->>'number'
     $purge$, public.time_catalog_table(v_target.item_kind))
-    INTO v_title, v_task_team_id USING p_workspace_id, v_target.item_id;
+    INTO v_title, v_task_team_id, v_number USING p_workspace_id, v_target.item_id;
     IF v_title IS NULL THEN
       RAISE check_violation USING MESSAGE = 'Move all catalog items to the trash before purging';
     END IF;
+    v_identifier := CASE v_target.item_kind
+      WHEN 'project' THEN 'PRJ-' || v_number
+      WHEN 'task' THEN (SELECT key FROM public.time_teams WHERE id = v_task_team_id) || '-' || v_number
+      ELSE v_target.item_id::text END;
     PERFORM public.time_append_activity(p_workspace_id,
       CASE WHEN v_target.item_kind = 'task' THEN v_task_team_id ELSE v_team_id END,
       v_target.item_kind || '.purged', v_target.item_id,
-      p_context => jsonb_build_object('title', v_title), p_group_id => v_group_id,
+      p_context => jsonb_build_object('title', v_title, 'identifier', coalesce(v_identifier,v_target.item_id::text)),
+      p_group_id => v_group_id,
       p_group_kind => CASE WHEN p_kind = 'goal' THEN 'single' ELSE 'cascade' END);
   END LOOP;
 END;

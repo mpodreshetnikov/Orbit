@@ -5507,6 +5507,18 @@ export type Database = {
         }
         Returns: string
       }
+      time_apply_catalog_trash: {
+        Args: {
+          p_bundle: boolean
+          p_expected_revision: number
+          p_id: string
+          p_keep_tasks: boolean
+          p_kind: string
+          p_restore: boolean
+          p_workspace_id: string
+        }
+        Returns: undefined
+      }
       time_apply_task_batch_item: {
         Args: {
           p_action: Json
@@ -5539,6 +5551,10 @@ export type Database = {
         Returns: boolean
       }
       time_can_manage_team: { Args: { p_team_id: string }; Returns: boolean }
+      time_can_read_deleted_catalog: {
+        Args: { p_id: string; p_kind: string }
+        Returns: boolean
+      }
       time_can_read_label: { Args: { p_label_id: string }; Returns: boolean }
       time_can_read_live_task: { Args: { p_task_id: string }; Returns: boolean }
       time_can_read_project: {
@@ -5815,6 +5831,46 @@ export type Database = {
       time_is_human_actor: { Args: never; Returns: boolean }
       time_is_member: { Args: { p_workspace_id: string }; Returns: boolean }
       time_is_team_member: { Args: { p_team_id: string }; Returns: boolean }
+      time_kept_trash_moves: {
+        Args: {
+          p_group_id: string
+          p_id: string
+          p_kind: string
+          p_workspace_id: string
+        }
+        Returns: {
+          actor_kind: string
+          actor_member_id: string | null
+          agent_session_id: string | null
+          changes: Json
+          confirmed_by_member_id: string | null
+          context: Json
+          draft_id: string | null
+          entity_id: string
+          entity_type: string
+          event_type: string
+          group_id: string
+          group_kind: string
+          id: string
+          is_undo: boolean
+          occurred_at: string
+          quiet: boolean
+          redacted_at: string | null
+          revision_after: number | null
+          seq: number
+          system_reason: string | null
+          team_id: string | null
+          undo_of_id: string | null
+          via: string
+          workspace_id: string
+        }[]
+        SetofOptions: {
+          from: "*"
+          to: "time_activity"
+          isOneToOne: false
+          isSetofReturn: true
+        }
+      }
       time_label_for_update: {
         Args: {
           p_expected_revision: number
@@ -5867,6 +5923,34 @@ export type Database = {
           status: string
         }[]
       }
+      time_list_trash: {
+        Args: { p_workspace_id: string }
+        Returns: {
+          actor_id: string
+          actor_kind: string
+          actor_name: string
+          blocker_kind: string
+          blocker_title: string
+          bundle_id: string
+          bundle_kind: string
+          can_purge: boolean
+          can_restore: boolean
+          confirmed_by_name: string
+          deleted_at: string
+          direction_title: string
+          group_id: string
+          id: string
+          identifier: string
+          kept_count: number
+          kind: string
+          parent_title: string
+          project_title: string
+          purge_count: number
+          revision: number
+          team_id: string
+          title: string
+        }[]
+      }
       time_lock_actor: {
         Args: { p_min_role: string; p_workspace_id: string }
         Returns: string
@@ -5893,6 +5977,15 @@ export type Database = {
           handle: string
         }[]
       }
+      time_preview_catalog_trash: {
+        Args: {
+          p_expected_revision: number
+          p_id: string
+          p_kind: string
+          p_workspace_id: string
+        }
+        Returns: Json
+      }
       time_project_lead_is_eligible: {
         Args: {
           p_member_id: string
@@ -5918,6 +6011,16 @@ export type Database = {
         Args: {
           p_expected_revision: number
           p_task_id: string
+          p_workspace_id: string
+        }
+        Returns: undefined
+      }
+      time_purge_trash_item: {
+        Args: {
+          p_confirm_count: number
+          p_expected_revision: number
+          p_id: string
+          p_kind: string
           p_workspace_id: string
         }
         Returns: undefined
@@ -6044,6 +6147,16 @@ export type Database = {
         Args: {
           p_expected_revision: number
           p_task_id: string
+          p_workspace_id: string
+        }
+        Returns: undefined
+      }
+      time_restore_trash_item: {
+        Args: {
+          p_expected_revision: number
+          p_id: string
+          p_kind: string
+          p_mode: string
           p_workspace_id: string
         }
         Returns: undefined
@@ -6262,6 +6375,30 @@ export type Database = {
           p_workspace_id: string
         }
         Returns: undefined
+      }
+      time_trash_catalog_with_options: {
+        Args: {
+          p_expected_revision: number
+          p_id: string
+          p_keep_tasks: boolean
+          p_kind: string
+          p_workspace_id: string
+        }
+        Returns: undefined
+      }
+      time_trash_scope: {
+        Args: {
+          p_deleted_at: string
+          p_id: string
+          p_include_all: boolean
+          p_kind: string
+          p_workspace_id: string
+        }
+        Returns: {
+          depth: number
+          id: string
+          kind: string
+        }[]
       }
       time_trash_task: {
         Args: {

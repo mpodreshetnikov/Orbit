@@ -15,12 +15,21 @@ GRANT SELECT (id, workspace_id, project_id, title, week_start, completed_at, sor
 
 DROP POLICY IF EXISTS time_projects_read ON public.time_projects;
 CREATE POLICY time_projects_read ON public.time_projects FOR SELECT TO authenticated
-  USING ((SELECT public.time_can_read_project(id)));
+  USING ((SELECT public.time_can_read_project(id)) AND (
+    deleted_at IS NULL OR (SELECT NOT public.time_is_human_actor())
+    OR (SELECT public.time_has_role(workspace_id,'member'))
+    OR (SELECT public.time_can_read_deleted_catalog('project',id))));
 
 DROP POLICY IF EXISTS time_directions_read ON public.time_directions;
 CREATE POLICY time_directions_read ON public.time_directions FOR SELECT TO authenticated
-  USING ((SELECT public.time_can_read_project(project_id)));
+  USING ((SELECT public.time_can_read_project(project_id)) AND (
+    deleted_at IS NULL OR (SELECT NOT public.time_is_human_actor())
+    OR (SELECT public.time_has_role(workspace_id,'member'))
+    OR (SELECT public.time_can_read_deleted_catalog('direction',id))));
 
 DROP POLICY IF EXISTS time_weekly_goals_read ON public.time_weekly_goals;
 CREATE POLICY time_weekly_goals_read ON public.time_weekly_goals FOR SELECT TO authenticated
-  USING ((SELECT public.time_can_read_project(project_id)));
+  USING ((SELECT public.time_can_read_project(project_id)) AND (
+    deleted_at IS NULL OR (SELECT NOT public.time_is_human_actor())
+    OR (SELECT public.time_has_role(workspace_id,'member'))
+    OR (SELECT public.time_can_read_deleted_catalog('goal',id))));

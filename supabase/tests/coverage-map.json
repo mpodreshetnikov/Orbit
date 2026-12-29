@@ -174,16 +174,24 @@
     "supabase/db/functions/time_membership.sql": [
       "supabase/tests/functions/time_membership_test.sql"
     ],
-    "supabase/db/functions/time_teams.sql": ["supabase/tests/functions/time_membership_test.sql"],
+    "supabase/db/functions/time_teams.sql": [
+      "supabase/tests/functions/time_membership_test.sql",
+      "supabase/tests/functions/time_task_batches_test.sql"
+    ],
     "supabase/db/functions/time_bootstrap_family.sql": [
       "supabase/tests/functions/time_bootstrap_family_test.sql",
       "supabase/tests/functions/time_bootstrap_family_fallback_test.sql"
     ],
     "supabase/db/functions/time_activity.sql": ["supabase/tests/functions/time_activity_test.sql"],
     "supabase/db/functions/time_task_access.sql": [
-      "supabase/tests/policies/time_task_access_test.sql"
+      "supabase/tests/policies/time_task_access_test.sql",
+      "supabase/tests/functions/time_trash_test.sql"
     ],
-    "supabase/db/functions/time_task_actions.sql": ["supabase/tests/functions/time_tasks_test.sql"],
+    "supabase/db/functions/time_task_actions.sql": [
+      "supabase/tests/functions/time_tasks_test.sql",
+      "supabase/tests/functions/time_task_batches_test.sql",
+      "supabase/tests/functions/time_trash_test.sql"
+    ],
     "supabase/db/functions/time_task_links.sql": [
       "supabase/tests/functions/time_task_labels_relations_test.sql",
       "supabase/tests/policies/time_task_relation_activity_test.sql"
@@ -197,11 +205,13 @@
     "supabase/db/functions/time_workflow_states.sql": [
       "supabase/tests/functions/time_task_batches_test.sql"
     ],
+    "supabase/db/functions/time_trash.sql": ["supabase/tests/functions/time_trash_test.sql"],
     "supabase/db/functions/time_project_strategy.sql": [
       "supabase/tests/functions/time_project_strategy_test.sql"
     ],
     "supabase/db/functions/time_catalog_actions.sql": [
-      "supabase/tests/functions/time_catalog_test.sql"
+      "supabase/tests/functions/time_catalog_test.sql",
+      "supabase/tests/functions/time_trash_test.sql"
     ],
     "supabase/db/functions/time_catalog_access.sql": [
       "supabase/tests/policies/time_catalog_access_test.sql"
@@ -373,7 +383,8 @@
       "supabase/tests/functions/time_project_strategy_test.sql"
     ],
     "supabase/db/policies/time_catalog_access.sql": [
-      "supabase/tests/policies/time_catalog_access_test.sql"
+      "supabase/tests/policies/time_catalog_access_test.sql",
+      "supabase/tests/functions/time_trash_test.sql"
     ],
     "supabase/db/policies/user_preferences.sql": [
       "supabase/tests/policies/user_preferences_rls_test.sql"

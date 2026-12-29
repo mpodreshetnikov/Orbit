@@ -257,8 +257,18 @@ DECLARE
   v_after public.time_tasks := v_before;
   v_trashed_at timestamptz := CASE WHEN NOT p_restore THEN
     coalesce((public.time_task_batch_active(p_workspace_id)).created_at,clock_timestamp()) END;
-  v_relocated boolean := false;
+  v_group uuid;
+  v_context_ids uuid[];
 BEGIN
+  IF NOT EXISTS (SELECT FROM public.time_task_activity_group(p_task_id)) THEN
+    v_group := gen_random_uuid();
+    SELECT array_agg(t.id) INTO v_context_ids
+    FROM public.time_task_descendants(p_workspace_id,p_task_id) f JOIN public.time_tasks t ON t.id=f.id
+    WHERE t.deleted_at IS NOT DISTINCT FROM v_before.deleted_at;
+    INSERT INTO public.time_task_activity_contexts (task_id,group_id,group_kind)
+    SELECT id,v_group,CASE WHEN cardinality(v_context_ids)>1 THEN 'cascade' ELSE 'single' END
+    FROM unnest(v_context_ids) id;
+  END IF;
   IF p_restore THEN
     IF v_after.project_id IS NOT NULL AND NOT EXISTS (
       SELECT FROM public.time_projects p JOIN public.time_project_teams t ON t.project_id = p.id
@@ -278,11 +288,9 @@ BEGIN
     ) THEN
       v_after.parent_task_id := NULL;
     END IF;
-    v_relocated := v_after.project_id IS DISTINCT FROM v_before.project_id
-      OR v_after.direction_id IS DISTINCT FROM v_before.direction_id;
   ELSIF p_keep_children THEN
     UPDATE public.time_tasks SET parent_task_id = NULL,updated_by = v_actor
-    WHERE workspace_id = p_workspace_id AND parent_task_id = p_task_id;
+    WHERE workspace_id = p_workspace_id AND parent_task_id = p_task_id AND deleted_at IS NULL;
   END IF;
 
   WITH family AS (SELECT id FROM public.time_task_descendants(p_workspace_id,p_task_id))
@@ -292,8 +300,9 @@ BEGIN
     deleted_at = CASE WHEN t.id = p_task_id OR t.deleted_at IS NOT DISTINCT FROM v_before.deleted_at
       THEN v_trashed_at ELSE t.deleted_at END,updated_by = v_actor
   FROM family f WHERE t.workspace_id = p_workspace_id AND t.id = f.id AND (
-    t.id = p_task_id OR v_relocated OR t.deleted_at IS NOT DISTINCT FROM v_before.deleted_at
+    t.id = p_task_id OR t.deleted_at IS NOT DISTINCT FROM v_before.deleted_at
   );
+  DELETE FROM public.time_task_activity_contexts WHERE task_id=ANY(v_context_ids) AND group_id=v_group;
 END;
 $$;
 
@@ -312,14 +321,15 @@ CREATE OR REPLACE FUNCTION public.time_purge_task(p_workspace_id uuid,p_task_id 
 RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$
 DECLARE
   v_task public.time_tasks;
+  v_root public.time_tasks;
   v_group uuid := gen_random_uuid();
   v_key text;
 BEGIN
   PERFORM public.time_lock_actor(p_workspace_id,'admin');
-  PERFORM public.time_get_task_for_update(p_workspace_id,p_task_id,p_expected_revision,true);
+  v_root := public.time_get_task_for_update(p_workspace_id,p_task_id,p_expected_revision,true);
   IF EXISTS (SELECT FROM public.time_task_descendants(p_workspace_id,p_task_id) f
-    JOIN public.time_tasks t ON t.id = f.id WHERE t.deleted_at IS NULL) THEN
-    RAISE check_violation USING MESSAGE = 'Move all subtasks to the trash before purging';
+    JOIN public.time_tasks t ON t.id = f.id WHERE t.deleted_at IS DISTINCT FROM v_root.deleted_at) THEN
+    RAISE check_violation USING MESSAGE = 'Trash scope contains items outside this bundle';
   END IF;
   FOR v_task IN
     DELETE FROM public.time_tasks t USING public.time_task_descendants(p_workspace_id,p_task_id) f
