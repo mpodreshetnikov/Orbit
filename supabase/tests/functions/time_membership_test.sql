@@ -115,6 +115,14 @@ SELECT throws_ok($$SELECT time_set_member_role(pg_temp.ws(), pg_temp.member_id('
   '23514', NULL, 'cannot demote last owner');
 SELECT throws_ok($$SELECT time_set_member_active(pg_temp.ws(), pg_temp.member_id('owner'), false)$$,
   '23514', NULL, 'cannot deactivate last owner');
+SELECT time_set_member_role(pg_temp.ws(),
+  (SELECT id FROM time_members WHERE email='trpc-pending@example.test'), 'owner');
+SELECT throws_ok($$SELECT time_set_member_role(pg_temp.ws(), pg_temp.member_id('owner'), 'admin')$$,
+  '23514', NULL, 'an unlinked owner cannot take over from the last signed-in owner');
+SELECT throws_ok($$SELECT time_set_member_active(pg_temp.ws(), pg_temp.member_id('owner'), false)$$,
+  '23514', NULL, 'an unlinked owner cannot allow the last signed-in owner to leave');
+SELECT time_set_member_role(pg_temp.ws(),
+  (SELECT id FROM time_members WHERE email='trpc-pending@example.test'), 'member');
 SELECT throws_ok($$SELECT time_add_member(pg_temp.ws(), 'trpc-unused@example.test', 'member',
   ARRAY[pg_temp.ws()])$$, '22023', NULL, 'reject a nonexistent or foreign team without adding the person');
 

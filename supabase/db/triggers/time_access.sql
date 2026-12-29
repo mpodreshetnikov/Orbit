@@ -14,6 +14,8 @@ BEGIN
       SELECT 1 FROM public.time_members m
        WHERE m.workspace_id = OLD.workspace_id AND m.id <> OLD.id
          AND m.role = 'owner' AND m.status = 'active'
+         -- A pending email has no session capable of administering the workspace.
+         AND m.auth_user_id IS NOT NULL
     ) AND NOT (
       TG_OP = 'UPDATE' AND NEW.role = 'owner' AND NEW.status = 'deactivated'
       AND NEW.deactivation_reason IS NOT DISTINCT FROM 'allowlist_removed'
