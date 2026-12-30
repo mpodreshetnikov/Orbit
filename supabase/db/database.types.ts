@@ -8002,6 +8002,18 @@ export type Database = {
         }
         Returns: Json
       }
+      time_calendar_attach_plan: {
+        Args: {
+          p_calendar: Database["public"]["Tables"]["time_calendar_calendars"]["Row"]
+          p_plan: Database["public"]["Tables"]["time_plans"]["Row"]
+          p_settings: Json
+        }
+        Returns: string
+      }
+      time_calendar_attention: {
+        Args: { p_workspace_id: string }
+        Returns: Json
+      }
       time_calendar_connect_complete: {
         Args: {
           p_consent_id: string
@@ -8027,6 +8039,22 @@ export type Database = {
           p_workspace_id: string
         }
         Returns: string
+      }
+      time_calendar_delete_event: {
+        Args: {
+          p_link_id: string
+          p_send_updates?: string
+          p_workspace_id: string
+        }
+        Returns: undefined
+      }
+      time_calendar_detach: {
+        Args: { p_link_id: string; p_workspace_id: string }
+        Returns: undefined
+      }
+      time_calendar_detach_link: {
+        Args: { p_link_id: string; p_reason: string }
+        Returns: undefined
       }
       time_calendar_disconnect: {
         Args: {
@@ -8098,6 +8126,41 @@ export type Database = {
           isSetofReturn: false
         }
       }
+      time_calendar_owner_link: {
+        Args: { p_link_id: string; p_workspace_id: string }
+        Returns: {
+          baseline: Json
+          calendar_id: string
+          can_write: boolean
+          conflict: Json | null
+          detached_at: string | null
+          detached_reason: string | null
+          error_code: string | null
+          id: string
+          last_pulled_at: string | null
+          last_pushed_at: string | null
+          local_revision: number | null
+          member_id: string
+          origin: string
+          original_start: string | null
+          plan_id: string | null
+          provider_event_id: string
+          recurring_event_id: string | null
+          remote_etag: string | null
+          state: string
+          workspace_id: string
+        }
+        SetofOptions: {
+          from: "*"
+          to: "time_calendar_links"
+          isOneToOne: true
+          isSetofReturn: false
+        }
+      }
+      time_calendar_patch: {
+        Args: { p_baseline: Json; p_excluded?: string[]; p_local: Json }
+        Returns: Json
+      }
       time_calendar_pause: {
         Args: { p_account_id: string; p_workspace_id: string }
         Returns: undefined
@@ -8108,6 +8171,16 @@ export type Database = {
           p_settings: Json
         }
         Returns: Json
+      }
+      time_calendar_queue: {
+        Args: {
+          p_link: Database["public"]["Tables"]["time_calendar_links"]["Row"]
+          p_op: string
+          p_payload: Json
+          p_revision: number
+          p_send_updates?: string
+        }
+        Returns: undefined
       }
       time_calendar_range: {
         Args: {
@@ -8122,6 +8195,10 @@ export type Database = {
         Args: { p_plan: Database["public"]["Tables"]["time_plans"]["Row"] }
         Returns: string
       }
+      time_calendar_recreate_event: {
+        Args: { p_link_id: string; p_workspace_id: string }
+        Returns: string
+      }
       time_calendar_remove_imports: {
         Args: {
           p_calendar_id: string
@@ -8130,9 +8207,35 @@ export type Database = {
         }
         Returns: undefined
       }
+      time_calendar_resolve_conflict: {
+        Args: {
+          p_choice: string
+          p_group: string
+          p_link_id: string
+          p_workspace_id: string
+        }
+        Returns: undefined
+      }
+      time_calendar_resolve_deletions: {
+        Args: {
+          p_apply: boolean
+          p_calendar_id: string
+          p_workspace_id: string
+        }
+        Returns: undefined
+      }
       time_calendar_resume: {
         Args: { p_account_id: string; p_workspace_id: string }
         Returns: undefined
+      }
+      time_calendar_set_export: {
+        Args: {
+          p_calendar_id?: string
+          p_enabled: boolean
+          p_plan_id: string
+          p_workspace_id: string
+        }
+        Returns: string
       }
       time_calendar_snapshot_group: {
         Args: { p_group: string; p_snapshot: Json }
@@ -8198,6 +8301,20 @@ export type Database = {
         Args: { p_limit?: number; p_worker_id: string }
         Returns: Json
       }
+      time_calendar_worker_claim_outbox: {
+        Args: { p_account_id: string; p_worker_id: string }
+        Returns: Json
+      }
+      time_calendar_worker_complete_outbox: {
+        Args: {
+          p_error_code?: string
+          p_event?: Json
+          p_outbox_id: string
+          p_retry_at?: string
+          p_worker_id: string
+        }
+        Returns: undefined
+      }
       time_calendar_worker_finish: {
         Args: {
           p_account_id: string
@@ -8220,6 +8337,14 @@ export type Database = {
           p_window_to: string
           p_worker_id: string
         }
+        Returns: Json
+      }
+      time_calendar_worker_operation: {
+        Args: { p_outbox_id: string }
+        Returns: Json
+      }
+      time_calendar_worker_prepare_patch: {
+        Args: { p_event: Json; p_outbox_id: string; p_worker_id: string }
         Returns: Json
       }
       time_calendar_worker_reset_cursor: {

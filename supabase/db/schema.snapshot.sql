@@ -404,6 +404,42 @@ CREATE TABLE "public"."time_calendar_accounts" (
 
 
 --
+-- Name: time_calendar_links; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE "public"."time_calendar_links" (
+    "id" "uuid" DEFAULT "gen_random_uuid"() NOT NULL,
+    "workspace_id" "uuid" NOT NULL,
+    "member_id" "uuid" NOT NULL,
+    "plan_id" "uuid",
+    "calendar_id" "uuid" NOT NULL,
+    "provider_event_id" "text" NOT NULL,
+    "recurring_event_id" "text",
+    "original_start" "text",
+    "origin" "text" NOT NULL,
+    "state" "text" NOT NULL,
+    "can_write" boolean NOT NULL,
+    "baseline" "jsonb" DEFAULT '{}'::"jsonb" NOT NULL,
+    "remote_etag" "text",
+    "local_revision" integer,
+    "conflict" "jsonb",
+    "last_pulled_at" timestamp with time zone,
+    "last_pushed_at" timestamp with time zone,
+    "error_code" "text",
+    "detached_at" timestamp with time zone,
+    "detached_reason" "text",
+    CONSTRAINT "time_calendar_links_baseline_check" CHECK ((("jsonb_typeof"("baseline") = 'object'::"text") AND (("baseline" - ARRAY['title'::"text", 'start'::"text", 'end'::"text", 'all_day'::"text", 'time_zone'::"text", 'notes'::"text", 'location'::"text"]) = '{}'::"jsonb"))),
+    CONSTRAINT "time_calendar_links_check" CHECK ((("state" = 'conflict'::"text") = ("conflict" IS NOT NULL))),
+    CONSTRAINT "time_calendar_links_check1" CHECK ((("state" = 'detached'::"text") = ("detached_at" IS NOT NULL))),
+    CONSTRAINT "time_calendar_links_check2" CHECK ((("state" <> 'detached'::"text") OR ("plan_id" IS NULL))),
+    CONSTRAINT "time_calendar_links_detached_reason_check" CHECK (("detached_reason" = ANY (ARRAY['only_in_orbit'::"text", 'purged'::"text", 'calendar_removed'::"text", 'disconnected'::"text", 'canceled'::"text"]))),
+    CONSTRAINT "time_calendar_links_error_code_check" CHECK (("error_code" ~ '^[a-zA-Z0-9_]{1,80}$'::"text")),
+    CONSTRAINT "time_calendar_links_origin_check" CHECK (("origin" = ANY (ARRAY['orbit'::"text", 'google'::"text"]))),
+    CONSTRAINT "time_calendar_links_state_check" CHECK (("state" = ANY (ARRAY['pending_export'::"text", 'synced'::"text", 'pending_push'::"text", 'conflict'::"text", 'remote_deleted'::"text", 'read_only'::"text", 'paused'::"text", 'error'::"text", 'detached'::"text"])))
+);
+
+
+--
 -- Name: time_calendar_events; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -1800,42 +1836,6 @@ CREATE TABLE "public"."time_calendar_ignored" (
     "provider_event_id" "text" NOT NULL,
     "created_at" timestamp with time zone DEFAULT "now"() NOT NULL,
     CONSTRAINT "time_calendar_ignored_scope_check" CHECK (("scope" = ANY (ARRAY['event'::"text", 'series'::"text"])))
-);
-
-
---
--- Name: time_calendar_links; Type: TABLE; Schema: public; Owner: -
---
-
-CREATE TABLE "public"."time_calendar_links" (
-    "id" "uuid" DEFAULT "gen_random_uuid"() NOT NULL,
-    "workspace_id" "uuid" NOT NULL,
-    "member_id" "uuid" NOT NULL,
-    "plan_id" "uuid",
-    "calendar_id" "uuid" NOT NULL,
-    "provider_event_id" "text" NOT NULL,
-    "recurring_event_id" "text",
-    "original_start" "text",
-    "origin" "text" NOT NULL,
-    "state" "text" NOT NULL,
-    "can_write" boolean NOT NULL,
-    "baseline" "jsonb" DEFAULT '{}'::"jsonb" NOT NULL,
-    "remote_etag" "text",
-    "local_revision" integer,
-    "conflict" "jsonb",
-    "last_pulled_at" timestamp with time zone,
-    "last_pushed_at" timestamp with time zone,
-    "error_code" "text",
-    "detached_at" timestamp with time zone,
-    "detached_reason" "text",
-    CONSTRAINT "time_calendar_links_baseline_check" CHECK ((("jsonb_typeof"("baseline") = 'object'::"text") AND (("baseline" - ARRAY['title'::"text", 'start'::"text", 'end'::"text", 'all_day'::"text", 'time_zone'::"text", 'notes'::"text", 'location'::"text"]) = '{}'::"jsonb"))),
-    CONSTRAINT "time_calendar_links_check" CHECK ((("state" = 'conflict'::"text") = ("conflict" IS NOT NULL))),
-    CONSTRAINT "time_calendar_links_check1" CHECK ((("state" = 'detached'::"text") = ("detached_at" IS NOT NULL))),
-    CONSTRAINT "time_calendar_links_check2" CHECK ((("state" <> 'detached'::"text") OR ("plan_id" IS NULL))),
-    CONSTRAINT "time_calendar_links_detached_reason_check" CHECK (("detached_reason" = ANY (ARRAY['only_in_orbit'::"text", 'purged'::"text", 'calendar_removed'::"text", 'disconnected'::"text", 'canceled'::"text"]))),
-    CONSTRAINT "time_calendar_links_error_code_check" CHECK (("error_code" ~ '^[a-zA-Z0-9_]{1,80}$'::"text")),
-    CONSTRAINT "time_calendar_links_origin_check" CHECK (("origin" = ANY (ARRAY['orbit'::"text", 'google'::"text"]))),
-    CONSTRAINT "time_calendar_links_state_check" CHECK (("state" = ANY (ARRAY['pending_export'::"text", 'synced'::"text", 'pending_push'::"text", 'conflict'::"text", 'remote_deleted'::"text", 'read_only'::"text", 'paused'::"text", 'error'::"text", 'detached'::"text"])))
 );
 
 
@@ -5879,6 +5879,15 @@ CREATE INDEX "time_workspace_feed" ON "public"."time_activity" USING "btree" ("w
 --
 --
 -- Name: time_audit_events time_audit_append_only; Type: TRIGGER; Schema: public; Owner: -
+--
+--
+-- Name: time_plans time_calendar_plan_change; Type: TRIGGER; Schema: public; Owner: -
+--
+--
+-- Name: time_plans time_calendar_plan_purge; Type: TRIGGER; Schema: public; Owner: -
+--
+--
+-- Name: time_members time_calendar_suspend_member; Type: TRIGGER; Schema: public; Owner: -
 --
 --
 -- Name: time_members time_check_member; Type: TRIGGER; Schema: public; Owner: -
