@@ -1,0 +1,112 @@
+import { createHash } from "node:crypto";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { GET as status } from "../status/route";
+import { POST } from "./route";
+
+const { getUser, rpc } = vi.hoisted(() => ({ getUser: vi.fn(), rpc: vi.fn() }));
+vi.mock("@/lib/supabase-server", () => ({
+  createServerSupabaseClient: () => ({ auth: { getUser }, rpc }),
+}));
+
+const origin = "https://orbit.test";
+const workspaceId = "8b1f2116-aed3-4ba8-a92c-306185225b24";
+const accountId = "4c6cf68e-4ac4-417e-b287-c3b6eaaf83a2";
+
+function start(input: unknown, from = origin): Request {
+  return new Request("http://0.0.0.0:3000/api/time/calendar/connect", {
+    method: "POST",
+    headers: {
+      Origin: from,
+      "Content-Type": "application/json",
+      "X-Forwarded-Host": "malicious.test",
+    },
+    body: JSON.stringify(input),
+  });
+}
+
+describe("calendar OAuth availability and consent start", () => {
+  beforeEach(() => {
+    vi.stubEnv("TIME_CALENDAR_ENABLED", "1");
+    vi.stubEnv("APP_PUBLIC_ORIGIN", origin);
+    vi.stubEnv("GOOGLE_CALENDAR_CLIENT_ID", "dedicated-calendar-client");
+    vi.stubEnv("GOOGLE_CALENDAR_CLIENT_SECRET", "dedicated-calendar-secret-fixture");
+    vi.stubEnv("TIME_CALENDAR_TOKEN_KEYS", JSON.stringify({ 1: btoa("x".repeat(32)) }));
+    vi.stubEnv("NEXT_PUBLIC_SUPABASE_URL", "https://supabase.test");
+    vi.stubEnv("SUPABASE_SERVICE_ROLE_KEY", "calendar-role-fixture");
+    getUser
+      .mockReset()
+      .mockResolvedValue({ data: { user: { id: "current-member" } }, error: null });
+    rpc.mockReset().mockResolvedValue({ data: "pending-consent", error: null });
+  });
+
+  afterEach(() => vi.unstubAllEnvs());
+
+  it("reports configuration availability without disclosing configuration values", async () => {
+    const ready = status();
+    expect(ready.headers.get("Cache-Control")).toBe("no-store");
+    await expect(ready.json()).resolves.toEqual({ enabled: true });
+    vi.stubEnv("APP_PUBLIC_ORIGIN", "https://orbit.test/another-path");
+    await expect(status().json()).resolves.toEqual({ enabled: false });
+  });
+
+  it("rejects a foreign Origin before reading the session", async () => {
+    const response = await POST(
+      start({ workspaceId, accessMode: "read_only" }, "https://evil.test"),
+    );
+    expect(response.status).toBe(403);
+    expect(getUser).not.toHaveBeenCalled();
+  });
+
+  it("requires a signed-in Orbit user", async () => {
+    getUser.mockResolvedValueOnce({ data: { user: null }, error: null });
+    const response = await POST(start({ workspaceId, accessMode: "read_only" }));
+    expect(response.status).toBe(401);
+    expect(rpc).not.toHaveBeenCalled();
+  });
+
+  it.each(["read_only", "read_write"] as const)(
+    "requests minimal %s OAuth consent",
+    async (accessMode) => {
+      const response = await POST(start({ workspaceId, accountId, accessMode }));
+      expect(response.status).toBe(200);
+      const { url } = (await response.json()) as { url: string };
+      const consent = new URL(url);
+      expect(consent.origin + consent.pathname).toBe(
+        "https://accounts.google.com/o/oauth2/v2/auth",
+      );
+      expect(consent.searchParams.get("redirect_uri")).toBe(`${origin}/api/time/calendar/callback`);
+      expect(consent.searchParams.get("access_type")).toBe("offline");
+      expect(consent.searchParams.get("scope")?.split(" ")).toEqual([
+        "openid",
+        "email",
+        `https://www.googleapis.com/auth/calendar.events${accessMode === "read_only" ? ".readonly" : ""}`,
+        "https://www.googleapis.com/auth/calendar.calendarlist.readonly",
+      ]);
+      const visibleState = consent.searchParams.get("state")!;
+      expect(rpc).toHaveBeenCalledWith("time_calendar_connect_start", {
+        p_workspace_id: workspaceId,
+        p_account_id: accountId,
+        p_access_mode: accessMode,
+        p_state_hash: createHash("sha256").update(visibleState).digest("hex"),
+        p_pkce_verifier: expect.stringMatching(/^[\w-]{43}$/),
+      });
+      const verifier: string = rpc.mock.calls[0][1].p_pkce_verifier;
+      expect(consent.searchParams.get("code_challenge")).toBe(
+        createHash("sha256").update(verifier).digest("base64url"),
+      );
+      expect(consent.searchParams.get("code_challenge_method")).toBe("S256");
+      expect(url).not.toContain(verifier);
+      expect(url).not.toContain("dedicated-calendar-secret-fixture");
+    },
+  );
+
+  it("does not grant Google consent when the database denies a mode downgrade", async () => {
+    rpc.mockResolvedValueOnce({
+      error: { code: "22023", message: "private account details" },
+      data: null,
+    });
+    const response = await POST(start({ workspaceId, accountId, accessMode: "read_only" }));
+    expect(response.status).toBe(403);
+    await expect(response.json()).resolves.toEqual({ error: "calendar_connect_denied" });
+  });
+});

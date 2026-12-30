@@ -147,6 +147,27 @@ describe("updateSession", () => {
     expect(mockRefs.redirect).not.toHaveBeenCalled();
   });
 
+  it.each(["/api/time/calendar/webhook", "/api/time/calendar/callback?code=example&state=state"])(
+    "lets the Calendar handler check %s without forwarding credentials to login",
+    async (path) => {
+      const { request } = createRequest(path);
+      createSupabase({ user: null });
+      const { updateSession } = await import("./supabase-middleware");
+      expect(await updateSession(request)).toEqual(expect.objectContaining({ kind: "next" }));
+      expect(mockRefs.redirect).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(["connect", "callback/child", "webhook/admin"])(
+    "keeps Calendar %s behind login",
+    async (path) => {
+      const { request } = createRequest("/api/time/calendar/" + path);
+      createSupabase({ user: null });
+      const { updateSession } = await import("./supabase-middleware");
+      expect(await updateSession(request)).toEqual(expect.objectContaining({ kind: "redirect" }));
+    },
+  );
+
   it("lets the extension read the latest release without a session", async () => {
     const { request } = createRequest("/api/extension-release/latest");
     createSupabase({
