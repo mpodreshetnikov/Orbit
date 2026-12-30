@@ -12,12 +12,12 @@ const origin = "https://orbit.test";
 const workspaceId = "8b1f2116-aed3-4ba8-a92c-306185225b24";
 const accountId = "4c6cf68e-4ac4-417e-b287-c3b6eaaf83a2";
 
-function start(input: unknown, from = origin): Request {
+function start(input: unknown, from = origin, contentType = "application/json"): Request {
   return new Request("http://0.0.0.0:3000/api/time/calendar/connect", {
     method: "POST",
     headers: {
       Origin: from,
-      "Content-Type": "application/json",
+      "Content-Type": contentType,
       "X-Forwarded-Host": "malicious.test",
     },
     body: JSON.stringify(input),
@@ -69,6 +69,7 @@ describe("calendar OAuth availability and consent start", () => {
     async (accessMode) => {
       const response = await POST(start({ workspaceId, accountId, accessMode }));
       expect(response.status).toBe(200);
+      expect(response.headers.get("Cache-Control")).toBe("no-store");
       const { url } = (await response.json()) as { url: string };
       const consent = new URL(url);
       expect(consent.origin + consent.pathname).toBe(
@@ -106,6 +107,76 @@ describe("calendar OAuth availability and consent start", () => {
       data: null,
     });
     const response = await POST(start({ workspaceId, accountId, accessMode: "read_only" }));
+    expect(response.status).toBe(403);
+    await expect(response.json()).resolves.toEqual({ error: "calendar_connect_denied" });
+  });
+
+  it("fails closed when calendar OAuth is not configured", async () => {
+    vi.stubEnv("TIME_CALENDAR_ENABLED", "false");
+    const response = await POST(start({ workspaceId, accessMode: "read_only" }));
+    expect(response.status).toBe(503);
+    await expect(response.json()).resolves.toEqual({ error: "calendar_unavailable" });
+    expect(getUser).not.toHaveBeenCalled();
+    expect(rpc).not.toHaveBeenCalled();
+  });
+
+  it("rejects an incorrect media type and malformed JSON before reading the session", async () => {
+    const wrongType = await POST(
+      new Request("https://orbit.test/api/time/calendar/connect", {
+        method: "POST",
+        headers: { Origin: origin, "Content-Type": "text/plain" },
+        body: JSON.stringify({ workspaceId, accessMode: "read_only" }),
+      }),
+    );
+    expect(wrongType.status).toBe(400);
+    const malformed = await POST(
+      new Request("https://orbit.test/api/time/calendar/connect", {
+        method: "POST",
+        headers: { Origin: origin, "Content-Type": "application/json" },
+        body: "{",
+      }),
+    );
+    expect(malformed.status).toBe(400);
+    expect(getUser).not.toHaveBeenCalled();
+    expect(rpc).not.toHaveBeenCalled();
+  });
+
+  it("accepts JSON media types with parameters", async () => {
+    const response = await POST(
+      start({ workspaceId, accessMode: "read_only" }, origin, "Application/JSON; charset=utf-8"),
+    );
+    expect(response.status).toBe(200);
+    expect(rpc).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ["array body", []],
+    ["unknown field", { workspaceId, accessMode: "read_only", callbackUrl: origin }],
+    ["invalid workspace", { workspaceId: "workspace", accessMode: "read_only" }],
+    ["invalid mode", { workspaceId, accessMode: "write" }],
+    ["invalid account", { workspaceId, accessMode: "read_write", accountId: "account" }],
+  ])("rejects %s without creating consent", async (_label, input) => {
+    const response = await POST(start(input));
+    expect(response.status).toBe(400);
+    expect(rpc).not.toHaveBeenCalled();
+  });
+
+  it("omits an absent account ID from a new consent request", async () => {
+    const response = await POST(start({ workspaceId, accessMode: "read_only" }));
+    expect(response.status).toBe(200);
+    expect(rpc).toHaveBeenCalledWith(
+      "time_calendar_connect_start",
+      expect.objectContaining({
+        p_workspace_id: workspaceId,
+        p_access_mode: "read_only",
+      }),
+    );
+    expect(rpc.mock.calls[0]?.[1]).not.toHaveProperty("p_account_id");
+  });
+
+  it("denies an empty consent ID returned without a database error", async () => {
+    rpc.mockResolvedValueOnce({ data: null, error: null });
+    const response = await POST(start({ workspaceId, accessMode: "read_only" }));
     expect(response.status).toBe(403);
     await expect(response.json()).resolves.toEqual({ error: "calendar_connect_denied" });
   });

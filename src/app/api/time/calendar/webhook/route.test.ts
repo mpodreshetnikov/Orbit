@@ -58,4 +58,57 @@ describe("POST /api/time/calendar/webhook", () => {
     rpc.mockResolvedValueOnce({ data: null, error: { code: "57014" } });
     expect((await POST(await notification())).status).toBe(503);
   });
+
+  it.each([
+    ["disabled integration", "TIME_CALENDAR_ENABLED", "false"],
+    ["missing watch secret", "TIME_CALENDAR_WATCH_SECRET", undefined],
+    ["missing Supabase URL", "NEXT_PUBLIC_SUPABASE_URL", undefined],
+    ["missing service key", "SUPABASE_SERVICE_ROLE_KEY", undefined],
+  ])("fails closed for %s", async (_label, name, value) => {
+    if (value === undefined) vi.stubEnv(name, "");
+    else vi.stubEnv(name, value);
+    expect((await POST(await notification())).status).toBe(204);
+    expect(rpc).not.toHaveBeenCalled();
+  });
+
+  it("accepts a signed not_exists notification", async () => {
+    const response = await POST(await notification({ "X-Goog-Resource-State": "not_exists" }));
+    expect(response.status).toBe(204);
+    expect(rpc).toHaveBeenCalledWith(
+      "time_calendar_accept_webhook",
+      expect.objectContaining({
+        p_channel_id: channelId,
+        p_message_number: "18446744073709551615",
+      }),
+    );
+  });
+
+  it.each([
+    ["bad channel ID", "X-Goog-Channel-ID", "not-a-uuid"],
+    ["channel ID with a prefix", "X-Goog-Channel-ID", `x${channelId}`],
+    ["missing token", "X-Goog-Channel-Token", ""],
+    ["short token", "X-Goog-Channel-Token", "a".repeat(63)],
+    ["token with a prefix", "X-Goog-Channel-Token", `x${"a".repeat(64)}`],
+    ["missing resource ID", "X-Goog-Resource-ID", ""],
+    ["too-long resource ID", "X-Goog-Resource-ID", "r".repeat(1025)],
+    ["missing message number", "X-Goog-Message-Number", ""],
+    ["message number too long", "X-Goog-Message-Number", "1".repeat(21)],
+    ["message number with a suffix", "X-Goog-Message-Number", "12x"],
+    ["malformed content length", "Content-Length", "10bytes"],
+  ])("ignores %s without scheduling work", async (_label, name, value) => {
+    const response = await POST(await notification({ [name]: value }));
+    expect(response.status).toBe(204);
+    expect(rpc).not.toHaveBeenCalled();
+  });
+
+  it("accepts the documented resource ID and content length boundaries", async () => {
+    const response = await POST(
+      await notification({
+        "X-Goog-Resource-ID": "r".repeat(1024),
+        "Content-Length": "1024",
+      }),
+    );
+    expect(response.status).toBe(204);
+    expect(rpc).toHaveBeenCalledOnce();
+  });
 });

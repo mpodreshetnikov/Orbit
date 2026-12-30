@@ -120,6 +120,9 @@ describe("GET /api/time/calendar/callback", () => {
       p_key_version: 3,
       p_enc_nonce: expect.any(String),
     });
+    expect(serviceClient).toHaveBeenCalledWith("https://supabase.test", "calendar-role-fixture", {
+      auth: { persistSession: false, autoRefreshToken: false },
+    });
     const sealed = serviceRpc.mock.calls[0][1];
     await expect(
       decryptCalendarRefreshToken(
@@ -214,5 +217,45 @@ describe("GET /api/time/calendar/callback", () => {
     const response = await GET(callback());
     expect(response.headers.get("location")).toBe(callbackLocation("needs_reauth"));
     expect(serviceClient).not.toHaveBeenCalled();
+  });
+
+  it("fails closed when calendar OAuth is not configured", async () => {
+    vi.stubEnv("TIME_CALENDAR_ENABLED", "false");
+    const response = await GET(callback());
+    expect(response.status).toBe(503);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect(userRpc).not.toHaveBeenCalled();
+    expect(provider).not.toHaveBeenCalled();
+  });
+
+  it("rejects callbacks sent to a different path before consuming consent", async () => {
+    const response = await GET(
+      new Request(`https://orbit.test/api/time/calendar/not-callback?state=${state}&code=${code}`),
+    );
+    expect(response.headers.get("location")).toBe(callbackLocation("error"));
+    expect(userRpc).not.toHaveBeenCalled();
+    expect(provider).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["missing state", `code=${code}`],
+    ["duplicate state", `state=${state}&state=${state}&code=${code}`],
+    ["duplicate code", `state=${state}&code=${code}&code=${code}`],
+    ["empty code", `state=${state}&code=`],
+    ["non-ASCII code", `state=${state}&code=%C3%A9`],
+    ["leading code whitespace", `state=${state}&code=%20${code}`],
+    ["trailing code whitespace", `state=${state}&code=${code}%20`],
+    ["provider error and code", `state=${state}&error=access_denied&code=${code}`],
+  ])("rejects malformed callback query: %s", async (_label, query) => {
+    const response = await GET(new Request(`${redirectUri}?${query}`));
+    expect(response.headers.get("location")).toBe(callbackLocation("error"));
+    expect(userRpc).not.toHaveBeenCalled();
+    expect(provider).not.toHaveBeenCalled();
+  });
+
+  it("returns the reconnect status from a completed account that needs reauthentication", async () => {
+    serviceRpc.mockResolvedValueOnce({ data: { status: "needs_reauth" }, error: null });
+    const response = await GET(callback());
+    expect(response.headers.get("location")).toBe(callbackLocation("needs_reauth"));
   });
 });
