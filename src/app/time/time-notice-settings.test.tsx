@@ -1,0 +1,198 @@
+import React from "react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { NextIntlClientProvider } from "next-intl";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type { NoticeAction, NoticeSettings } from "@/hooks/use-time-notices";
+import messages from "@/messages/en.json";
+import { TimeNoticeSettings } from "./time-notice-settings";
+
+const hooks = vi.hoisted(() => ({
+  mutate: vi.fn(),
+  mutation: vi.fn(),
+  devices: vi.fn(),
+  register: vi.fn(),
+}));
+vi.mock("@/hooks/use-time-notices", () => ({
+  useTimeNoticeMutation: hooks.mutation,
+  useTimePushDevices: hooks.devices,
+}));
+vi.mock("@/hooks/use-ensure-push-subscription", () => ({
+  registerPushSubscription: hooks.register,
+}));
+
+const scope = { workspaceId: "family", memberId: "ana" };
+const initial: NoticeSettings = {
+  push_enabled: false,
+  badge: "important",
+  show_content_on_lock_screen: false,
+  categories: {
+    planning: { web_push: false },
+    tracking: { web_push: true },
+    system: { web_push: false },
+  },
+  reminders_enabled: false,
+  reminder_offsets_minutes: [5, 0],
+  morning_digest_enabled: false,
+  morning_digest_time: "08:00",
+};
+const browser = new EventTarget();
+let originalServiceWorker: PropertyDescriptor | undefined;
+
+function show(prefs = initial) {
+  function view() {
+    return (
+      <NextIntlClientProvider locale="en" timeZone="UTC" messages={messages}>
+        <TimeNoticeSettings scope={scope} initial={prefs} />
+      </NextIntlClientProvider>
+    );
+  }
+  const { rerender } = render(view());
+  return { user: userEvent.setup(), refresh: () => rerender(view()) };
+}
+const checkbox = (name: string) => screen.getByRole("checkbox", { name });
+const button = (name: string) => screen.getByRole("button", { name });
+
+beforeEach(() => {
+  originalServiceWorker = Object.getOwnPropertyDescriptor(navigator, "serviceWorker");
+  Object.defineProperty(navigator, "serviceWorker", { configurable: true, value: browser });
+  hooks.devices.mockReset().mockReturnValue({ data: [] });
+  hooks.mutation.mockReset().mockReturnValue({ mutate: hooks.mutate });
+  hooks.mutate
+    .mockReset()
+    .mockImplementation((action: NoticeAction, callbacks: { onSuccess: (id?: string) => void }) =>
+      callbacks.onSuccess(action.type === "test" ? "test-id" : undefined),
+    );
+  hooks.register.mockReset().mockResolvedValue("registered");
+});
+
+afterEach(() => {
+  if (originalServiceWorker)
+    Object.defineProperty(navigator, "serviceWorker", originalServiceWorker);
+  else Reflect.deleteProperty(navigator, "serviceWorker");
+});
+
+it("saves unique descending reminder offsets, digest time and explicit Push preferences", async () => {
+  const { user } = show();
+  expect(screen.queryByRole("spinbutton")).not.toBeInTheDocument();
+  expect(checkbox("Browser push for Planning")).toBeDisabled();
+  await user.click(checkbox("Remind me about timed slots"));
+  await user.click(button("Add a reminder"));
+  await user.click(button("Add a reminder"));
+  expect(screen.queryByRole("button", { name: "Add a reminder" })).not.toBeInTheDocument();
+  await user.click(button("Remove reminder 1"));
+  fireEvent.change(screen.getByRole("spinbutton", { name: "Reminder 2 in minutes" }), {
+    target: { value: "30" },
+  });
+  fireEvent.change(screen.getByRole("spinbutton", { name: "Reminder 3 in minutes" }), {
+    target: { value: "30" },
+  });
+  await user.click(checkbox("Morning summary"));
+  fireEvent.change(screen.getByLabelText("Summary time in your time zone"), {
+    target: { value: "06:45" },
+  });
+  await user.click(checkbox("Allow browser push"));
+  await user.click(checkbox("Browser push for Planning"));
+  await user.click(checkbox("Show notification content on the lock screen"));
+  await user.selectOptions(screen.getByRole("combobox", { name: "Unread badge" }), "off");
+  await user.click(button("Save"));
+  expect(screen.getByRole("status")).toHaveTextContent("Notification settings saved.");
+  expect(
+    screen.getAllByRole("spinbutton").map((offset) => (offset as HTMLInputElement).value),
+  ).toEqual(["30", "0"]);
+  expect(hooks.mutate.mock.lastCall?.[0]).toEqual({
+    type: "settings",
+    settings: {
+      push_enabled: true,
+      badge: "off",
+      show_content_on_lock_screen: true,
+      categories: {
+        planning: { web_push: true },
+        tracking: { web_push: true },
+        system: { web_push: false },
+      },
+      reminders_enabled: true,
+      reminder_offsets_minutes: [30, 0],
+      morning_digest_enabled: true,
+      morning_digest_time: "06:45",
+    },
+  });
+  await user.click(checkbox("Allow browser push"));
+  expect(screen.queryByRole("status")).not.toBeInTheDocument();
+  expect(checkbox("Browser push for Planning")).toBeDisabled();
+});
+
+it("acknowledges test Push delivery only for a matching notification received by this browser", async () => {
+  const refetch = vi.fn();
+  hooks.devices.mockReturnValue({
+    data: [{ id: "browser", created_at: "2026-03-08T10:00:00Z" }],
+    refetch,
+  });
+  const prefs = {
+    ...initial,
+    push_enabled: true,
+    categories: { ...initial.categories, system: { web_push: true } },
+  };
+  const { user } = show(prefs);
+  expect(within(screen.getByRole("listitem")).getByText("Mar 8, 2026")).toBeVisible();
+  await user.click(button("Send test notification"));
+  expect(screen.getByRole("status")).toHaveTextContent("Check a subscribed browser");
+  function deliver(type: string, id: unknown) {
+    act(() => {
+      browser.dispatchEvent(new MessageEvent("message", { data: { type, id } }));
+    });
+  }
+  deliver("timeTestPushReceived", 22);
+  deliver("unrelatedMessage", "test-id");
+  deliver("timeTestPushReceived", "another-id");
+  expect(screen.getByRole("status")).toHaveTextContent("Check a subscribed browser");
+  deliver("timeTestPushReceived", "test-id");
+  expect(screen.getByRole("status")).toHaveTextContent(
+    "This browser received the test notification.",
+  );
+  expect(hooks.mutate.mock.lastCall?.[0]).toEqual({ type: "test" });
+  expect(refetch).not.toHaveBeenCalled();
+});
+
+it("reports inbox-only test delivery and refreshes the browser list on successful registration", async () => {
+  const refetch = vi.fn(() => {
+    hooks.devices.mockReturnValue({
+      data: [{ id: "browser", created_at: "2026-03-08T10:00:00Z" }],
+      refetch,
+    });
+  });
+  hooks.devices.mockReturnValue({ data: [], refetch });
+  hooks.register.mockResolvedValueOnce("denied");
+  const { user, refresh } = show();
+  expect(screen.getByText("No browsers are subscribed yet.")).toBeVisible();
+  await user.click(button("Send test notification"));
+  expect(screen.getByRole("status")).toHaveTextContent(/^Test notification sent to your inbox\.$/);
+  await user.click(button("Enable on this browser"));
+  expect(screen.getByText("Enable notifications in your browser’s site settings.")).toBeVisible();
+  expect(refetch).not.toHaveBeenCalled();
+  await user.click(button("Enable on this browser"));
+  refresh();
+  expect(screen.getByText("This browser is subscribed.")).toBeVisible();
+  expect(screen.getByRole("listitem")).toHaveTextContent("Browser registration · Mar 8, 2026");
+  expect(refetch).toHaveBeenCalledOnce();
+});
+
+it("distinguishes device, test-delivery and save failures, and holds pending controls disabled", async () => {
+  hooks.devices.mockReturnValue({ isError: true });
+  hooks.mutate.mockImplementation((_action, callbacks) => {
+    callbacks.onError?.();
+    hooks.mutation.mockReturnValue({ mutate: hooks.mutate, isError: true });
+  });
+  const { user, refresh } = show();
+  expect(screen.getByRole("alert")).toHaveTextContent("Could not load browser subscriptions.");
+  await user.click(button("Send test notification"));
+  refresh();
+  expect(screen.getByText("Could not send the test notification.")).toBeVisible();
+  await user.click(button("Save"));
+  expect(screen.getByText("Could not save this notification change.")).toBeVisible();
+  expect(screen.queryByText("Could not send the test notification.")).not.toBeInTheDocument();
+  hooks.mutation.mockReturnValue({ mutate: hooks.mutate, isPending: true });
+  refresh();
+  expect(button("Save")).toBeDisabled();
+  expect(button("Send test notification")).toBeDisabled();
+});

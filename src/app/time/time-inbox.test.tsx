@@ -1,19 +1,25 @@
 import React from "react";
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { NextIntlClientProvider } from "next-intl";
-import { expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { TimeNotice } from "@/hooks/use-time-notices";
 import type { TimeWorkspace } from "@/hooks/use-time-workspace";
 import messages from "@/messages/en.json";
 import { TimeInbox } from "./time-inbox";
 
-const hooks = vi.hoisted(() => ({ list: vi.fn(), mutate: vi.fn() }));
+const hooks = vi.hoisted(() => ({
+  list: vi.fn(),
+  mutate: vi.fn(),
+  count: vi.fn(),
+  preferences: vi.fn(),
+  mutation: vi.fn(),
+}));
 vi.mock("@/hooks/use-time-notices", () => ({
   useTimeNotices: hooks.list,
-  useTimeNoticeCount: () => ({ data: 1 }),
-  useTimeNoticeSettings: () => ({ data: { badge: "important" } }),
-  useTimeNoticeMutation: () => ({ mutate: hooks.mutate }),
+  useTimeNoticeCount: hooks.count,
+  useTimeNoticeSettings: hooks.preferences,
+  useTimeNoticeMutation: hooks.mutation,
 }));
 const plan = "1c6754c7-fc1c-4c33-8592-8d817b719c7f";
 const reminder: TimeNotice = {
@@ -36,37 +42,37 @@ const reminder: TimeNotice = {
   },
 };
 
+const data: TimeWorkspace = {
+  workspace: {
+    id: "family",
+    time_zone: "UTC",
+    name: "Family",
+    mode: "family",
+    team_creation_policy: "admins",
+  },
+  me: {
+    id: "member",
+    display_name: "Ana",
+    handle: "ana",
+    role: "member",
+    kind: "human",
+    status: "active",
+    email: null,
+  },
+  settings: {
+    time_zone: "Europe/Berlin",
+    member_id: "member",
+    closed_on_top: false,
+    show_time_tracking: true,
+    default_team_id: null,
+  },
+  members: [],
+  teams: [],
+  links: [],
+  candidates: [],
+};
 it("opens an unread plan reminder on its scheduled day and marks it as read", async () => {
   hooks.list.mockReturnValue({ data: { pages: [[reminder]] } });
-  const data: TimeWorkspace = {
-    workspace: {
-      id: "family",
-      time_zone: "UTC",
-      name: "Family",
-      mode: "family",
-      team_creation_policy: "admins",
-    },
-    me: {
-      id: "member",
-      display_name: "Ana",
-      handle: "ana",
-      role: "member",
-      kind: "human",
-      status: "active",
-      email: null,
-    },
-    settings: {
-      time_zone: "Europe/Berlin",
-      member_id: "member",
-      closed_on_top: false,
-      show_time_tracking: true,
-      default_team_id: null,
-    },
-    members: [],
-    teams: [],
-    links: [],
-    candidates: [],
-  };
   const navigate = vi.fn();
   const opened = vi.fn();
   render(
@@ -80,4 +86,191 @@ it("opens an unread plan reminder on its scheduled day and marks it as read", as
   expect(hooks.mutate).toHaveBeenLastCalledWith({ type: "read", ids: ["notice"] });
   expect(navigate).toHaveBeenLastCalledWith(`/time?section=planner&plan=${plan}&date=2028-02-29`);
   expect(opened).toHaveBeenLastCalledWith(false);
+});
+
+beforeEach(() => {
+  vi.setSystemTime(new Date("2028-02-29T09:49:00Z"));
+  hooks.list.mockReset().mockReturnValue({ data: { pages: [[]] } });
+  hooks.preferences.mockReset().mockReturnValue({ data: { badge: "important" } });
+  hooks.count.mockReset().mockReturnValue({ data: 1 });
+  hooks.mutation.mockReset().mockReturnValue({ mutate: hooks.mutate });
+  hooks.mutate.mockReset();
+});
+
+afterEach(() => vi.useRealTimers());
+
+function show(initiallyOpen = true) {
+  const navigate = vi.fn();
+  function Inbox() {
+    const [open, setOpen] = React.useState(initiallyOpen);
+    return <TimeInbox data={data} open={open} onOpenChange={setOpen} onNavigate={navigate} />;
+  }
+  const view = () => (
+    <NextIntlClientProvider locale="en" timeZone="UTC" messages={messages}>
+      <Inbox />
+    </NextIntlClientProvider>
+  );
+  const { rerender } = render(view());
+  return { user: userEvent.setup(), navigate, refresh: () => rerender(view()) };
+}
+
+it("deduplicates pages and scopes bulk actions to shown rows outside snooze", async () => {
+  const digest: TimeNotice = {
+    ...reminder,
+    id: "digest",
+    type: "plan.morning_digest",
+    class: "persistent",
+    payload: { planned: 3, overdue: "1" },
+    read_at: reminder.created_at,
+  };
+  const snoozed: TimeNotice = {
+    ...reminder,
+    id: "snoozed",
+    snoozed_until: "2028-02-29T09:54:00Z",
+    payload: { title: "Later reminder" },
+  };
+  const system: TimeNotice = {
+    ...reminder,
+    id: "test",
+    type: "system.test_notification",
+    class: "persistent",
+    payload: {},
+  };
+  hooks.list.mockImplementation((_scope, options) => ({
+    data: {
+      pages: options.important
+        ? [[reminder]]
+        : [
+            [reminder, digest, system],
+            [reminder, ...(options.showSnoozed ? [snoozed] : [])],
+          ],
+    },
+  }));
+  const { user, navigate } = show();
+  await user.click(screen.getByRole("button", { name: "All" }));
+  await user.click(screen.getByRole("checkbox", { name: "Show snoozed" }));
+  expect(screen.getAllByRole("link", { name: "Water the garden" })).toHaveLength(1);
+  expect(screen.getByText("Planned: 3 · Overdue: 1")).toBeVisible();
+  expect(screen.getByText("Time notifications are working in Orbit.")).toBeVisible();
+  expect(screen.getByText(/Snoozed until Feb 29.*10:54 AM/)).toBeVisible();
+  expect(screen.getByRole("heading", { name: "Earlier" })).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Mark shown as read" }));
+  expect(hooks.mutate).toHaveBeenLastCalledWith({ type: "read", ids: ["notice", "test"] });
+  await user.click(screen.getByRole("button", { name: "Delete shown read" }));
+  expect(hooks.mutate).toHaveBeenLastCalledWith({ type: "delete", ids: ["digest"] });
+  const calls = hooks.mutate.mock.calls.length;
+  await user.click(screen.getByRole("link", { name: "Morning plan" }));
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  expect(navigate).toHaveBeenLastCalledWith("/time?section=today");
+  expect(hooks.mutate).toHaveBeenCalledTimes(calls);
+});
+
+it("limits snooze choices to before expiry and applies keyboard actions to the focused notice", async () => {
+  const read = {
+    ...reminder,
+    id: "read",
+    read_at: reminder.created_at,
+    payload: { ...(reminder.payload as object), title: "Read reminder" },
+  };
+  hooks.list.mockReturnValue({ data: { pages: [[reminder, read]] } });
+  const { user } = show();
+  const link = screen.getByRole("link", { name: "Water the garden" });
+  link.focus();
+  await user.keyboard("u");
+  expect(hooks.mutate).toHaveBeenLastCalledWith({ type: "read", ids: ["notice"] });
+  screen.getByRole("link", { name: "Read reminder" }).focus();
+  await user.keyboard("U");
+  expect(hooks.mutate).toHaveBeenLastCalledWith({ type: "unread", ids: ["read"] });
+  await user.keyboard("{Backspace}");
+  expect(hooks.mutate).toHaveBeenLastCalledWith({ type: "delete", ids: ["read"] });
+  await user.click(screen.getByRole("button", { name: "Actions for Water the garden" }));
+  expect(screen.getByRole("menuitem", { name: "Snooze for 10 minutes" })).toBeEnabled();
+  expect(screen.queryByRole("menuitem", { name: "Snooze for an hour" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("menuitem", { name: "Snooze for a day" })).not.toBeInTheDocument();
+  await user.click(screen.getByRole("menuitem", { name: "Snooze for 5 minutes" }));
+  expect(hooks.mutate).toHaveBeenLastCalledWith({
+    type: "snooze",
+    ids: ["notice"],
+    until: "2028-02-29T09:54:00.000Z",
+  });
+  await user.click(screen.getByRole("button", { name: "Actions for Read reminder" }));
+  await user.click(screen.getByRole("menuitem", { name: "Mark as unread" }));
+  expect(hooks.mutate).toHaveBeenLastCalledWith({ type: "unread", ids: ["read"] });
+});
+
+it("shows timer context and fallback notice titles without exposing malformed planner links", async () => {
+  const rows: TimeNotice[] = [
+    { ...reminder, id: "timer", type: "timer.forgotten", payload: { title: "Writing" } },
+    {
+      ...reminder,
+      id: "invalid",
+      entity_id: "bad",
+      payload: { title: "  ", starts_at: "invalid" },
+    },
+    { ...reminder, id: "digest", type: "plan.morning_digest", payload: [] },
+    { ...reminder, id: "unknown", type: "other", payload: null },
+  ];
+  hooks.list.mockReturnValue({ data: { pages: [rows] } });
+  const { user, navigate } = show();
+  expect(screen.getByRole("link", { name: messages.time.inbox.forgottenTimer })).toHaveAttribute(
+    "href",
+    "/time?section=today",
+  );
+  expect(screen.getByText("Writing")).toBeVisible();
+  expect(screen.getByText("Plan reminder")).toBeVisible();
+  expect(screen.queryByRole("link", { name: "Plan reminder" })).not.toBeInTheDocument();
+  expect(screen.getByText("Planned: 0 · Overdue: 0")).toBeVisible();
+  expect(screen.getByText("Notification")).toBeVisible();
+  await user.click(
+    screen.getByRole("button", { name: `Actions for ${messages.time.inbox.forgottenTimer}` }),
+  );
+  await user.click(screen.getByRole("menuitem", { name: "Open" }));
+  expect(navigate).toHaveBeenLastCalledWith("/time?section=today");
+  expect(hooks.mutate).toHaveBeenLastCalledWith({ type: "read", ids: ["timer"] });
+});
+
+it("handles paging and keeps settings failures separate from notice-list failures", async () => {
+  const next = vi.fn(() => hooks.list.mockReturnValue({ data: { pages: [[reminder]] } }));
+  const retry = vi.fn(() =>
+    hooks.list.mockReturnValue({ data: { pages: [[]] }, hasNextPage: true, fetchNextPage: next }),
+  );
+  hooks.list.mockReturnValue({ isPending: true });
+  const { user, refresh } = show();
+  expect(screen.getByRole("status")).toHaveTextContent("Loading");
+  hooks.list.mockReturnValue({ isError: true, refetch: retry });
+  refresh();
+  expect(screen.getByRole("alert")).toHaveTextContent("Could not load notifications.");
+  await user.click(screen.getByRole("button", { name: "Retry" }));
+  refresh();
+  expect(screen.getByText("You’re all caught up.")).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Load more" }));
+  refresh();
+  expect(screen.queryByRole("button", { name: "Load more" })).not.toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "Water the garden" })).toBeVisible();
+
+  hooks.mutation.mockReturnValue({ isPending: true, isError: true, mutate: hooks.mutate });
+  refresh();
+  expect(screen.getByRole("alert")).toHaveTextContent("Could not save this notification change.");
+  expect(screen.getByRole("button", { name: "Mark shown as read" })).toBeDisabled();
+  fireEvent.keyDown(screen.getByRole("link", { name: "Water the garden" }), { key: "Backspace" });
+  expect(hooks.mutate).not.toHaveBeenCalled();
+  const retrySettings = vi.fn(() => hooks.preferences.mockReturnValue({ isPending: true }));
+  hooks.preferences.mockReturnValue({ isError: true, refetch: retrySettings });
+  await user.click(screen.getByRole("button", { name: "Notification settings" }));
+  expect(screen.getByRole("dialog", { name: "Notification settings" })).toBeVisible();
+  expect(screen.getByRole("alert")).toHaveTextContent("Could not load notifications.");
+  await user.click(screen.getByRole("button", { name: "Retry" }));
+  refresh();
+  expect(screen.getByRole("status")).toHaveTextContent("Loading");
+  await user.click(screen.getByRole("button", { name: "Back to inbox" }));
+  expect(screen.getByRole("dialog", { name: "Inbox" })).toBeVisible();
+});
+
+it("shows a capped count in the Inbox button and hides the badge when turned off", () => {
+  hooks.count.mockReturnValue({ data: 135 });
+  const { refresh } = show(false);
+  expect(screen.getByRole("button", { name: /Inbox.*135/ })).toHaveTextContent("99+");
+  hooks.preferences.mockReturnValue({ data: { badge: "off" } });
+  refresh();
+  expect(screen.getByRole("button", { name: "Inbox" })).toHaveTextContent(/^Inbox$/);
 });
