@@ -137,16 +137,6 @@ export function PlanWeekGrid({
   const activeColumn = useRef<HTMLDivElement>(null);
   const oneDay = days.length === 1;
   const weekdaysOnly = days.length === 5;
-  const minWidth = weekdaysOnly ? "min-w-[42rem]" : "min-w-[57rem]";
-  const gridColumns = cn(
-    "grid",
-    !oneDay && minWidth,
-    oneDay
-      ? "grid-cols-[3.25rem_minmax(0,1fr)]"
-      : weekdaysOnly
-        ? "grid-cols-[3.5rem_repeat(5,minmax(0,1fr))]"
-        : "grid-cols-[3.5rem_repeat(7,minmax(0,1fr))]",
-  );
   const dateFormat = new Intl.DateTimeFormat(locale, {
     weekday: "short",
     day: "numeric",
@@ -156,6 +146,14 @@ export function PlanWeekGrid({
     const daySlots = slots.filter(({ plan }) => planAppearsOn(plan, date));
     return { date, daySlots, layout: packTimedSlots(daySlots.map(({ plan }) => plan)) };
   });
+  const dayWidths = columns.map(({ layout }) => (layout.some(({ lanes }) => lanes > 1) ? 14 : 6.5));
+  const gridTemplateColumns = oneDay
+    ? "3.25rem minmax(0,1fr)"
+    : `3.5rem ${dayWidths.map((width) => `minmax(${width}rem,1fr)`).join(" ")}`;
+  const minWidth = oneDay
+    ? undefined
+    : `${Math.max(weekdaysOnly ? 42 : 57, 3.5 + dayWidths.reduce((total, width) => total + width, 0))}rem`;
+  const gridStyle = { gridTemplateColumns, minWidth };
   const firstHour = Math.min(
     8,
     ...columns.flatMap(({ layout }) => layout.map(({ start }) => Math.floor(start / 60))),
@@ -180,7 +178,7 @@ export function PlanWeekGrid({
     const observer = new ResizeObserver(showSelected);
     observer.observe(grid);
     return () => observer.disconnect();
-  }, [week, selected, oneDay, weekdaysOnly]);
+  }, [week, selected, oneDay, gridTemplateColumns]);
 
   function dropZone(date: string) {
     return {
@@ -202,7 +200,7 @@ export function PlanWeekGrid({
       tabIndex={0}
       aria-label={t(oneDay ? "dayGrid" : "weekGrid")}
     >
-      <div className={cn(gridColumns, "sticky top-0 z-20 border-b bg-card")}>
+      <div className="sticky top-0 z-20 grid border-b bg-card" style={gridStyle}>
         <div className="sticky left-0 z-10 flex items-end justify-end bg-card p-2 text-xs text-muted-foreground">
           {t("hours")}
         </div>
@@ -262,8 +260,8 @@ export function PlanWeekGrid({
           </div>
         ))}
       </div>
-      <div className={cn("relative", !oneDay && minWidth)}>
-        <div className={gridColumns}>
+      <div className="relative" style={{ minWidth }}>
+        <div className="grid" style={gridStyle}>
           <div className="sticky left-0 z-10 bg-card">
             {hours.map((hour, index) => (
               <div
