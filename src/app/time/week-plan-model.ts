@@ -81,7 +81,7 @@ export function packTimedSlots(plans: TimePlan[], timeZone?: string) {
   let groupStart = 0;
   let groupEnd = 0;
   for (const [index, slot] of positioned.entries()) {
-    if (index > 0 && slot.start >= groupEnd) {
+    if (slot.start >= groupEnd) {
       for (const previous of positioned.slice(groupStart, index)) previous.lanes = laneEnds.length;
       laneEnds = [];
       groupStart = index;
