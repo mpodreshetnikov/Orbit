@@ -24,7 +24,7 @@ import {
   type TimePlanAction,
 } from "@/hooks/use-time-plans";
 import { useTimeRecurringPlanTask } from "@/hooks/use-time-recurrences";
-import { useTimeTasks } from "@/hooks/use-time-tasks";
+import { useTimeTasks, type TimeTask } from "@/hooks/use-time-tasks";
 import type { TimeWorkspace } from "@/hooks/use-time-workspace";
 import { localDateTimeUtc } from "@/lib/mcp/local-day";
 import { localDay } from "./task-views";
@@ -191,6 +191,9 @@ function PlanForm({
     data.links.filter((link) => link.member_id === data.me.id).map((link) => link.team_id),
   );
   const teams = data.teams.filter((team) => allowedTeams.has(team.id) && !team.archived_at);
+  const activeTeamIds = new Set(teams.map((team) => team.id));
+  const canPlaceTask = (task: TimeTask) =>
+    activeTeamIds.has(task.team_id) && !task.archived_at && !task.completed_at && !task.canceled_at;
   const [source, setSource] = useState<"existing" | "new" | "meeting">(
     plan?.kind === "meeting" ? "meeting" : "existing",
   );
@@ -220,6 +223,8 @@ function PlanForm({
   const request = useRef<{ payload: string; id: string }>(null);
 
   const selected = tasks.tasks.find((task) => task.id === taskId);
+  const canUseSelectedTask = Boolean(selected && canPlaceTask(selected));
+  const unavailableTargetTask = !plan && Boolean(target.taskId) && !canUseSelectedTask;
   const taskEstimate =
     source === "existing" &&
     tasks.teams.some((team) => team.id === selected?.team_id && team.estimate_unit === "minutes")
@@ -240,11 +245,8 @@ function PlanForm({
   const searchTerm = search.trim().toLocaleLowerCase();
   const choices = tasks.tasks.filter(
     (task) =>
-      task.id === taskId ||
-      (allowedTeams.has(task.team_id) &&
-        !task.archived_at &&
-        !task.completed_at &&
-        !task.canceled_at &&
+      canPlaceTask(task) &&
+      (task.id === taskId ||
         `${identifiers.get(task.id) ?? ""} ${task.title}`.toLocaleLowerCase().includes(searchTerm)),
   );
   const dateChanged = !plan || plan.plan_date !== date;
@@ -259,7 +261,9 @@ function PlanForm({
   const canSave =
     moving ||
     Boolean(plan) ||
-    (source === "existing" ? Boolean(selected) : Boolean(teamId && title.trim()));
+    (source === "existing"
+      ? canUseSelectedTask
+      : Boolean(activeTeamIds.has(teamId) && title.trim()));
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -336,6 +340,11 @@ function PlanForm({
         setError(undefined);
       }}
     >
+      {unavailableTargetTask && (
+        <p role="alert" className="text-sm text-destructive">
+          {t("unavailableTargetTask")}
+        </p>
+      )}
       {googleReadOnly && (
         <p className="rounded-lg border bg-muted/40 p-3 text-sm text-muted-foreground">
           {google("lockedFields")}

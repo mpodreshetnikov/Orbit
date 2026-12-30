@@ -195,6 +195,7 @@ describe("Time record list", () => {
   it.each([
     [{ revision: 11 }, 11],
     [{ revision: "11" }, 4],
+    [17, 4],
     [null, 4],
   ])(
     "moves the interval to trash and offers Undo using revision %j",
@@ -375,4 +376,45 @@ describe("Deleted time records", () => {
     rerender(<TrackingTrash data={data} />);
     expect(screen.getByText("No deleted time records.")).toBeVisible();
   });
+});
+
+it("keeps a running record running at the clipping boundary and does not mark one session as parallel", () => {
+  const ongoing = entry({ end_at: null, parallel_group_id: "one-session", source: "timer" });
+  const second = entry({
+    id: "split",
+    parallel_group_id: "one-session",
+    start_at: endAt,
+    end_at: startAt,
+  });
+  view(
+    <TrackingRecordList
+      data={data}
+      entries={[ongoing, second]}
+      now={now}
+      bounds={new Map([[ongoing.id, { from: Date.parse(startAt), to: now }]])}
+    />,
+  );
+  const [running, empty] = screen.getAllByRole("listitem").map((row) => within(row));
+  expect(running.getByText(/09:00–Running/)).toBeVisible();
+  expect(running.queryByLabelText("Work in parallel")).not.toBeInTheDocument();
+  expect(empty.queryByLabelText("Work in parallel")).not.toBeInTheDocument();
+  expect(empty.getByTitle("0 seconds")).toHaveTextContent("0:00");
+});
+
+it("omits work actions on archived tasks and uses actual time when estimates are not minutes", () => {
+  hooks.entries.mockReturnValue({ data: [entry({})] });
+  const archived = { ...task, archived_at: startAt };
+  const page = view(<TrackingTaskPanel data={data} task={archived} estimateUnit="points" />, true);
+  expect(screen.getByText("1:00 recorded")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Start timer" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Add time" })).not.toBeInTheDocument();
+  page.rerender(
+    <TrackingTaskPanel
+      data={{ ...data, settings: { ...data.settings, show_time_tracking: false } }}
+      task={archived}
+      estimateUnit="minutes"
+    />,
+  );
+  expect(hooks.entries).toHaveBeenLastCalledWith(undefined, { taskId: task.id });
+  expect(screen.queryByText("1:00 recorded")).not.toBeInTheDocument();
 });

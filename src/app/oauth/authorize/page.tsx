@@ -125,13 +125,10 @@ export default async function AuthorizePage({
     getOAuthSigningSecret(),
   );
 
-  const scopes = authorizeRequest.scope
-    .split(/\s+/)
-    .filter(Boolean)
-    .map((scope) => {
-      const key = SCOPE_DESCRIPTION_KEYS[scope];
-      return { scope, description: key ? t(key) : scope };
-    });
+  const scopes = Array.from(authorizeRequest.scope.matchAll(/\S+/g), ([scope]) => {
+    const key = SCOPE_DESCRIPTION_KEYS[scope];
+    return { scope, description: key ? t(key) : scope };
+  });
 
   return (
     <ConsentForm

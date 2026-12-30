@@ -154,17 +154,17 @@ function publishDiagnostics(artifact, env, log) {
   // GitHub accepts ten error annotations per step. Leave room for the omission
   // notice and parameters by limiting each annotation's details to 3800 bytes.
   const groups = Array.from(Map.groupBy(artifact.survivors, (survivor) => survivor.path).values());
-  const annotations = Array.from({ length: Math.min(groups.length, 10) }, () => []);
-  for (const [index, group] of groups.entries()) {
-    for (const survivor of group) annotations[index % annotations.length].push(survivor);
-  }
-  for (const annotation of annotations) {
-    const first = annotation[0];
-    const file = escapeCommand(first.path).replaceAll(",", "%2C").replaceAll(":", "%3A");
+  // Show smaller files first so a single crowded file cannot hide their locations.
+  const survivors = groups.sort((a, b) => a.length - b.length).flat();
+  const annotations = [];
+  let published = 0;
+  for (let index = 0; index < survivors.length && annotations.length < 10; ) {
+    const first = survivors[index];
     const lines = [];
     let remaining = 3800;
     let previousPath;
-    for (const survivor of annotation) {
+    for (; index < survivors.length; index += 1) {
+      const survivor = survivors[index];
       const location = survivorText(survivor);
       const line = escapeCommand(
         previousPath === survivor.path ? location : `${survivor.path}\n${location}`,
@@ -174,8 +174,23 @@ function publishDiagnostics(artifact, env, log) {
       lines.push(line);
       previousPath = survivor.path;
     }
-    const omitted = annotation.length - lines.length;
-    if (omitted) lines.push(`${omitted} more in shard.json.`);
+    if (lines.length === 0) {
+      // Even a single location can exceed the limit if the path is very long.
+      index += 1;
+      continue;
+    }
+    published += lines.length;
+    annotations.push({ first, lines });
+  }
+  const omitted = survivors.length - published;
+  if (omitted) {
+    const notice = `${omitted} more in shard.json.`;
+    const last = annotations.at(-1);
+    if (last) last.lines.push(notice);
+    else log(`::error::${notice}`);
+  }
+  for (const { first, lines } of annotations) {
+    const file = escapeCommand(first.path).replaceAll(",", "%2C").replaceAll(":", "%3A");
     log(`::error file=${file},line=${first.line},col=${first.column}::${lines.join("%0A")}`);
   }
 }

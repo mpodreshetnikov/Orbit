@@ -99,11 +99,7 @@ export function normalizeCalendarPlans(payload: Json): TimePlan[] {
   });
 }
 
-function addDays(date: string, days: number) {
-  const instant = new Date(`${date}T00:00:00Z`);
-  instant.setUTCDate(instant.getUTCDate() + days);
-  return instant.toISOString().slice(0, 10);
-}
+const dayMs = 86_400_000;
 
 export function useTimePlans(workspaceId: string, range: PlanRange) {
   const userId = useTimeUserId();
@@ -117,17 +113,15 @@ export function useTimePlans(workspaceId: string, range: PlanRange) {
       const auth = await authorization(db, userId);
       if (range.from && range.to && !range.trash && !range.taskId) {
         const plans = new Map<string, TimePlan>();
-        for (let from = range.from; from <= range.to; ) {
+        const last = Date.parse(range.to);
+        for (let from = Date.parse(range.from); from <= last; ) {
           signal.throwIfAborted();
-          const to: string =
-            Date.parse(range.to) - Date.parse(from) > 366 * 86_400_000
-              ? addDays(from, 366)
-              : range.to;
+          const to = Math.min(last, from + 366 * dayMs);
           const { data, error } = await db
             .rpc("time_calendar_range", {
               p_workspace_id: workspaceId,
-              p_from: from,
-              p_to: to,
+              p_from: new Date(from).toISOString().slice(0, 10),
+              p_to: new Date(to).toISOString().slice(0, 10),
               p_member_id: range.memberId,
             })
             .abortSignal(signal)
@@ -137,8 +131,7 @@ export function useTimePlans(workspaceId: string, range: PlanRange) {
             if (!range.openOnly || (!plan.completed_at && !plan.canceled_at))
               plans.set(plan.id, plan);
           }
-          if (to === range.to) break;
-          from = addDays(to, 1);
+          from = to + dayMs;
         }
         return [...plans.values()];
       }

@@ -136,12 +136,6 @@ export function WeekRepeatList({
               {series.map((item) => {
                 const next = nearest.data?.[item.id];
                 const cutover = next?.occurrenceDate;
-                const date =
-                  cutover && cutover >= today
-                    ? cutover
-                    : item.anchor_date > today
-                      ? item.anchor_date
-                      : today;
                 return (
                   <li
                     key={item.id}
@@ -209,7 +203,9 @@ export function WeekRepeatList({
                           )}
                           {item.enabled ? (
                             <DropdownMenuItem
-                              onSelect={() => setEdit({ date, seriesId: item.id, action: "pause" })}
+                              onSelect={() =>
+                                setEdit({ date: today, seriesId: item.id, action: "pause" })
+                              }
                             >
                               {t("pause")}
                             </DropdownMenuItem>
@@ -220,7 +216,9 @@ export function WeekRepeatList({
                           )}
                           <DropdownMenuItem
                             className="text-destructive focus:text-destructive"
-                            onSelect={() => setEdit({ date, seriesId: item.id, action: "trash" })}
+                            onSelect={() =>
+                              setEdit({ date: today, seriesId: item.id, action: "trash" })
+                            }
                           >
                             {t("trash")}
                           </DropdownMenuItem>

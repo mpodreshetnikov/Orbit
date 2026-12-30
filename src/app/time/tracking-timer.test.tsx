@@ -117,6 +117,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.useRealTimers();
 });
 
 describe("Work timer", () => {
@@ -180,6 +181,13 @@ describe("Work timer", () => {
         ],
         intervals: [
           ...running.intervals,
+          { session_id: "other", start_at: "2026-01-02T07:00:00Z", end_at: "2026-01-02T07:30:00Z" },
+          {
+            session_id: "other",
+            start_at: "2026-01-02T08:00:00Z",
+            end_at: null,
+            deleted_at: "2026-01-02T08:10:00Z",
+          },
           { session_id: "other", start_at: "2026-01-02T10:00:00Z", end_at: null },
         ],
       },
@@ -627,5 +635,114 @@ describe("Timer sessions and header", () => {
       revision: 6,
       action: { type: "switch", task_id: null },
     });
+  });
+});
+
+describe("Timer context actions and live display", () => {
+  it("blocks context actions while hidden, loading, or saving and recovers when data is ready", async () => {
+    function ContextActions() {
+      const controls = useTrackingTimer();
+      const [result, setResult] = React.useState("Unchanged");
+      return (
+        <>
+          <button type="button" onClick={() => controls?.openStart({ planId: "p" })}>
+            Start slot from plan
+          </button>
+          <button
+            type="button"
+            onClick={() =>
+              void controls
+                ?.run({ type: "pause" })
+                .then((ok) => setResult(ok ? "Saved" : "Unchanged"))
+            }
+          >
+            Pause from elsewhere
+          </button>
+          <output aria-label="Timer command result">{result}</output>
+        </>
+      );
+    }
+    const host = (tracking = true) => timerTree({ tracking, children: <ContextActions /> });
+    const mounted = render(host(false));
+    const start = () =>
+      fireEvent.click(screen.getByRole("button", { name: "Start slot from plan" }));
+    const pause = async () => {
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Pause from elsewhere" }));
+      });
+    };
+    start();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+
+    mock.timer.mockReturnValue({ data: undefined });
+    mounted.rerender(host());
+    start();
+    await pause();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Timer command result")).toHaveTextContent("Unchanged");
+
+    mock.timer.mockReturnValue({ data: running });
+    mock.pending.mockReturnValue(true);
+    mounted.rerender(host());
+    start();
+    await pause();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(mock.command).not.toHaveBeenCalled();
+
+    mock.pending.mockReturnValue(false);
+    mounted.rerender(host());
+    start();
+    const picker = within(screen.getByRole("dialog", { name: "Start timer" }));
+    expect(picker.getByRole("radio", { name: "Morning review" })).toBeChecked();
+    fireEvent.click(picker.getByRole("button", { name: "Cancel" }));
+    await pause();
+    expect(mock.command).toHaveBeenCalledExactlyOnceWith({
+      revision: 6,
+      action: { type: "pause" },
+    });
+    expect(screen.getByLabelText("Timer command result")).toHaveTextContent("Saved");
+  });
+
+  it("ticks the timer display and preserves the original tab title after details are hidden and unmounted", () => {
+    vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
+    vi.setSystemTime(new Date("2026-01-02T09:00:15Z"));
+    document.title = "Work overview";
+    mock.timer.mockReturnValue({ data: running });
+    const view = render(timerTree());
+    expect(screen.getByLabelText("Running · 0:00:15")).toBeVisible();
+    expect(document.title).toBe("● 0:00:15 A-1");
+    act(() => vi.advanceTimersByTime(2000));
+    expect(screen.getByLabelText("Running · 0:00:17")).toBeVisible();
+    expect(document.title).toBe("● 0:00:17 A-1");
+    view.rerender(timerTree({ tracking: false }));
+    expect(screen.queryByLabelText("Running · 0:00:17")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Stop" })).toBeEnabled();
+    expect(document.title).toBe("● Running");
+    view.unmount();
+    expect(document.title).toBe("Work overview");
+  });
+
+  it("rejects a nonexistent local clock time without making a command and resets it on dismissal", () => {
+    vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-03-08T12:00:00Z"));
+    mock.timer.mockReturnValue({ data: running });
+    const local = {
+      ...workspace,
+      settings: { ...workspace.settings, time_zone: "America/New_York" },
+    };
+    show({ data: local, children: <ParticipantEditButton sessionId="s" /> });
+    const edit = screen.getByRole("button", { name: "Edit participant" });
+    fireEvent.click(edit);
+    const dialog = within(screen.getByRole("dialog", { name: "Edit start time" }));
+    expect(dialog.queryByRole("alert")).not.toBeInTheDocument();
+    fireEvent.change(dialog.getByLabelText("Date and time"), {
+      target: { value: "2026-03-08T02:10" },
+    });
+    fireEvent.click(dialog.getByRole("button", { name: "Save" }));
+    expect(dialog.getByRole("alert")).toHaveTextContent("Enter a valid local time up to now.");
+    expect(mock.command).not.toHaveBeenCalled();
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    fireEvent.click(edit);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 });

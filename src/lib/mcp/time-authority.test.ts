@@ -1,6 +1,11 @@
+import type { SupabaseClient } from "@supabase/supabase-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createUserScopedSupabaseClient, invokeEdgeFunctionAsUser } from "./supabase-user-client";
-import { createTimeMcpAgentClient } from "./time-authority";
+import {
+  asTimeMcpAuthority,
+  createTimeMcpAgentClient,
+  resolveTimeMcpAuthority,
+} from "./time-authority";
 
 const { createClient } = vi.hoisted(() => ({ createClient: vi.fn() }));
 vi.mock("@supabase/supabase-js", () => ({ createClient }));
@@ -71,5 +76,82 @@ describe("Time MCP database authority", () => {
       "cannot issue a human database session",
     );
     expect(createClient).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    null,
+    "not-an-authority",
+    { ...timeAuthority, workspaceId: null },
+    { ...timeAuthority, actorId: 5 },
+    { ...timeAuthority, teamId: null },
+    { ...timeAuthority, sponsorId: 5 },
+    { ...timeAuthority, scopes: "time:read" },
+    { ...timeAuthority, scopes: ["time:draft"] },
+    { ...timeAuthority, scopes: ["time:read", "health:write"] },
+  ])("rejects malformed or out-of-scope authority %j", (value) => {
+    expect(asTimeMcpAuthority(value)).toBe(undefined);
+  });
+
+  it("resolves only the intersection of OAuth and live Time scopes", async () => {
+    const rpc = vi.fn().mockResolvedValue({
+      data: [
+        {
+          workspace_id: timeAuthority.workspaceId,
+          team_id: timeAuthority.teamId,
+          agent_member_id: timeAuthority.actorId,
+          sponsor_member_id: timeAuthority.sponsorId,
+          scopes: ["time:read"],
+        },
+      ],
+      error: null,
+    });
+    const client = { rpc } as unknown as SupabaseClient;
+
+    await expect(
+      resolveTimeMcpAuthority(
+        {
+          token: "fixture-token",
+          clientId: "registered-client",
+          scopes: ["time:read", "time:draft"],
+          extra: auth,
+        },
+        client,
+      ),
+    ).resolves.toEqual(timeAuthority);
+    expect(rpc).toHaveBeenCalledExactlyOnceWith("time_mcp_resolve_grant", {
+      p_grant_id: auth.grantId,
+      p_auth_user_id: auth.authUserId,
+      p_client_id: "registered-client",
+    });
+  });
+
+  it("does not resolve a Time grant when the scope or integration is unavailable", async () => {
+    const rpc = vi.fn();
+    const client = { rpc } as unknown as SupabaseClient;
+    const verified = { token: "fixture-token", clientId: "registered-client", extra: auth };
+
+    await expect(
+      resolveTimeMcpAuthority({ ...verified, scopes: ["time:draft"] }, client),
+    ).resolves.toBeNull();
+    vi.stubEnv("MCP_TIME_ENABLED", "");
+    await expect(
+      resolveTimeMcpAuthority({ ...verified, scopes: ["time:read"] }, client),
+    ).resolves.toBeNull();
+    expect(rpc).not.toHaveBeenCalled();
+  });
+
+  it("reports a live grant lookup failure rather than treating it as an absent grant", async () => {
+    const rpc = vi.fn().mockResolvedValue({ error: { code: "XX000" }, data: null });
+    const client = { rpc } as unknown as SupabaseClient;
+    const verified = {
+      token: "fixture-token",
+      clientId: "registered-client",
+      scopes: ["time:read"],
+      extra: auth,
+    };
+
+    await expect(resolveTimeMcpAuthority(verified, client)).rejects.toThrow(
+      "Time access verification is unavailable.",
+    );
   });
 });

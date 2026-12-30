@@ -24,13 +24,14 @@ import {
 
 const capture = vi.hoisted(() => ({
   mutate: vi.fn(),
+  pending: false,
   entries: vi.fn(),
   timer: vi.fn(),
   command: vi.fn(),
 }));
 vi.mock("@/hooks/use-time-tracking-entries", () => ({
   useTimeWorkEntries: capture.entries,
-  useTimeWorkMutation: () => ({ mutateAsync: capture.mutate }),
+  useTimeWorkMutation: () => ({ mutateAsync: capture.mutate, isPending: capture.pending }),
 }));
 vi.mock("@/hooks/use-time-tracking", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/hooks/use-time-tracking")>()),
@@ -103,6 +104,7 @@ function show(component: React.ReactNode) {
 }
 
 beforeEach(() => {
+  capture.pending = false;
   capture.mutate.mockReset().mockResolvedValue({});
   capture.entries.mockReset().mockReturnValue({ data: [] });
   capture.timer.mockReset().mockReturnValue({});
@@ -389,4 +391,32 @@ it("preserves elapsed placement across a repeated hour and rejects future or ove
   ).toBeNull();
   expect(trackingRetimedRange(fallback, "end", 1, Date.parse(fallback.end_at!))).toBeNull();
   expect(trackingRetimedRange({ ...fallback, end_at: null }, "end", 1, now)).toBeNull();
+});
+
+it.each([
+  [new TimeTrackingError("PT409"), "This record changed. Review the latest values and try again."],
+  [new Error("unavailable"), "Could not save the tracking change."],
+])("offers a usable record editor after an unsuccessful resize", async (error, message) => {
+  const logged = record({});
+  capture.entries.mockReturnValue({ data: [logged] });
+  capture.mutate.mockRejectedValueOnce(error);
+  const slices = trackingDaySlices([logged], date, now);
+  const scale = (
+    <TrackingActualScale slices={slices} data={workspace} date={date} now={now} hourHeight={60} />
+  );
+  const { rerender } = show(scale);
+  const start = () => screen.getByRole("button", { name: "Adjust start · Logged work" });
+  const end = () => screen.getByRole("button", { name: "Adjust end · Logged work" });
+  capture.pending = true;
+  rerender(React.cloneElement(scale));
+  expect(start()).toBeDisabled();
+  expect(end()).toBeDisabled();
+  capture.pending = false;
+  rerender(React.cloneElement(scale));
+  expect(end()).toBeEnabled();
+  fireEvent.keyDown(end(), { key: "ArrowDown" });
+  expect(await screen.findByText(message)).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Edit time record" }));
+  const editor = within(screen.getByRole("dialog", { name: "Edit time record" }));
+  expect(editor.getByLabelText("End")).toHaveValue("03:30");
 });

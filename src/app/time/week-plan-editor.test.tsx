@@ -111,6 +111,7 @@ function backend(overrides: Record<string, Override> = {}) {
       { id: "canceled", team_id: "home", title: "Canceled budget", canceled_at: day },
       { id: "archived", team_id: "home", title: "Archived budget", archived_at: day },
       { id: "outside", team_id: "outside", title: "Outside budget" },
+      { id: "former", team_id: "old", title: "Budget from a former team" },
     ],
     time_task_identifiers: [
       { task_id: task.id, identifier: "HOME-42", is_current: true },
@@ -279,6 +280,75 @@ it("requires fresh confirmation when the chosen date changes after a warning", a
     }),
   ]);
 });
+
+it.each([
+  ["a task on an archived team", "former", /Budget from a former team/],
+  ["an archived task", "archived", /Archived budget/],
+  ["a deleted task omitted by the query", "deleted", /Deleted budget/],
+] as const)(
+  "does not submit %s even when it was opened directly",
+  async (_label, taskId, taskLabel) => {
+    const writes = backend();
+    show({ date: day, taskId });
+    expect(await screen.findByLabelText("Date", { exact: true })).toBeVisible();
+    if (taskId !== "deleted") expect(screen.getByText(taskLabel)).toBeVisible();
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      messages.time.planner.unavailableTargetTask,
+    );
+    expect(save()).toBeDisabled();
+    expect(writes).toEqual([]);
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.getByRole("status")).toHaveTextContent("Back to planner");
+  },
+);
+
+it.each(["existing", "meeting"] as const)(
+  "requires a new active team when the selected %s task team is archived mid-edit",
+  async (source) => {
+    const writes = backend();
+    const cache = new QueryClient();
+    const onClose = vi.fn();
+    const editor = (workspace: TimeWorkspace) => (
+      <QueryClientProvider client={cache}>
+        <NextIntlClientProvider locale="en" timeZone="UTC" messages={messages}>
+          <WeekPlanEditor data={workspace} target={{ date: day }} onClose={onClose} />
+        </NextIntlClientProvider>
+      </QueryClientProvider>
+    );
+    const { rerender } = render(editor(data));
+    const user = userEvent.setup();
+    if (source === "existing") {
+      await user.selectOptions(
+        await screen.findByRole("combobox", { name: "Choose a task" }),
+        "budget",
+      );
+    } else {
+      await user.selectOptions(await screen.findByRole("combobox", { name: "Add" }), "meeting");
+      await user.selectOptions(screen.getByRole("combobox", { name: "Team" }), team.id);
+      fireEvent.change(screen.getByRole("textbox", { name: "Title" }), {
+        target: { value: "Review" },
+      });
+    }
+    expect(save()).toBeEnabled();
+    rerender(
+      editor({
+        ...data,
+        teams: data.teams.map((item) =>
+          item.id === team.id ? { ...item, archived_at: day } : item,
+        ),
+      }),
+    );
+    expect(save()).toBeDisabled();
+    expect(writes).toEqual([]);
+    if (source === "existing") {
+      expect(screen.queryByRole("option", { name: "HOME-42 · Finish budget" })).toBeNull();
+      await user.selectOptions(screen.getByRole("combobox", { name: "Choose a task" }), "points");
+    } else {
+      await user.selectOptions(screen.getByRole("combobox", { name: "Team" }), "office");
+    }
+    expect(save()).toBeEnabled();
+  },
+);
 
 it("creates an unscheduled new task in the selected active project and team", async () => {
   const writes = backend();
@@ -536,6 +606,43 @@ it("starts a weekly recurrence from an existing meeting", async () => {
   expect(dialog.getByLabelText("First occurrence")).toHaveValue(day);
   await user.keyboard("{Escape}");
   expect(screen.getByRole("status")).toHaveTextContent("Back to planner");
+});
+
+it.each([
+  ["another member's meeting", { member_id: "peer" }],
+  ["a completed one-off meeting", { completed_at: day }],
+  ["a canceled recurring meeting", { canceled_at: day, series_id: "series" }],
+] as const)("does not offer recurrence edits for %s", async (_label, patch) => {
+  backend();
+  show({ date: day, plan: { ...native, ...patch } });
+  expect(await screen.findByRole("textbox", { name: "Title" })).toHaveValue(native.title);
+  expect(screen.queryByRole("button", { name: "Repeat…" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Edit this and future" })).not.toBeInTheDocument();
+});
+
+it("still offers future edits when a recurring occurrence is complete", async () => {
+  backend();
+  show({ date: day, plan: { ...native, completed_at: day, series_id: "series" } });
+  expect(await screen.findByRole("button", { name: "Edit this and future" })).toBeVisible();
+});
+
+it("does not materialize a calendar-linked task occurrence marked read-only", async () => {
+  const materialize = vi.fn<Override>(() => fail("42501", 403));
+  backend({ time_materialize_plan_task: materialize });
+  show({
+    date: day,
+    plan: {
+      ...native,
+      kind: "task",
+      source: "calendar",
+      series_id: "series",
+      task_id: null,
+      is_read_only: true,
+    },
+  });
+  expect(await screen.findByRole("textbox", { name: "Custom title in the plan" })).toBeDisabled();
+  expect(screen.queryByRole("button", { name: "Repeat…" })).not.toBeInTheDocument();
+  expect(materialize).not.toHaveBeenCalled();
 });
 
 function googleCalendars() {

@@ -1,13 +1,26 @@
 import React, { useState } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, within } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  renderHook,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { NextIntlClientProvider } from "next-intl";
 import { expect, it, vi } from "vitest";
 import type { CatalogDirection } from "@/hooks/use-time-catalog";
-import type { TimeGoalPeriod } from "@/hooks/use-time-goals";
+import {
+  useTimeGoalActions,
+  useTimeGoalPeriods,
+  type TimeGoalPeriod,
+} from "@/hooks/use-time-goals";
 import type { TimeTask } from "@/hooks/use-time-tasks";
 import messages from "@/messages/en.json";
+import { GoalBindings } from "./week-goal-bindings";
 import { WeekGoalDetail } from "./week-goal-detail";
 
 const fetchDb = vi.hoisted(() => vi.fn<typeof fetch>());
@@ -21,6 +34,7 @@ vi.mock("@/lib/supabase", async () => {
   return {
     createClient: () => ({
       rpc: db.rpc.bind(db),
+      from: db.from.bind(db),
       auth: {
         getSession: async () => ({ data: { session } }),
         onAuthStateChange: (listener: (event: string, value: typeof session) => void) => {
@@ -335,5 +349,156 @@ it.each([
         ...(reviewing && { p_note: "Still waiting" }),
       },
     });
+  },
+);
+
+it("keeps a deep direction discoverable without its ancestors and caps visual indentation", () => {
+  const tree = Array.from({ length: 7 }, (_, index) =>
+    direction(`level-${index}`, index === 6 ? "Deep invoices" : `Level ${index}`, {
+      parent_id: index > 0 ? `level-${index - 1}` : null,
+    }),
+  ).reverse();
+  render(
+    <NextIntlClientProvider locale="en" timeZone="UTC" messages={messages}>
+      <GoalBindings goal={goal} tasks={[]} directions={tree} pending={false} apply={vi.fn()} />
+    </NextIntlClientProvider>,
+  );
+  fireEvent.click(screen.getByText("Choose tasks and directions"));
+  expect(screen.getAllByRole("checkbox").map((box) => box.parentElement?.textContent)).toEqual([
+    "Level 0",
+    "Level 1",
+    "Level 2",
+    "Level 3",
+    "Level 4",
+    "Level 5",
+    "Deep invoices",
+  ]);
+  fireEvent.change(screen.getByRole("searchbox", { name: "Find a task or direction" }), {
+    target: { value: "  dEep INVOICES  " },
+  });
+  const result = checked("Deep invoices");
+  expect(screen.getAllByRole("checkbox")).toHaveLength(1);
+  expect(result.closest("li")).toHaveStyle({ paddingInlineStart: "50px" });
+});
+
+it("only submits eligible selected tasks and directions after the pending write ends", async () => {
+  const apply = vi.fn().mockResolvedValue(true);
+  const component = (pending: boolean) => (
+    <NextIntlClientProvider locale="en" timeZone="UTC" messages={messages}>
+      <GoalBindings
+        goal={goal}
+        tasks={tasks}
+        directions={directions}
+        pending={pending}
+        apply={apply}
+      />
+    </NextIntlClientProvider>
+  );
+  const view = render(component(true));
+  fireEvent.click(screen.getByText("Choose tasks and directions"));
+  fireEvent.click(checked("Prepare draft"));
+  fireEvent.click(checked("Train staffInclude"));
+  fireEvent.click(checked("Former directionExcluded"));
+  fireEvent.click(checked("Invoices"));
+  expect(button("Include")).toBeDisabled();
+  expect(button("Exclude")).toBeDisabled();
+  expect(button("Clear binding")).toBeDisabled();
+  expect(button("Remove exclusion · Former direction")).toBeDisabled();
+  fireEvent.click(button("Include"));
+  expect(apply).not.toHaveBeenCalled();
+  view.rerender(component(false));
+  await act(async () => {
+    fireEvent.click(button("Include"));
+  });
+  expect(apply).toHaveBeenCalledExactlyOnceWith({
+    action: "include",
+    taskIds: ["open"],
+    directionIds: ["child"],
+  });
+  expect(checked("Prepare draft")).not.toBeChecked();
+  expect(checked("Invoices")).not.toBeChecked();
+});
+
+it("loads task-linked goal details in batches and does not invent a goal absent from the detail query", async () => {
+  const progress = Array.from({ length: 101 }, (_, index) => ({
+    goal_id: `goal-${index}`,
+    status: "in_progress",
+    task_ids: ["open"],
+    completed_task_ids: [],
+    work_seconds: index,
+  }));
+  const detailIds: string[][] = [];
+  fetchDb.mockImplementation(async (input, init) => {
+    const uri = new URL(String(input));
+    if (uri.pathname.endsWith("/time_read_goal_periods")) {
+      expect(JSON.parse(String(init?.body))).toEqual({
+        p_workspace_id: "workspace",
+        p_task_id: "open",
+      });
+      return Response.json(progress);
+    }
+    const ids = (uri.searchParams.get("id") ?? "").slice(4, -1).split(",").filter(Boolean);
+    detailIds.push(ids);
+    if (detailIds.length > 2) return Response.json({ code: "unexpected" }, { status: 500 });
+    return Response.json(
+      ids
+        .filter((id) => id !== "goal-50")
+        .map((id) => ({
+          id,
+          title: `Detail ${id}`,
+          time_goal_tasks: [{ task_id: "open", mode: "include" }],
+          time_goal_directions: [{ direction_id: "parent", mode: "exclude" }],
+        })),
+    );
+  });
+  const cache = new QueryClient();
+  const wrapper = ({ children }: { children: React.ReactNode }) => (
+    <QueryClientProvider client={cache}>{children}</QueryClientProvider>
+  );
+  const { result } = renderHook(() => useTimeGoalPeriods("workspace", { taskId: "open" }), {
+    wrapper,
+  });
+  await waitFor(() => expect(result.current.data).toHaveLength(100));
+  expect(detailIds).toEqual([progress.slice(0, 100).map((row) => row.goal_id), ["goal-100"]]);
+  expect(result.current.data?.at(-1)).toEqual(
+    expect.objectContaining({
+      id: "goal-100",
+      title: "Detail goal-100",
+      taskIds: ["open"],
+      workSeconds: 100,
+      taskBindings: [{ task_id: "open", mode: "include" }],
+      directionBindings: [{ direction_id: "parent", mode: "exclude" }],
+    }),
+  );
+  expect(result.current.data?.some(({ id }) => id === "goal-50")).toBe(false);
+});
+
+it.each([
+  { code: "PT409", status: 409, refresh: true },
+  { code: "42501", status: 403, refresh: false },
+])(
+  "invalidates goal caches only for actionable write failures",
+  async ({ code, status, refresh }) => {
+    backend(() => failed(code, status));
+    const cache = new QueryClient();
+    const key = ["time-goals", "user", "workspace", {}];
+    const unrelated = ["time-goals", "user", "elsewhere", {}];
+    cache.setQueryData(key, [goal]);
+    cache.setQueryData(unrelated, []);
+    const wrapper = ({ children }: { children: React.ReactNode }) => (
+      <QueryClientProvider client={cache}>{children}</QueryClientProvider>
+    );
+    const { result } = renderHook(() => useTimeGoalActions("workspace"), { wrapper });
+    await act(async () => {
+      await expect(
+        result.current.updateGoal.mutateAsync({
+          goalId: goal.id,
+          revision: goal.revision,
+          patch: { title: "Updated" },
+        }),
+      ).rejects.toMatchObject({ code });
+    });
+    expect(cache.getQueryState(key)?.isInvalidated).toBe(refresh);
+    expect(cache.getQueryState(unrelated)?.isInvalidated).toBe(false);
   },
 );

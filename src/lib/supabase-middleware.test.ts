@@ -382,8 +382,10 @@ describe("updateSession", () => {
     const { updateSession } = await import("./supabase-middleware");
     const response = await updateSession(request);
 
-    expect(response).toEqual(expect.objectContaining({ kind: "next" }));
-    expect(mockRefs.next).toHaveBeenCalledTimes(2);
+    expect(response).toBe(mockRefs.next.mock.results[1]?.value);
+    expect(mockRefs.next).toHaveBeenNthCalledWith(1, { request });
+    expect(mockRefs.next).toHaveBeenNthCalledWith(2, { request });
+    expect(response.cookies.set).toHaveBeenCalledExactlyOnceWith("sb", "token", { path: "/" });
     expect(cookieSet).toHaveBeenCalledWith("sb", "token");
   });
 });

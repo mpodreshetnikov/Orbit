@@ -111,6 +111,33 @@ describe("Time draft hooks", () => {
     );
   });
 
+  it("scopes list and decision state to the signed-in actor and workspace", async () => {
+    replies.time_drafts = json([]);
+    replies["rpc/time_reject_draft"] = json(null);
+    const { cache, wrapper } = setup();
+    const { result } = renderHook(
+      () => ({
+        drafts: useTimeDrafts("workspace"),
+        decision: useTimeDraftMutation("workspace"),
+      }),
+      { wrapper },
+    );
+    await waitFor(() => expect(result.current.drafts.data).toEqual([]));
+    const key = cache
+      .getQueryCache()
+      .findAll()
+      .find((item) => item.queryKey[0] === "time-drafts")?.queryKey;
+    expect(key).toEqual(["time-drafts", "actor", "workspace", "list"]);
+    await act(async () => {
+      await result.current.decision.mutateAsync({
+        type: "reject",
+        draft: { id: "draft", revision: 3 },
+      });
+    });
+    const currentMutation = cache.getMutationCache().getAll().at(-1);
+    expect(currentMutation?.options.mutationKey).toEqual(["time-drafts", "actor", "workspace"]);
+  });
+
   it("does not fetch an unnamed draft or a disabled preview", () => {
     const { result } = renderHook(
       () => [

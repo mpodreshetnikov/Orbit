@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   failure,
   json,
+  io,
   paged,
   prime,
   replies,
@@ -21,6 +22,7 @@ import {
 } from "./use-time-calendar";
 import {
   type TimePlanAction,
+  normalizeCalendarPlans,
   useTimePlanMutation,
   useTimePlannerPreferences,
   useTimePlans,
@@ -42,6 +44,18 @@ describe("Time planner operations", () => {
   const range = "rpc/time_calendar_range";
   const table = "time_plans";
   const preferences = "time_planner_preferences";
+
+  it("only hides a calendar projection that explicitly opts out of the planner", () => {
+    const native = { id: "native", source: "manual", calendar: { visible_in_view: false } };
+    const visible = { id: "visible", source: "calendar", calendar: { visible_in_view: true } };
+    expect(
+      normalizeCalendarPlans([
+        native,
+        visible,
+        { id: "hidden", source: "calendar", calendar: { visible_in_view: false } },
+      ]),
+    ).toEqual([native, visible]);
+  });
 
   it("reads consecutive Google projection windows and merges overlapping records by ID", async () => {
     const { cache, wrapper } = setup();
@@ -131,6 +145,48 @@ describe("Time planner operations", () => {
     expect(requests).toEqual([]);
   });
 
+  it("requests one inclusive window at the provider's 366-day boundary", async () => {
+    const rows = [{ id: "done", source: "native", completed_at: day }];
+    replies[range] = json(rows);
+    const { result } = renderHook(
+      () => useTimePlans(workspace, { memberId: member, from: "2028-01-01", to: "2029-01-01" }),
+      setup(),
+    );
+    await waitFor(() => expect(result.current.data).toEqual(rows));
+    expect(requests.map(({ body }) => body)).toEqual([
+      { p_workspace_id: workspace, p_member_id: member, p_from: "2028-01-01", p_to: "2029-01-01" },
+    ]);
+  });
+
+  it.each([
+    ["unbounded task", { taskId: "task" }, { task_id: "eq.task", deleted_at: "is.null" }],
+    [
+      "member trash",
+      { memberId: member, trash: true, from: day, to: day },
+      {
+        member_id: "eq.member",
+        hidden_by_series: "eq.false",
+        deleted_at: "not.is.null",
+        plan_date: "gte." + day,
+      },
+    ],
+  ] as const)("reads %s from persisted plans", async (_label, target, filters) => {
+    const rows = [{ id: "plan" }];
+    replies[table] = json(rows);
+    const { result } = renderHook(() => useTimePlans(workspace, target), setup());
+    await waitFor(() => expect(result.current.data).toEqual(rows));
+    expect(requests.map(({ path }) => path)).toEqual([table]);
+    for (const [filter, value] of Object.entries(filters)) {
+      expect(requests[0].params.get(filter)).toBe(value);
+    }
+    expect(requests[0].params.get("completed_at")).toBeNull();
+    expect(requests[0].params.get("canceled_at")).toBeNull();
+    if ("taskId" in target) {
+      expect(requests[0].params.get("member_id")).toBeNull();
+      expect(requests[0].params.get("plan_date")).toBeNull();
+    }
+  });
+
   it.each([
     [table, failure(), "42501"],
     [table, json(null), undefined],
@@ -184,6 +240,17 @@ describe("Time planner operations", () => {
     replies[preferences] = failure("42501");
     const { result } = renderHook(() => useTimePlannerPreferences(workspace, member), setup());
     await waitFor(() => expect(result.current.error).toMatchObject({ code: "42501" }));
+  });
+
+  it.each([
+    [null, member],
+    ["actor", ""],
+  ] as const)("keeps preference lookups idle without a session or member", async (user, target) => {
+    io.user = user;
+    const { result } = renderHook(() => useTimePlannerPreferences(workspace, target), setup());
+    await act(async () => {});
+    expect(result.current.fetchStatus).toBe("idle");
+    expect(requests).toEqual([]);
   });
 
   const keys = ["time-plans", "time-tasks", "time-catalog", "time-goals"];
@@ -264,6 +331,12 @@ describe("Time planner operations", () => {
         }),
       ]);
       expect(invalidated()).toEqual(expected);
+      expect(
+        cache
+          .getMutationCache()
+          .getAll()
+          .map(({ options }) => options.mutationKey),
+      ).toEqual([["time-plans", "actor", workspace]]);
     },
   );
 
@@ -295,6 +368,105 @@ describe("Time Google Calendar controls", () => {
   const range = "rpc/time_calendar_request_range";
   const base = [{ id: "account", label: "Personal" }];
   const imported = [{ id: "calendar", summary: "Appointments" }];
+
+  it.each([
+    [false, "actor"],
+    [true, null],
+  ] as const)(
+    "keeps availability and account settings idle without enabled access and an actor",
+    async (enabled, actor) => {
+      io.user = actor;
+      const fetch = vi.fn();
+      vi.stubGlobal("fetch", fetch);
+      renderHook(() => useTimeCalendarAvailability(enabled), setup());
+      renderHook(() => useTimeCalendarSettings(workspace, enabled), setup());
+      await act(async () => {});
+      expect(fetch).not.toHaveBeenCalled();
+      expect(requests).toEqual([]);
+    },
+  );
+
+  it("uses a stable workspace cache and polls only an open settings view", async () => {
+    replies[accounts] = json(base);
+    replies[calendars] = json(imported);
+    replies[attention] = json([]);
+    const roster = setup();
+    const settings = setup();
+    const standalone = renderHook(() => useTimeCalendarRoster(workspace, true), roster);
+    const dialog = renderHook(() => useTimeCalendarSettings(workspace, true), settings);
+    await waitFor(() => {
+      expect(standalone.result.current.data).toEqual({ accounts: base, calendars: imported });
+      expect(dialog.result.current.data).toEqual({
+        accounts: base,
+        calendars: imported,
+        attention: [],
+      });
+    });
+    const root = ["time-plans", "actor", workspace, "google-calendar"];
+    expect(roster.cache.getQueryCache().find({ queryKey: [...root, "roster"] })).toMatchObject({
+      options: { refetchInterval: false },
+    });
+    expect(settings.cache.getQueryCache().find({ queryKey: [...root, "roster"] })).toMatchObject({
+      options: { refetchInterval: 10000 },
+    });
+    expect(settings.cache.getQueryData([...root, "attention"])).toEqual([]);
+    expect(requests.find(({ path }) => path === attention)?.body).toEqual({
+      p_workspace_id: workspace,
+    });
+  });
+
+  it("does not request calendar coverage for an empty roster", async () => {
+    const { result } = renderHook(
+      () =>
+        useTimeCalendarRange(workspace, { from: day, to: day }, { today: day, zone: "UTC" }, []),
+      setup(),
+    );
+    await act(async () => {});
+    expect(result.current).toMatchObject({
+      status: "idle",
+      clipped: false,
+      connectionError: false,
+    });
+    expect(requests).toEqual([]);
+  });
+
+  it("refreshes only the current workspace planner ranges after Google coverage becomes ready", async () => {
+    replies[range] = json({ status: "ready", clipped: false });
+    const bounds = { from: day, to: day };
+    const local = { today: day, zone: "UTC" };
+    const { cache, wrapper } = setup();
+    const own = ["time-plans", "actor", workspace, "range", bounds];
+    const other = ["time-plans", "actor", "other-workspace", "range", bounds];
+    const preferences = ["time-plans", "actor", workspace, "preferences"];
+    for (const key of [own, other, preferences]) cache.setQueryData(key, []);
+    const { result } = renderHook(
+      () => useTimeCalendarRange(workspace, bounds, local, ["google"]),
+      { wrapper },
+    );
+    await waitFor(() =>
+      expect(result.current).toMatchObject({
+        status: "ready",
+        clipped: false,
+        connectionError: false,
+      }),
+    );
+    expect(
+      cache.getQueryData([
+        "time-google-calendar-range",
+        "actor",
+        workspace,
+        bounds,
+        local,
+        ["google"],
+      ]),
+    ).toEqual({
+      status: "ready",
+      clipped: false,
+    });
+    expect(cache.getQueryState(own)?.isInvalidated).toBe(true);
+    expect(cache.getQueryState(other)?.isInvalidated).toBe(false);
+    expect(cache.getQueryState(preferences)?.isInvalidated).toBe(false);
+  });
 
   it.each([
     [true, true],
@@ -377,6 +549,10 @@ describe("Time Google Calendar controls", () => {
     [
       json({ status: "outside", clipped: true }),
       { status: "outside", clipped: true, connectionError: false },
+    ],
+    [
+      json({ status: "error", clipped: false }),
+      { status: "error", clipped: false, connectionError: true },
     ],
     ...[null, 8, [], { status: "unknown", clipped: true }, { status: "ready", clipped: "yes" }].map(
       (data) => [json(data), { status: "error", clipped: false, connectionError: false }] as const,

@@ -1,6 +1,8 @@
+import type { SupabaseClient } from "@supabase/supabase-js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { POST as submitConsent } from "@/app/api/oauth/authorize/decision/route";
-import { createConsentToken, type ConsentTokenPayload } from "./crypto";
+import { createConsentToken, sha256Hex, type ConsentTokenPayload } from "./crypto";
+import { issueTimeMcpGrant } from "./time-oauth";
 
 const mocks = vi.hoisted(() => ({
   createAuthorizationCode: vi.fn(),
@@ -199,4 +201,66 @@ describe("Time OAuth consent decision", () => {
       });
     },
   );
+});
+
+describe("Time OAuth grant issuance", () => {
+  const grant = { grant_id: "issued-grant", scope: "time:read time:draft" };
+  const source = { codeId: "consumed-code" };
+
+  function adminClient(data: unknown, error: { code: string } | null = null) {
+    const rpc = vi.fn().mockResolvedValue({ data, error });
+    return { rpc, client: { rpc } as unknown as SupabaseClient };
+  }
+
+  it.each([
+    [source, { p_code_id: "consumed-code" }],
+    [{ previousId: "previous-grant" }, { p_rotated_from: "previous-grant" }],
+  ])(
+    "returns an issued grant after the RPC persists the token hashes",
+    async (input, rpcSource) => {
+      const { client, rpc } = adminClient([grant]);
+
+      const result = await issueTimeMcpGrant(input, client);
+
+      expect(result).toMatchObject({
+        kind: "issued",
+        tokens: {
+          grantId: "issued-grant",
+          scope: "time:read time:draft",
+          expiresInSeconds: 2_592_000,
+        },
+      });
+      if (result.kind !== "issued") throw new Error("expected an issued Time grant");
+      expect(rpc).toHaveBeenCalledExactlyOnceWith("time_mcp_issue_grant", {
+        ...rpcSource,
+        p_access_hash: sha256Hex(result.tokens.accessToken),
+        p_refresh_hash: sha256Hex(result.tokens.refreshToken),
+      });
+    },
+  );
+
+  it.each([
+    ["no row", []],
+    ["a missing scope", [{ grant_id: grant.grant_id }]],
+    ["a non-string scope", [{ ...grant, scope: 4 }]],
+    ["a scope without Time read", [{ ...grant, scope: "time:draft" }]],
+    ["a mixed scope", [{ ...grant, scope: "time:read health:read" }]],
+    ["a non-string grant ID", [{ ...grant, grant_id: 4 }]],
+  ])("returns unavailable when the RPC supplies %s", async (_label, data) => {
+    const { client } = adminClient(data);
+
+    await expect(issueTimeMcpGrant(source, client)).resolves.toEqual({ kind: "unavailable" });
+  });
+
+  it("does not issue tokens when the RPC returns an error alongside a row", async () => {
+    const { client } = adminClient([grant], { code: "XX000" });
+
+    await expect(issueTimeMcpGrant(source, client)).resolves.toEqual({ kind: "unavailable" });
+  });
+
+  it("reports reuse separately from an unavailable grant", async () => {
+    const { client } = adminClient(null, { code: "PT409" });
+
+    await expect(issueTimeMcpGrant(source, client)).resolves.toEqual({ kind: "replayed" });
+  });
 });

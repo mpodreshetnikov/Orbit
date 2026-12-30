@@ -1,14 +1,17 @@
 import React from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { NextIntlClientProvider } from "next-intl";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { TimePlan } from "@/hooks/use-time-plans";
+import type { TrackingEntry } from "@/hooks/use-time-tracking-entries";
 import type { TimeTask } from "@/hooks/use-time-tasks";
 import type { TimeWorkspace } from "@/hooks/use-time-workspace";
 import messages from "@/messages/en.json";
 import { TimeToday } from "./today";
+import { TodayOverdue } from "./today-overdue";
+import { TodayScale } from "./today-scale";
 
 const fetchDb = vi.hoisted(() => vi.fn<typeof fetch>());
 
@@ -118,7 +121,7 @@ type Request = { endpoint: string; fields: Fields };
 type Options = {
   tasks?: TimeTask[];
   plans?: TimePlan[];
-  respond?: (request: Request, query: URLSearchParams) => Response | undefined;
+  respond?: (request: Request, query: URLSearchParams) => Response | Promise<Response> | undefined;
 };
 const weekGoals = [
   {
@@ -732,4 +735,196 @@ it("keeps a meeting visible on failure and exposes reopen after successfully can
       p_action: { type: "cancel" },
     }),
   );
+});
+
+it("keeps the selected date on an empty edit and follows the local day when midnight passes", async () => {
+  vi.useRealTimers();
+  vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
+  vi.setSystemTime(new Date(`${day}T23:59:45Z`));
+  const requests = backend({
+    plans: [plan("next", "Morning reset", { plan_date: "2028-03-16" })],
+  });
+  const workspace = {
+    ...data,
+    members: [me],
+    links: data.links.filter((link) => link.member_id === me.id),
+  };
+  show(workspace);
+  await screen.findByRole("meter");
+  expect(screen.queryByRole("combobox", { name: "Planner owner" })).not.toBeInTheDocument();
+  expect(screen.getByText("My plan")).toBeVisible();
+  expect(screen.getByLabelText("Selected day")).toHaveValue(day);
+  selectDay("");
+  expect(screen.getByLabelText("Selected day")).toHaveValue(day);
+  act(() => vi.advanceTimersByTime(30_000));
+  expect(await screen.findByRole("button", { name: "Morning reset" })).toBeVisible();
+  expect(screen.getByLabelText("Selected day")).toHaveValue("2028-03-16");
+  expect(requests("time_calendar_range").at(-1)).toMatchObject({
+    p_from: "2028-03-16",
+    p_to: "2028-03-16",
+  });
+});
+
+it("starts the read-only scale at the earliest recorded work and restores slot controls when enabled", () => {
+  const planned = plan("plan", "Morning review", {
+    time_mode: "timed",
+    starts_at: `${day}T10:00:00Z`,
+    duration_minutes: 15,
+  });
+  const record = {
+    id: "record",
+    member_id: "ben",
+    start_at: `${day}T07:00:00Z`,
+    end_at: `${day}T07:30:00Z`,
+    tz: "UTC",
+    source: "manual",
+    revision: 1,
+    is_time_approximate: false,
+    session: { id: "record", title: "Early work" },
+  } as TrackingEntry;
+  const onOpen = vi.fn();
+  const component = ({
+    pending,
+    canAdd,
+    actual,
+  }: {
+    pending: boolean;
+    canAdd: boolean;
+    actual: boolean;
+  }) => (
+    <NextIntlClientProvider locale="en" timeZone="UTC" messages={messages}>
+      <TodayScale
+        slots={[{ plan: planned, title: "Morning review", editable: true }]}
+        date={day}
+        now={new Date(`${day}T12:15:00Z`)}
+        zone="UTC"
+        isToday={false}
+        pending={pending}
+        canAdd={canAdd}
+        onOpen={onOpen}
+        onAction={vi.fn()}
+        onCompleteTask={vi.fn()}
+        actual={
+          actual
+            ? {
+                data,
+                now: Date.parse(`${day}T12:15:00Z`),
+                slices: [
+                  {
+                    record,
+                    from: Date.parse(record.start_at),
+                    to: Date.parse(record.end_at!),
+                    startClipped: false,
+                    endClipped: false,
+                  },
+                ],
+              }
+            : undefined
+        }
+      />
+    </NextIntlClientProvider>
+  );
+  const cache = new QueryClient();
+  const view = render(component({ pending: true, canAdd: false, actual: true }), {
+    wrapper: ({ children }) => <QueryClientProvider client={cache}>{children}</QueryClientProvider>,
+  });
+  const scale = screen.getByRole("region", { name: "Day scale" });
+  expect(scale.scrollTop).toBe(442);
+  expect(within(scale).getByRole("button", { name: "Morning review" })).toBeDisabled();
+  expect(within(scale).getByRole("button", { name: "Early work" })).toBeDisabled();
+  expect(screen.queryByRole("button", { name: "Now" })).not.toBeInTheDocument();
+  expect(screen.queryByLabelText(/Now,/)).not.toBeInTheDocument();
+  expect(
+    within(scale).queryByRole("button", { name: "Schedule at 10:00" }),
+  ).not.toBeInTheDocument();
+  view.rerender(component({ pending: false, canAdd: true, actual: false }));
+  expect(scale.scrollTop).toBe(646);
+  fireEvent.click(within(scale).getByRole("button", { name: "Morning review" }));
+  fireEvent.click(within(scale).getByRole("button", { name: "Schedule at 10:00" }));
+  expect(onOpen.mock.calls).toEqual([
+    [{ plan: planned, date: day }],
+    [{ date: day, startTime: "10:00" }],
+  ]);
+});
+
+it("applies overdue actions only to editable slots and leaves review open on partial failure", async () => {
+  const previous = "2028-03-14";
+  const first = plan("first", "First review", {
+    plan_date: previous,
+    starts_at: `${previous}T08:30:00Z`,
+    time_mode: "timed",
+    duration_minutes: 45,
+  });
+  const second = plan("second", "Second review", { plan_date: previous });
+  const locked = plan("locked", "Locked review", { plan_date: previous, is_read_only: true });
+  const update = Promise.withResolvers<Response>();
+  const onClose = vi.fn();
+  const requests = backend({
+    respond: ({ endpoint, fields }) => {
+      if (endpoint !== "time_apply_plan_action") return undefined;
+      if (fields.p_plan_id === "first") return update.promise;
+      return Response.json("second");
+    },
+  });
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <NextIntlClientProvider locale="en" timeZone="UTC" messages={messages}>
+        <TodayOverdue
+          workspaceId="w"
+          slots={[
+            { plan: first, title: "First review", editable: true },
+            { plan: second, title: "Second review", editable: true },
+            { plan: locked, title: "Locked review", editable: false },
+          ]}
+          today={day}
+          zone="UTC"
+          onClose={onClose}
+        />
+      </NextIntlClientProvider>
+    </QueryClientProvider>,
+  );
+  const review = within(screen.getByRole("dialog", { name: "Review overdue slots" }));
+  expect(review.getByText("Locked review")).toBeVisible();
+  expect(review.queryByRole("button", { name: "Review Locked review" })).not.toBeInTheDocument();
+  fireEvent.change(review.getByLabelText("Choose a day"), { target: { value: previous } });
+  const all = review.getByRole("button", { name: "Actions for all (2)" });
+  fireEvent.keyDown(all, { key: "Enter" });
+  expect(screen.getByRole("menuitem", { name: "Move to chosen day" })).toHaveAttribute(
+    "aria-disabled",
+    "true",
+  );
+  fireEvent.click(screen.getByRole("menuitem", { name: "Move to tomorrow" }));
+  expect(review.getByRole("status")).toHaveTextContent("Loading");
+  await waitFor(() => expect(requests("time_apply_plan_action")).toHaveLength(2));
+  expect(all).toBeDisabled();
+  fireEvent.keyDown(document, { key: "Escape" });
+  expect(onClose).not.toHaveBeenCalled();
+  await act(async () => update.resolve(failure("PT409", 409)));
+  expect(await review.findByRole("alert")).toHaveTextContent("1 slot could not be updated.");
+  expect(all).toBeEnabled();
+  expect(requests("time_apply_plan_action")).toEqual([
+    {
+      p_workspace_id: "w",
+      p_plan_id: "first",
+      p_expected_revision: 5,
+      p_action: { type: "move", plan_date: "2028-03-16" },
+    },
+    {
+      p_workspace_id: "w",
+      p_plan_id: "second",
+      p_expected_revision: 5,
+      p_action: { type: "move", plan_date: "2028-03-16" },
+    },
+  ]);
+  fireEvent.keyDown(review.getByRole("button", { name: "Review Second review" }), { key: "Enter" });
+  fireEvent.click(screen.getByRole("menuitem", { name: "Return to the task list" }));
+  await waitFor(() =>
+    expect(requests("time_apply_plan_action").at(-1)).toEqual({
+      p_workspace_id: "w",
+      p_plan_id: "second",
+      p_expected_revision: 5,
+      p_action: { type: "trash" },
+    }),
+  );
+  expect(review.queryByRole("alert")).not.toBeInTheDocument();
 });

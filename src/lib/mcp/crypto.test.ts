@@ -1,5 +1,5 @@
 import { createHash, createHmac } from "node:crypto";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   base64UrlEncode,
   createConsentToken,
@@ -17,6 +17,10 @@ import {
 // gitleaks generic-api-key rule in CI, and a fixture is not worth an allowlist
 // entry that would weaken secret scanning across the whole repo.
 const SECRET = "test-test-test-test-test-test-test-test";
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
 
 function pkcePair(verifier: string) {
   return {
@@ -105,6 +109,41 @@ describe("consent token", () => {
     expect(verifyConsentToken(token, payload, SECRET, 1000)).toBe(true);
   });
 
+  it("uses the established consent format for existing clients and Time consent", () => {
+    const timePayload = {
+      ...payload,
+      scope: "time:read time:draft",
+      timeConsent: { userId: "member", teams: "team-1" },
+    };
+    const legacy = [
+      payload.clientId,
+      payload.redirectUri,
+      payload.scope,
+      payload.state,
+      payload.codeChallenge,
+      payload.resource,
+      "1600",
+    ].join("\n");
+    const cases = [
+      [payload, legacy],
+      [timePayload, JSON.stringify([timePayload, 1600])],
+    ] as const;
+
+    for (const [body, serialized] of cases) {
+      const expected = createHmac("sha256", SECRET).update(serialized).digest("hex");
+      expect(createConsentToken(body, SECRET, 1000)).toBe(`1600.${expected}`);
+    }
+  });
+
+  it("derives an integral expiry from the clock and accepts the last valid second", () => {
+    vi.spyOn(Date, "now").mockReturnValue(1_000_999);
+    const token = createConsentToken(payload, SECRET);
+
+    expect(token.startsWith("1600.")).toBe(true);
+    expect(verifyConsentToken(token, payload, SECRET, 1600)).toBe(true);
+    expect(verifyConsentToken(token, payload, SECRET, 1601)).toBe(false);
+  });
+
   it.each([
     ["clientId", { clientId: "mcp_other" }],
     ["redirectUri", { redirectUri: "https://evil.example/cb" }],
@@ -130,6 +169,7 @@ describe("consent token", () => {
   it("rejects malformed tokens", () => {
     expect(verifyConsentToken("", payload, SECRET, 1000)).toBe(false);
     expect(verifyConsentToken("nodot", payload, SECRET, 1000)).toBe(false);
+    expect(verifyConsentToken("1600", payload, SECRET, 1000)).toBe(false);
     expect(verifyConsentToken("notanumber.abcd", payload, SECRET, 1000)).toBe(false);
   });
 });
@@ -164,12 +204,21 @@ describe("mintSupabaseUserJwt", () => {
     expect(payload.role).toBe("authenticated");
     expect(payload.aud).toBe("authenticated");
     expect(payload.iss).toBe("https://project.supabase.co/auth/v1");
+    expect(payload.app_metadata).toEqual({ provider: "mcp" });
   });
 
   it("expires in five minutes", () => {
     const { payload } = decode(mintSupabaseUserJwt(params));
     expect(payload.iat).toBe(params.nowSeconds);
     expect(payload.exp - payload.iat).toBe(300);
+  });
+
+  it("uses integral epoch seconds when no issue time is supplied", () => {
+    vi.spyOn(Date, "now").mockReturnValue(1_700_000_000_999);
+    const { payload } = decode(mintSupabaseUserJwt({ ...params, nowSeconds: undefined }));
+
+    expect(payload.iat).toBe(1_700_000_000);
+    expect(payload.exp).toBe(1_700_000_300);
   });
 
   it("produces a signature verifiable with the shared secret", () => {
@@ -184,9 +233,9 @@ describe("mintSupabaseUserJwt", () => {
     expect(signature).not.toBe(wrong);
   });
 
-  it("normalizes a trailing slash on the Supabase URL", () => {
+  it("normalizes trailing slashes on the Supabase URL", () => {
     const { payload } = decode(
-      mintSupabaseUserJwt({ ...params, supabaseUrl: "https://project.supabase.co/" }),
+      mintSupabaseUserJwt({ ...params, supabaseUrl: "https://project.supabase.co///" }),
     );
     expect(payload.iss).toBe("https://project.supabase.co/auth/v1");
   });

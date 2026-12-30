@@ -14,7 +14,7 @@ import {
 const io = vi.hoisted(() => ({
   userId: "user-a" as string | null,
   sessionUserId: "user-a" as string | null,
-  rows: {} as Record<string, unknown[]>,
+  rows: {} as Record<string, unknown[] | null>,
   failures: {} as Record<string, { code: string }>,
   from: vi.fn(),
   rpc: vi.fn(),
@@ -84,11 +84,9 @@ function builder(key: string, type: "table" | "rpc", rpcName?: string) {
           resolve,
           reject,
         );
-      const rows = io.rows[key] ?? [];
-      return Promise.resolve({ data: rows.slice(start, end + 1), error: null }).then(
-        resolve,
-        reject,
-      );
+      const rows = io.rows[key];
+      const data = rows === null ? null : (rows ?? []).slice(start, end + 1);
+      return Promise.resolve({ data, error: null }).then(resolve, reject);
     },
   };
   return { query, record };
@@ -171,6 +169,97 @@ describe("Time task reads", () => {
     });
     const invalid = renderHook(() => useTimeTaskReference("workspace-a", "Task"), { wrapper });
     expect(invalid.result.current.fetchStatus).toBe("idle");
+    expect(io.rpc).toHaveBeenCalledTimes(1);
+  });
+
+  it("loads every row across the exact page boundary and rejects absent data", async () => {
+    const { cache, wrapper } = setup();
+    io.rows.time_tasks = Array.from({ length: 501 }, (_, index) => ({ id: `task-${index}` }));
+    const first = renderHook(() => useTimeTasks("workspace-a"), { wrapper });
+
+    await waitFor(() => expect(first.result.current.data?.tasks).toEqual(io.rows.time_tasks));
+    expect(cache.getQueryData(["time-tasks", "user-a", "workspace-a", "list"])).toBe(
+      first.result.current.data,
+    );
+    const ranges = io.from.mock.results.flatMap(({ value }, index) =>
+      io.from.mock.calls[index]?.[0] === "time_tasks" ? value.range.mock.calls : [],
+    );
+    expect(ranges).toEqual([
+      [0, 499],
+      [500, 999],
+    ]);
+
+    io.rows.time_tasks = null;
+    const absent = renderHook(() => useTimeTasks("workspace-b"), { wrapper });
+    await waitFor(() => expect(absent.result.current.error).toBeInstanceOf(TimeTaskError));
+  });
+
+  it("keys task detail by the authenticated account, workspace and task, and reports read errors", async () => {
+    const { wrapper, cache } = setup();
+    io.userId = null;
+    const { result, rerender } = renderHook(
+      (taskId: string | undefined) => useTimeTaskDetail("workspace-a", taskId),
+      { initialProps: "task-a" as string | undefined, wrapper },
+    );
+    expect(result.current.fetchStatus).toBe("idle");
+    io.userId = "user-a";
+    rerender(undefined);
+    expect(result.current.fetchStatus).toBe("idle");
+    expect(io.from).not.toHaveBeenCalled();
+
+    io.failures.time_tasks = { code: "42501" };
+    rerender("task-a");
+    await waitFor(() => expect(result.current.error).toMatchObject({ code: "42501" }));
+    expect(io.from).toHaveBeenCalledTimes(1);
+    expect(
+      cache.getQueryState(["time-tasks", "user-a", "workspace-a", "detail", "task-a"])?.status,
+    ).toBe("error");
+  });
+
+  it.each([
+    [" ak-1 ", "AK-1"],
+    ["OPSZX-123", "OPSZX-123"],
+    ["12345678-9abc-4def-8123-456789abcdef", "12345678-9ABC-4DEF-8123-456789ABCDEF"],
+  ])(
+    "normalizes exact references %s without mixing their cache entries",
+    async (input, reference) => {
+      const { wrapper, cache } = setup();
+      const finder = renderHook(() => useTimeTaskReference("workspace-a", input), { wrapper });
+      await waitFor(() => expect(finder.result.current.isSuccess).toBe(true));
+      expect(io.rpc).toHaveBeenCalledExactlyOnceWith("time_find_task", {
+        p_workspace_id: "workspace-a",
+        p_reference: reference,
+      });
+      expect(
+        cache.getQueryData(["time-tasks", "user-a", "workspace-a", "reference", reference]),
+      ).toBe(finder.result.current.data);
+    },
+  );
+
+  it.each([
+    "prefix TOO-1",
+    "TOO-1 suffix",
+    "X-1",
+    "TOOLONG-1",
+    "TOO-0",
+    "TOO-",
+    "1234567-9abc-4def-8123-456789abcdef",
+    "12345678-9abx-4def-8123-456789abcdef",
+    "12345678-9abc-4def-8123-456789abcde",
+  ])("does not fetch an inexact reference %s", (input) => {
+    const { wrapper } = setup();
+    const { result } = renderHook(() => useTimeTaskReference("workspace-a", input), { wrapper });
+
+    expect(result.current.fetchStatus).toBe("idle");
+    expect(io.rpc).not.toHaveBeenCalled();
+  });
+
+  it("reports reference lookup errors without retrying", async () => {
+    const { wrapper } = setup();
+    io.failures.time_find_task = { code: "42501" };
+    const { result } = renderHook(() => useTimeTaskReference("workspace-a", "OPS-8"), { wrapper });
+
+    await waitFor(() => expect(result.current.error).toMatchObject({ code: "42501" }));
     expect(io.rpc).toHaveBeenCalledTimes(1);
   });
 
@@ -284,5 +373,10 @@ describe("Time task mutations", () => {
     expect(cache.getQueryState(currentCatalog)?.isInvalidated).toBe(true);
     expect(cache.getQueryState(otherWorkspace)?.isInvalidated).toBe(false);
     expect(cache.getQueryState(otherAccount)?.isInvalidated).toBe(false);
+    expect(cache.getMutationCache().getAll()[0].options.mutationKey).toEqual([
+      "time-tasks",
+      "user-a",
+      "workspace-a",
+    ]);
   });
 });

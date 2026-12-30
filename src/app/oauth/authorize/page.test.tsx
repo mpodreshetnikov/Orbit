@@ -162,7 +162,7 @@ describe("OAuth consent page", () => {
       ],
       error: null,
     });
-    await view({ scope: [request.scope, "health:read"] });
+    await view({ scope: ["  time:read\t\n time:draft  ", "health:read"] });
     const picker = screen.getByRole("combobox", { name: t.timeTeam });
     expect(picker).toBeRequired();
     expect(picker).toHaveValue("");

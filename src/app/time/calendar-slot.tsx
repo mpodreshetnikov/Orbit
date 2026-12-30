@@ -51,7 +51,7 @@ export function CalendarSlotControls({
   const settings = useTimeCalendarSettings(plan.workspace_id, providerEnabled);
   const mutation = useTimeCalendarMutation(plan.workspace_id);
   const [selected, setSelected] = useState("");
-  const [confirm, setConfirm] = useState<"detach" | "delete">();
+  const [confirm, setConfirm] = useState<{ action: "detach" | "delete"; linkId: string }>();
   const link = plan.calendar;
   const linkedCalendar = settings.data?.calendars.find(({ id }) => id === link?.calendar_id);
   const allowed =
@@ -72,12 +72,23 @@ export function CalendarSlotControls({
     allowed.find((calendar) => calendar.is_destination) ??
     allowed[0];
   const canExport =
+    providerEnabled &&
     !link &&
     plan.source === "native" &&
     plan.time_mode !== "date_only" &&
     !plan.deleted_at &&
     !plan.canceled_at &&
     choice;
+  const canDeleteGoogle =
+    link?.can_write && link.state !== "remote_deleted" && plan.source === "native";
+  const activeConfirm =
+    confirm &&
+    confirm.linkId === link?.link_id &&
+    providerEnabled &&
+    (confirm.action === "detach" || canDeleteGoogle)
+      ? confirm.action
+      : undefined;
+  if (confirm && !activeConfirm) setConfirm(undefined);
   if (!link && !canExport && plan.source !== "calendar") return null;
 
   function run(action: CalendarAction) {
@@ -114,26 +125,26 @@ export function CalendarSlotControls({
                 type="button"
                 variant="outline"
                 className="min-h-11"
-                onClick={() => setConfirm("detach")}
+                onClick={() => setConfirm({ action: "detach", linkId: link.link_id })}
               >
                 {t("detach")}
               </Button>
-              {link.can_write && link.state !== "remote_deleted" && plan.source === "native" && (
+              {canDeleteGoogle && (
                 <Button
                   type="button"
                   variant="outline"
                   className="min-h-11"
-                  onClick={() => setConfirm("delete")}
+                  onClick={() => setConfirm({ action: "delete", linkId: link.link_id })}
                 >
                   {t("deleteGoogle")}
                 </Button>
               )}
             </div>
           )}
-          {confirm && (
+          {activeConfirm && (
             <div className="grid gap-2 rounded-lg border border-amber-500/60 p-2.5">
               <p role="status" className="text-sm">
-                {t(confirm === "detach" ? "confirmDetach" : "confirmDeleteGoogle")}
+                {t(activeConfirm === "detach" ? "confirmDetach" : "confirmDeleteGoogle")}
               </p>
               <div className="flex flex-wrap gap-2">
                 <Button
@@ -146,11 +157,11 @@ export function CalendarSlotControls({
                 </Button>
                 <Button
                   type="button"
-                  variant={confirm === "delete" ? "destructive" : "secondary"}
+                  variant={activeConfirm === "delete" ? "destructive" : "secondary"}
                   className="min-h-11"
-                  onClick={() => run({ type: confirm, id: link.link_id })}
+                  onClick={() => run({ type: activeConfirm, id: link.link_id })}
                 >
-                  {t(confirm === "detach" ? "detach" : "deleteGoogle")}
+                  {t(activeConfirm === "detach" ? "detach" : "deleteGoogle")}
                 </Button>
               </div>
             </div>

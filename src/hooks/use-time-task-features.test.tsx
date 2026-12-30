@@ -12,7 +12,7 @@ import {
 const io = vi.hoisted(() => ({
   userId: "user-a" as string | null,
   sessionUserId: "user-a" as string | null,
-  rows: {} as Record<string, unknown[]>,
+  rows: {} as Record<string, unknown[] | null>,
   failures: {} as Record<string, { code: string }>,
   from: vi.fn(),
   rpc: vi.fn(),
@@ -64,8 +64,9 @@ function builder(key: string, type: "table" | "rpc") {
           resolve,
           reject,
         );
+      const rows = io.rows[key];
       return Promise.resolve({
-        data: (io.rows[key] ?? []).slice(start, end + 1),
+        data: rows === null ? null : (rows ?? []).slice(start, end + 1),
         error: null,
       }).then(resolve, reject);
     },
@@ -130,6 +131,31 @@ describe("Time task feature reads", () => {
     await waitFor(() => expect(failed.result.current.isError).toBe(true));
     expect(failed.result.current.error).toBeInstanceOf(TimeTaskError);
     expect((failed.result.current.error as TimeTaskError).code).toBe("42501");
+  });
+
+  it("reads consecutive feature pages into the scoped features cache", async () => {
+    const { cache, wrapper } = setup();
+    io.rows.time_labels = Array.from({ length: 501 }, (_, index) => ({ id: `label-${index}` }));
+    const { result } = renderHook(() => useTimeTaskFeatures("workspace-a"), { wrapper });
+
+    await waitFor(() => expect(result.current.data?.labels).toEqual(io.rows.time_labels));
+    const ranges = io.from.mock.results.flatMap(({ value }, index) =>
+      io.from.mock.calls[index]?.[0] === "time_labels" ? value.range.mock.calls : [],
+    );
+    expect(ranges).toEqual([
+      [0, 499],
+      [500, 999],
+    ]);
+    expect(cache.getQueryData(["time-tasks", "user-a", "workspace-a", "features"])).toBe(
+      result.current.data,
+    );
+  });
+
+  it("does not treat a missing feature table response as an empty page", async () => {
+    const { wrapper } = setup();
+    io.rows.time_task_relations = null;
+    const { result } = renderHook(() => useTimeTaskFeatures("workspace-a"), { wrapper });
+    await waitFor(() => expect(result.current.error).toBeInstanceOf(TimeTaskError));
   });
 });
 
@@ -253,6 +279,28 @@ describe("Time task feature mutations", () => {
     expect(cache.getQueryState(liveCatalog)?.isInvalidated).toBe(true);
     expect(cache.getQueryState(otherWorkspace)?.isInvalidated).toBe(false);
     expect(cache.getQueryState(otherUser)?.isInvalidated).toBe(false);
+  });
+
+  it("ignores a non-string RPC receipt and records the scoped feature mutation key", async () => {
+    const { cache, wrapper } = setup();
+    io.rows.time_complete_task = [{ unexpected: "receipt" }];
+    const { result } = renderHook(() => useTimeTaskFeatureMutation("workspace-a"), { wrapper });
+
+    await expect(
+      result.current.mutateAsync({
+        type: "complete",
+        taskId: "task-a",
+        revision: 1,
+        stateId: "done",
+        mode: "all",
+      }),
+    ).resolves.toBeNull();
+    expect(cache.getMutationCache().getAll()[0].options.mutationKey).toEqual([
+      "time-tasks",
+      "user-a",
+      "workspace-a",
+      "features",
+    ]);
   });
 
   it("refetches task data on permission, stale, and family-choice errors, but not input errors", async () => {

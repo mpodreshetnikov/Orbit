@@ -1,11 +1,15 @@
 import React from "react";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { NextIntlClientProvider } from "next-intl";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { TimeExportLimit, type WorkReport, type WorkSlice } from "@/hooks/use-time-reports";
 import type { TimeWorkspace } from "@/hooks/use-time-workspace";
 import messages from "@/messages/en.json";
+import { TimeReportExport } from "./time-report-export-controls";
+import { readReportOptions } from "./time-report-model";
+import { reportQuery } from "./time-report-scope";
+import { ReportChart, ReportSummary, ReportTable } from "./time-report-views";
 import { TimeReports } from "./time-reports";
 
 const hooks = vi.hoisted(() => ({
@@ -209,26 +213,26 @@ describe("Time reports", () => {
       },
     });
 
-    await user.selectOptions(select("Scope"), "team");
+    fireEvent.change(select("Scope"), { target: { value: "team" } });
     expect(select("Team")).toHaveValue("garden");
     expect(screen.queryByRole("option", { name: "Archive" })).not.toBeInTheDocument();
     expect(screen.queryByRole("option", { name: "Planner" })).not.toBeInTheDocument();
     expect(screen.queryByRole("option", { name: "Ana" })).not.toBeInTheDocument();
-    await user.selectOptions(select("Member"), "ben");
-    await user.selectOptions(select("Team"), "house");
+    fireEvent.change(select("Member"), { target: { value: "ben" } });
+    fireEvent.change(select("Team"), { target: { value: "house" } });
     expect(select("Member")).toHaveValue("");
-    await user.selectOptions(select("Member"), "ana");
+    fireEvent.change(select("Member"), { target: { value: "ana" } });
 
-    await user.click(screen.getByText("Filters · 2"));
+    fireEvent.click(screen.getByText("Filters · 2"));
     expect(screen.queryByRole("option", { name: "Summer" })).not.toBeInTheDocument();
-    await user.selectOptions(select("Direction"), "spring");
-    await user.selectOptions(select("Recorded by"), "manual");
-    await user.click(screen.getByRole("checkbox", { name: "Only unplanned" }));
-    await user.click(screen.getByRole("checkbox", { name: "Only needs review" }));
-    await user.click(screen.getByRole("checkbox", { name: "Include time without a project" }));
-    await user.click(screen.getByRole("checkbox", { name: "Apple trees" }));
-    await user.click(screen.getByRole("checkbox", { name: "Zinnias" }));
-    await user.click(screen.getByRole("checkbox", { name: "Apple trees" }));
+    fireEvent.change(select("Direction"), { target: { value: "spring" } });
+    fireEvent.change(select("Recorded by"), { target: { value: "manual" } });
+    fireEvent.click(screen.getByRole("checkbox", { name: "Only unplanned" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Only needs review" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Include time without a project" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Apple trees" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Zinnias" }));
+    fireEvent.click(screen.getByRole("checkbox", { name: "Apple trees" }));
     expect(hooks.report).toHaveBeenLastCalledWith(
       expect.objectContaining({
         members: ["ana"],
@@ -267,7 +271,7 @@ describe("Time reports", () => {
     expect(hooks.report).toHaveBeenLastCalledWith(undefined);
     expect(new URLSearchParams(localStorage.getItem(storage) ?? "").get("from")).toBe("2026-02-01");
 
-    await user.selectOptions(select("Period"), "last_7");
+    fireEvent.change(select("Period"), { target: { value: "last_7" } });
     expect(screen.queryByLabelText("From")).not.toBeInTheDocument();
     expect(hooks.report).toHaveBeenLastCalledWith(
       expect.objectContaining({ from: "2026-03-03T05:00:00.000Z", to: "2026-03-10T04:00:00.000Z" }),
@@ -283,7 +287,7 @@ describe("Time reports", () => {
     expect(link).toHaveAttribute("readonly");
   });
 
-  it("keeps reports disabled and blocks team scope for a workspace without teams", async () => {
+  it("keeps reports disabled and blocks team scope for a workspace without teams", () => {
     const noTeams = {
       ...workspace,
       teams: [],
@@ -298,21 +302,21 @@ describe("Time reports", () => {
     ).toBeVisible();
     expect(hooks.report).toHaveBeenLastCalledWith(undefined);
     disabled.unmount();
-    const { user } = show(noTeams);
-    await user.selectOptions(select("Scope"), "team");
+    show(noTeams);
+    fireEvent.change(select("Scope"), { target: { value: "team" } });
     expect(select("Team")).toHaveDisplayValue("Choose a team");
     expect(screen.getByRole("alert")).toHaveTextContent("Choose an available team or member.");
     expect(hooks.report).toHaveBeenLastCalledWith(undefined);
   });
 
-  it("retries the failing source and shows the empty report only once it loads", async () => {
+  it("retries the failing source and shows the empty report only once it loads", () => {
     const retryCatalog = vi.fn(() =>
       hooks.catalog.mockReturnValue({ data: { projects: [], directions: [] } }),
     );
     const retryReport = vi.fn(() => hooks.report.mockReturnValue({ data: empty }));
     hooks.catalog.mockReturnValue({ isError: true, refetch: retryCatalog });
     hooks.report.mockReturnValue({});
-    const { user, rerender } = show();
+    const { rerender } = show();
     const refresh = () =>
       rerender(
         <NextIntlClientProvider locale="en" messages={messages} timeZone="UTC">
@@ -320,14 +324,14 @@ describe("Time reports", () => {
         </NextIntlClientProvider>,
       );
     expect(screen.getByRole("alert")).toHaveTextContent("Could not load time records.");
-    await user.click(button("Retry"));
+    fireEvent.click(button("Retry"));
     expect(retryReport).not.toHaveBeenCalled();
     hooks.report.mockReturnValue({ isPending: true });
     refresh();
     expect(screen.getByRole("status")).toHaveTextContent("Loading");
     hooks.report.mockReturnValue({ isError: true, refetch: retryReport });
     refresh();
-    await user.click(button("Retry"));
+    fireEvent.click(button("Retry"));
     refresh();
     expect(screen.getByText("No time recorded for this period.")).toBeVisible();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
@@ -359,9 +363,9 @@ describe("Time reports", () => {
         .getAllByRole("button")
         .map((row) => row.textContent);
     expect(titles()).toEqual(["Zinnias", "Apple trees", "No project"]);
-    await user.selectOptions(select("Sort by"), "asc");
+    fireEvent.change(select("Sort by"), { target: { value: "asc" } });
     expect(titles()).toEqual(["No project", "Apple trees", "Zinnias"]);
-    await user.selectOptions(select("Sort by"), "name");
+    fireEvent.change(select("Sort by"), { target: { value: "name" } });
     expect(titles()).toEqual(["Apple trees", "No project", "Zinnias"]);
 
     await user.click(button("No project"));
@@ -395,32 +399,33 @@ describe("Time reports", () => {
   });
 
   it("navigates History in local weeks and opens the real entry form for the active day", async () => {
-    const { user } = show(workspace, reportUrl + "&group=member");
-    await user.click(button("History"));
+    show(workspace, reportUrl + "&group=member");
+    fireEvent.click(button("History"));
     expect(select("Group by")).toHaveValue("task");
     expect(screen.queryByRole("option", { name: "Members" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Export" })).not.toBeInTheDocument();
     expect(screen.getByLabelText("Day")).toHaveValue("2026-03-09");
-    await user.click(button("Previous week"));
+    fireEvent.click(button("Previous week"));
     expect(screen.getByLabelText("Day")).toHaveValue("2026-03-02");
-    await user.click(button(/Mar 8 · 2700 sec/));
+    fireEvent.click(button(/Mar 8 · 2700 sec/));
     expect(button(/Mar 8 · 2700 sec/)).toHaveAttribute("aria-current", "date");
     let records = screen.getByRole("region", { name: "Time records" });
-    await user.click(within(records).getByRole("button", { name: "Add time" }));
+    fireEvent.click(within(records).getByRole("button", { name: "Add time" }));
     const entry = within(screen.getByRole("dialog", { name: "Add time" }));
     expect(entry.getByLabelText("Date")).toHaveValue("2026-03-08");
-    await user.click(entry.getByRole("button", { name: "Save" }));
+    fireEvent.click(entry.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     expect(hooks.create).toHaveBeenLastCalledWith({
       requestId: expect.any(String),
       fields: { start_at: "2026-03-08T13:00:00.000Z", end_at: "2026-03-08T14:00:00.000Z" },
     });
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-    await user.click(button("Next week"));
+    fireEvent.click(button("Next week"));
     expect(screen.getByLabelText("Day")).toHaveValue("2026-03-15");
     fireEvent.change(screen.getByLabelText("Day"), { target: { value: "" } });
     expect(screen.getByLabelText("Day")).toHaveValue("2026-03-15");
     fireEvent.change(screen.getByLabelText("Day"), { target: { value: "2026-02-02" } });
-    await user.click(button("Today"));
+    fireEvent.click(button("Today"));
     expect(screen.getByLabelText("Day")).toHaveValue("2026-03-09");
     records = screen.getByRole("region", { name: "Time records" });
     expect(within(records).getByText("No time records for these filters.")).toBeVisible();
@@ -461,7 +466,7 @@ describe("Time reports", () => {
     const data = { ...workspace, me: { ...me, role: "guest" as const } };
     const { user, rerender } = show(data);
     expect(screen.queryByRole("button", { name: "Export" })).not.toBeInTheDocument();
-    await user.click(button("History"));
+    fireEvent.click(button("History"));
     let records = within(screen.getByRole("region", { name: "Time records" }));
     expect(records.getByRole("alert")).toHaveTextContent("Could not load time records.");
     expect(records.queryByRole("button", { name: "Add time" })).not.toBeInTheDocument();
@@ -585,5 +590,168 @@ describe("Time report export", () => {
     expect(await screen.findByRole("alert")).toHaveTextContent("Could not export this report.");
     expect(screen.queryByRole("article", { hidden: true })).not.toBeInTheDocument();
     expect(button("Export")).toBeEnabled();
+  });
+});
+
+describe("Time report export boundaries", () => {
+  function showExport(scope: "me" | "workspace" = "me") {
+    const options = readReportOptions(new URLSearchParams({ scope }));
+    const period = { from: "2026-03-08", to: "2026-03-09" };
+    const zone = "America/New_York";
+    const input = reportQuery(workspace, period, zone, options);
+    if (!input) throw new Error("Missing export fixture input");
+    return render(
+      <NextIntlClientProvider locale="en" messages={messages} timeZone="UTC">
+        <TimeReportExport
+          data={workspace}
+          input={input}
+          period={period}
+          options={options}
+          report={report}
+          zone={zone}
+          filterLabels={[]}
+        />
+      </NextIntlClientProvider>,
+    );
+  }
+
+  function selectFormat(name: string) {
+    fireEvent.keyDown(button("Export"), { key: "Enter" });
+    fireEvent.click(screen.getByRole("menuitem", { name }));
+  }
+
+  it("waits for the audit before printing an empty workspace report", async () => {
+    const audit = Promise.withResolvers<void>();
+    hooks.exportSlices.mockResolvedValue([]);
+    hooks.audit.mockReturnValueOnce(audit.promise);
+    const print = vi.spyOn(window, "print").mockImplementation(() => {});
+    showExport("workspace");
+    selectFormat("Print or save as PDF");
+    await waitFor(() => expect(hooks.audit).toHaveBeenCalledOnce());
+    expect(button("Preparing…")).toBeDisabled();
+    expect(print).not.toHaveBeenCalled();
+    expect(screen.queryByRole("article", { hidden: true })).not.toBeInTheDocument();
+    expect(hooks.audit).toHaveBeenLastCalledWith({
+      input: expect.objectContaining({ members: [] }),
+      format: "pdf",
+      rowCount: 0,
+    });
+    await act(async () => audit.resolve());
+    await waitFor(() => expect(print).toHaveBeenCalledOnce());
+    const article = within(screen.getByRole("article", { hidden: true }));
+    expect(article.getByText("All teams · America/New_York")).toBeInTheDocument();
+    expect(article.getByText("No time records for these filters.")).toBeInTheDocument();
+    expect(button("Export")).toBeEnabled();
+    fireEvent(window, new Event("afterprint"));
+    expect(screen.queryByRole("article", { hidden: true })).not.toBeInTheDocument();
+  });
+
+  it("prevents a CSV download if its audit is rejected and releases the export control", async () => {
+    const audit = Promise.withResolvers<void>();
+    hooks.audit.mockReturnValueOnce(audit.promise);
+    const download = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    showExport();
+    selectFormat("CSV · Records");
+    await waitFor(() => expect(hooks.audit).toHaveBeenCalledOnce());
+    expect(button("Preparing…")).toBeDisabled();
+    expect(download).not.toHaveBeenCalled();
+    await act(async () => audit.reject(new Error("audit unavailable")));
+    expect(screen.getByRole("alert")).toHaveTextContent("Could not export this report.");
+    expect(download).not.toHaveBeenCalled();
+    expect(button("Export")).toBeEnabled();
+  });
+
+  it("prints personal scope with a fallback record title and the interval's own time zone", async () => {
+    hooks.exportSlices.mockResolvedValue([
+      {
+        ...slice,
+        task_title_snapshot: null,
+        title: "Manual breakfast",
+        tz: "UTC",
+        project_name_snapshot: null,
+        note: "Before school",
+      },
+    ]);
+    const print = vi.spyOn(window, "print").mockImplementation(() => {});
+    showExport();
+    selectFormat("Print or save as PDF");
+    await waitFor(() => expect(print).toHaveBeenCalledOnce());
+    const article = within(screen.getByRole("article", { hidden: true }));
+    expect(article.getByText("Ana · America/New_York")).toBeInTheDocument();
+    expect(article.getByText("Manual breakfast")).toBeInTheDocument();
+    expect(article.getByText("Before school")).toBeInTheDocument();
+    expect(article.getByText("6:30 AM–7:15 AM")).toBeInTheDocument();
+    fireEvent(window, new Event("afterprint"));
+    expect(screen.queryByRole("article", { hidden: true })).not.toBeInTheDocument();
+  });
+});
+
+describe("Report views", () => {
+  const period = { from: "2026-03-08", to: "2026-03-09" };
+
+  it("uses the first eligible team and keeps fixed report dates when switching through History", () => {
+    const data = {
+      ...workspace,
+      settings: { ...workspace.settings, default_team_id: null },
+    };
+    show(data, reportUrl + "&group=team");
+    fireEvent.change(select("Scope"), { target: { value: "team" } });
+    expect(select("Team")).toHaveDisplayValue("Garden");
+    fireEvent.click(button("History"));
+    expect(button("History")).toHaveAttribute("aria-pressed", "true");
+    expect(screen.queryByLabelText("Period")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("From")).not.toBeInTheDocument();
+    expect(select("Group by")).toHaveValue("task");
+    fireEvent.click(button("Reports"));
+    expect(button("Reports")).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByLabelText("From")).toHaveValue(period.from);
+    expect(screen.getByLabelText("Through")).toHaveValue(period.to);
+  });
+
+  it("shows a rounded average and only displays relevant time summary notices", () => {
+    const { rerender } = render(
+      <NextIntlClientProvider locale="en" messages={messages} timeZone="UTC">
+        <ReportSummary report={empty} />
+      </NextIntlClientProvider>,
+    );
+    expect(screen.getByText("Per active day").nextElementSibling).toHaveTextContent("0");
+    expect(screen.queryByText("Timer running")).not.toBeInTheDocument();
+    expect(screen.queryByText(/Parallel work counted/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Sum across tasks/)).not.toBeInTheDocument();
+    rerender(
+      <NextIntlClientProvider locale="en" messages={messages} timeZone="UTC">
+        <ReportSummary report={{ ...report, total_seconds: 5401 }} />
+      </NextIntlClientProvider>,
+    );
+    const average = screen.getByText("Per active day").nextElementSibling;
+    expect(average?.querySelector("[title]")).toHaveAttribute("title", "2701 sec");
+    expect(screen.getByText("Timer running")).toBeVisible();
+    expect(screen.getByText(/Parallel work counted/)).toBeVisible();
+    expect(screen.getByText(/Sum across tasks/)).toBeVisible();
+  });
+
+  it("renders a zero-time chart and sorted table without drilldown controls", () => {
+    const options = readReportOptions(new URLSearchParams());
+    const tiedReport: WorkReport = {
+      ...empty,
+      rows: [
+        { group_id: "z", title: "Greenhouse", seconds: 0, source_seconds: { ...zero, manual: 60 } },
+        { group_id: "a", title: "Greenhouse", seconds: 0, source_seconds: { ...zero, timer: 60 } },
+      ],
+    };
+    render(
+      <NextIntlClientProvider locale="en" messages={messages} timeZone="UTC">
+        <ReportChart period={period} report={empty} />
+        <ReportTable options={options} report={tiedReport} />
+      </NextIntlClientProvider>,
+    );
+    expect(screen.queryByRole("button")).not.toBeInTheDocument();
+    expect(screen.getByTitle("Mar 8 · 0 sec")).toBeVisible();
+    expect(screen.getByTitle("Mar 9 · 0 sec")).toBeVisible();
+    const [first, second] = screen.getAllByRole("rowheader");
+    expect(first).toHaveTextContent("Timer");
+    expect(first).not.toHaveTextContent("Manual");
+    expect(second).toHaveTextContent("Manual");
+    expect(screen.getAllByRole("cell").filter((cell) => cell.textContent === "0%")).toHaveLength(2);
   });
 });

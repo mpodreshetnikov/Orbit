@@ -26,7 +26,7 @@ import { useTimeTasks, type TimeTask } from "@/hooks/use-time-tasks";
 import type { TimeWorkspace } from "@/hooks/use-time-workspace";
 import { localDateTimeUtc } from "@/lib/mcp/local-day";
 import { TaskSelect } from "./task-dialog";
-import { localDay } from "./task-views";
+import { availableTaskDirections, localDay } from "./task-views";
 import { planClock, planWeekday } from "./week-plan-model";
 import {
   isoWeekdays,
@@ -150,6 +150,13 @@ function RepeatTemplate({
     data.links.filter(({ member_id }) => member_id === data.me.id).map(({ team_id }) => team_id),
   );
   const teams = data.teams.filter((team) => activeTeamIds.has(team.id) && !team.archived_at);
+  const projects = catalog.projects.filter(
+    (project) => !project.deleted_at && !["completed", "canceled"].includes(project.status),
+  );
+  const directions = availableTaskDirections(
+    catalog.directions,
+    new Map(catalog.directions.map((direction) => [direction.id, direction])),
+  );
   const currentZone = data.settings.time_zone ?? data.workspace.time_zone;
   const zone = series?.time_zone ?? plan?.time_zone ?? currentZone;
   const estimate = tasks.teams.some(
@@ -202,15 +209,33 @@ function RepeatTemplate({
   const [review, setReview] = useState<RecurrenceFields>();
   const [error, setError] = useState<"saveError" | "invalidTime">();
   const request = useRef<{ payload: string; id: string }>(null);
+  const projectDirections = directions.filter(
+    (direction) => direction.projectId === template.project,
+  );
+  const unavailableTeam = !teams.some((team) => team.id === template.team);
+  const unavailableProject =
+    template.kind === "task" &&
+    Boolean(template.project) &&
+    !projects.some((project) => project.id === template.project);
+  const unavailableDirection =
+    template.kind === "task" &&
+    Boolean(template.direction) &&
+    !projectDirections.some((direction) => direction.id === template.direction);
+  const unavailablePlacement = unavailableTeam || unavailableProject || unavailableDirection;
+  const canChooseTeam = !series && !plan && !task;
+  const feedback = unavailablePlacement
+    ? t(unavailableTeam && !canChooseTeam ? "unavailableInheritedTeam" : "unavailablePlacement")
+    : error && t(error);
 
   function update(patch: Partial<typeof template>) {
     setTemplate((current) => ({ ...current, ...patch }));
+    setReview(undefined);
     setError(undefined);
   }
 
   async function submit(event: FormEvent) {
     event.preventDefault();
-    if (!template.title.trim() || !template.team || mutation.isPending) return;
+    if (!template.title.trim() || unavailablePlacement || mutation.isPending) return;
     if (
       template.mode === "timed" &&
       !localDateTimeUtc(`${template.date}T${template.start}`, zone)
@@ -259,7 +284,7 @@ function RepeatTemplate({
     }
   }
 
-  if (series && review)
+  if (series && review && !unavailablePlacement)
     return (
       <RecurrenceReview
         workspaceId={data.workspace.id}
@@ -286,7 +311,7 @@ function RepeatTemplate({
           required
         />
       </Field>
-      {!series && !plan && !task && (
+      {canChooseTeam && (
         <div className="grid grid-cols-2 gap-3">
           <TaskSelect
             label={planText("slotType")}
@@ -303,6 +328,11 @@ function RepeatTemplate({
             required
           >
             <option value="">{planText("chooseTeam")}</option>
+            {template.team && unavailableTeam && (
+              <option value={template.team} disabled>
+                {t("unavailableTeam")}
+              </option>
+            )}
             {teams.map((team) => (
               <option value={team.id} key={team.id}>
                 {team.name}
@@ -319,33 +349,34 @@ function RepeatTemplate({
             onChange={(event) => update({ project: event.target.value, direction: "" })}
           >
             <option value="">{planText("noProject")}</option>
-            {catalog.projects
-              .filter((project) => !project.deleted_at)
-              .map((project) => (
-                <option value={project.id} key={project.id}>
-                  {project.name}
-                </option>
-              ))}
+            {unavailableProject && (
+              <option value={template.project} disabled>
+                {taskText("unavailableProject")}
+              </option>
+            )}
+            {projects.map((project) => (
+              <option value={project.id} key={project.id}>
+                {project.name}
+              </option>
+            ))}
           </TaskSelect>
           <TaskSelect
             label={taskText("direction")}
             value={template.direction}
             onChange={(event) => update({ direction: event.target.value })}
-            disabled={!template.project}
+            disabled={!template.project || unavailableProject}
           >
             <option value="">{taskText("noDirection")}</option>
-            {catalog.directions
-              .filter(
-                (direction) =>
-                  direction.project_id === template.project &&
-                  !direction.deleted_at &&
-                  !direction.closed_at,
-              )
-              .map((direction) => (
-                <option key={direction.id} value={direction.id}>
-                  {direction.name}
-                </option>
-              ))}
+            {unavailableDirection && (
+              <option value={template.direction} disabled>
+                {taskText("unavailableDirection")}
+              </option>
+            )}
+            {projectDirections.map((direction) => (
+              <option key={direction.id} value={direction.id}>
+                {direction.name}
+              </option>
+            ))}
           </TaskSelect>
         </div>
       )}
@@ -455,16 +486,16 @@ function RepeatTemplate({
           </TaskSelect>
         </div>
       </details>
-      {error && (
+      {feedback && (
         <p role="alert" className="text-sm text-destructive">
-          {t(error)}
+          {feedback}
         </p>
       )}
       <div className="flex justify-end gap-2">
         <Button type="button" variant="outline" disabled={mutation.isPending} onClick={onClose}>
           {common("cancel")}
         </Button>
-        <Button type="submit" disabled={mutation.isPending}>
+        <Button type="submit" disabled={unavailablePlacement || mutation.isPending}>
           {t(series ? "review" : "create")}
         </Button>
       </div>

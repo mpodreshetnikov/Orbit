@@ -1,6 +1,6 @@
 import React from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { NextIntlClientProvider } from "next-intl";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -93,7 +93,7 @@ type Options = {
 };
 function backend({ plans = [], respond }: Options = {}) {
   let prefs = { ...plannerDefaults };
-  const writes: Request[] = [];
+  const requests: Request[] = [];
   const reads: Record<string, unknown> = {
     time_tasks: [
       {
@@ -123,15 +123,7 @@ function backend({ plans = [], respond }: Options = {}) {
     const endpoint = url.pathname.split("/").at(-1)!;
     const fields = JSON.parse(String(init?.body ?? "{}")) as Fields;
     const request = { endpoint, fields };
-    if (
-      [
-        "time_save_planner_preferences",
-        "time_apply_plan_action",
-        "time_reorder_plans",
-        "time_backfill_series",
-      ].includes(endpoint)
-    )
-      writes.push(request);
+    requests.push(request);
     const response = respond?.(request);
     if (response) return response;
     const filter = (value: string) => url.searchParams.get(value)?.slice(3) ?? "";
@@ -186,23 +178,32 @@ function backend({ plans = [], respond }: Options = {}) {
     }
   });
   return (endpoint: string) =>
-    writes.filter((request) => request.endpoint === endpoint).map(({ fields }) => fields);
+    requests.filter((request) => request.endpoint === endpoint).map(({ fields }) => fields);
 }
 
 function show({
   view,
   date = today,
   initialPlanId,
-}: { view?: CalendarView; date?: string; initialPlanId?: string } = {}) {
+  calendar,
+  data = workspace,
+}: {
+  view?: CalendarView;
+  date?: string;
+  initialPlanId?: string;
+  calendar?: string;
+  data?: TimeWorkspace;
+} = {}) {
   const params = new URLSearchParams({ section: "planner", date });
   if (view) params.set("view", view);
   if (initialPlanId) params.set("plan", initialPlanId);
+  if (calendar) params.set("calendar", calendar);
   window.history.replaceState(null, "", `/time?${params}`);
   const user = userEvent.setup();
   render(
     <QueryClientProvider client={new QueryClient()}>
       <NextIntlClientProvider locale="en" timeZone="UTC" messages={messages}>
-        <WeekPlanner data={workspace} initialDate={date} initialPlanId={initialPlanId} />
+        <WeekPlanner data={data} initialDate={date} initialPlanId={initialPlanId} />
       </NextIntlClientProvider>
     </QueryClientProvider>,
   );
@@ -227,6 +228,230 @@ afterEach(() => {
   vi.unstubAllGlobals();
   localStorage.clear();
   window.history.replaceState(null, "", "/");
+});
+
+it("uses the portrait default without changing an explicitly chosen calendar view", async () => {
+  backend();
+  let matches = true;
+  const listeners = new Set<() => void>();
+  const media = {
+    get matches() {
+      return matches;
+    },
+    addEventListener: (_event: string, listener: () => void) => listeners.add(listener),
+    removeEventListener: (_event: string, listener: () => void) => listeners.delete(listener),
+  };
+  vi.stubGlobal(
+    "matchMedia",
+    vi.fn(() => media),
+  );
+  show();
+  const list = button(messages.time.planner.byDays);
+  expect(list).toHaveAttribute("aria-pressed", "true");
+  act(() => {
+    matches = false;
+    listeners.forEach((listener) => listener());
+  });
+  expect(button(messages.time.planner.week)).toHaveAttribute("aria-pressed", "true");
+  fireEvent.click(button(messages.time.planner.dayView));
+  expect(await screen.findByRole("region", { name: messages.time.planner.dayGrid })).toBeVisible();
+  act(() => {
+    matches = true;
+    listeners.forEach((listener) => listener());
+  });
+  expect(button(messages.time.planner.dayView)).toHaveAttribute("aria-pressed", "true");
+  expect(localStorage.getItem("time:calendar:view:w:ana")).toBe("day");
+  expect(new URLSearchParams(location.search).get("view")).toBe("day");
+});
+
+it.each([
+  [undefined, "month", messages.time.planner.monthView],
+  ["day", "month", messages.time.planner.dayView],
+] as const)(
+  "prefers a valid deep-linked view over the remembered view",
+  async (view, stored, active) => {
+    backend();
+    localStorage.setItem("time:calendar:view:w:ana", stored);
+    show({ view });
+    expect(button(active)).toHaveAttribute("aria-pressed", "true");
+    expect(await screen.findByText(/0\/0 done/)).toBeVisible();
+  },
+);
+
+it("dismisses a recognized Calendar callback without removing the planner date or view", () => {
+  backend();
+  show({ view: "day", calendar: "connected" });
+  const calendar = screen.getByRole("dialog", { name: messages.time.googleCalendar.title });
+  expect(within(calendar).getByText(messages.time.googleCalendar.feedback.connected)).toBeVisible();
+  expect(Object.fromEntries(new URLSearchParams(location.search))).toEqual({
+    section: "planner",
+    date: today,
+    view: "day",
+  });
+  fireEvent.keyDown(document, { key: "Escape" });
+  expect(screen.queryByRole("dialog", { name: messages.time.googleCalendar.title })).toBeNull();
+});
+
+it("does not start Google availability checks or add controls for a guest viewer", async () => {
+  backend();
+  const network = vi.fn();
+  vi.stubGlobal("fetch", network);
+  show({
+    view: "day",
+    data: { ...workspace, me: { ...workspace.me, role: "guest" } },
+  });
+  expect(await screen.findByRole("region", { name: messages.time.planner.dayGrid })).toBeVisible();
+  expect(screen.queryByRole("button", { name: messages.time.googleCalendar.title })).toBeNull();
+  expect(screen.queryByRole("button", { name: messages.time.planner.add })).toBeNull();
+  expect(network).not.toHaveBeenCalled();
+});
+
+it("requests an older connected Google range and distinguishes connection failure from a clipped result", async () => {
+  let ready = false;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => Response.json({ enabled: true })),
+  );
+  const requests = backend({
+    respond: ({ endpoint }) => {
+      if (endpoint === "time_calendar_list_accounts")
+        return Response.json([{ id: "account", status: "active", settings: { backfill_days: 0 } }]);
+      if (endpoint === "time_calendar_list_calendars")
+        return Response.json([
+          {
+            id: "calendar",
+            account_id: "account",
+            state: "active",
+            read_enabled: true,
+            visible_in_view: true,
+          },
+        ]);
+      if (endpoint === "time_calendar_request_range")
+        return Response.json(
+          ready ? { status: "ready", clipped: true } : { status: "error", clipped: false },
+        );
+    },
+  });
+  const day = "2028-03-08";
+  show({ view: "day", date: day });
+  expect(await screen.findByText(messages.time.googleCalendar.rangeConnectionError)).toBeVisible();
+  ready = true;
+  fireEvent.click(button(messages.time.googleCalendar.rangeRetry));
+  expect(await screen.findByText(messages.time.googleCalendar.rangeClipped)).toBeVisible();
+  expect(screen.queryByText(messages.time.googleCalendar.rangeConnectionError)).toBeNull();
+  expect(requests("time_calendar_request_range")).toEqual([
+    { p_workspace_id: "w", p_from: day, p_to: day },
+    { p_workspace_id: "w", p_from: day, p_to: day },
+  ]);
+});
+
+it("caps recurrence backfill on the inclusive future limit and never backfills another member's view", async () => {
+  const requests = backend({
+    respond: ({ endpoint }) => {
+      if (endpoint === "time_backfill_series") return Response.json(0);
+      if (endpoint === "time_planner_member_zone") return Response.json("Pacific/Kiritimati");
+    },
+  });
+  show({ view: "week", date: "2029-03-16" });
+  await waitFor(() =>
+    expect(requests("time_backfill_series")).toEqual([
+      { p_workspace_id: "w", p_through: "2029-03-16" },
+    ]),
+  );
+  fireEvent.click(button(messages.time.planner.filters));
+  fireEvent.change(select(messages.time.planner.person), { target: { value: peer.id } });
+  await waitFor(() =>
+    expect(requests("time_planner_member_zone")).toEqual([
+      { p_workspace_id: "w", p_member_id: peer.id },
+    ]),
+  );
+  expect(requests("time_backfill_series")).toHaveLength(1);
+  expect(screen.queryByRole("button", { name: messages.time.planner.add })).toBeNull();
+});
+
+it("keeps Google range requests off until a failed roster lookup is retried successfully", async () => {
+  let rosterAvailable = false;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => Response.json({ enabled: true })),
+  );
+  const requests = backend({
+    respond: ({ endpoint }) => {
+      if (endpoint === "time_calendar_list_accounts")
+        return rosterAvailable
+          ? Response.json([{ id: "account", status: "active", settings: { backfill_days: 0 } }])
+          : failure("503", 503);
+      if (endpoint === "time_calendar_list_calendars")
+        return Response.json([
+          {
+            id: "calendar",
+            account_id: "account",
+            state: "active",
+            read_enabled: true,
+            visible_in_view: true,
+          },
+        ]);
+      if (endpoint === "time_calendar_request_range")
+        return Response.json({ status: "outside", clipped: true });
+    },
+  });
+  show({ view: "day", date: "2028-03-08" });
+  expect(await screen.findByText(messages.time.googleCalendar.rangeRosterError)).toBeVisible();
+  expect(requests("time_calendar_request_range")).toEqual([]);
+  rosterAvailable = true;
+  fireEvent.click(button(messages.time.googleCalendar.rangeRetry));
+  expect(await screen.findByText(messages.time.googleCalendar.rangeOutside)).toBeVisible();
+  expect(requests("time_calendar_request_range")).toHaveLength(1);
+});
+
+it("extends the day list in both directions and clears the extension when changing weeks", async () => {
+  const requests = backend({
+    plans: [
+      plan("earlier", "Earlier meeting", { plan_date: "2028-03-11" }),
+      plan("later", "Later meeting", { plan_date: "2028-03-21" }),
+    ],
+  });
+  show({ view: "list" });
+  fireEvent.click(
+    await screen.findByRole("button", { name: messages.time.planner.loadEarlierDays }),
+  );
+  expect(await screen.findByText(/Saturday, March 11/)).toBeVisible();
+  fireEvent.click(button(messages.time.planner.loadLaterDays));
+  expect(await screen.findByText(/Tuesday, March 21/)).toBeVisible();
+  fireEvent.click(button(messages.time.planner.followingWeek));
+  await waitFor(() => {
+    expect(requests("time_calendar_range").at(-1)).toMatchObject({
+      p_from: "2028-03-20",
+      p_to: "2028-03-26",
+    });
+  });
+  expect(screen.queryByText(/Saturday, March 11/)).toBeNull();
+  expect(requests("time_calendar_range")).toEqual([
+    { p_workspace_id: "w", p_member_id: me.id, p_from: "2028-03-13", p_to: "2028-03-19" },
+    { p_workspace_id: "w", p_member_id: me.id, p_from: "2028-03-06", p_to: "2028-03-19" },
+    { p_workspace_id: "w", p_member_id: me.id, p_from: "2028-03-06", p_to: "2028-03-26" },
+    { p_workspace_id: "w", p_member_id: me.id, p_from: "2028-03-20", p_to: "2028-03-26" },
+  ]);
+});
+
+it("does not apply planner navigation shortcuts inside a slot editor or with a modifier", async () => {
+  const slot = plan("linked", "Initial meeting");
+  backend({ plans: [slot] });
+  show({ view: "day", initialPlanId: slot.id });
+  const title = await screen.findByRole("textbox", { name: "Title" });
+  fireEvent.keyDown(title, { key: "ArrowRight" });
+  fireEvent.keyDown(title, { key: "3" });
+  let params = new URLSearchParams(location.search);
+  expect(params.get("date")).toBe(today);
+  expect(params.get("view")).toBe("day");
+  fireEvent.click(screen.getByRole("button", { name: messages.common.cancel }));
+  const calendar = screen.getByRole("region", { name: messages.time.planner.dayGrid });
+  fireEvent.keyDown(calendar, { key: "ArrowRight", ctrlKey: true });
+  expect(new URLSearchParams(location.search).get("date")).toBe(today);
+  fireEvent.keyDown(calendar, { key: "ArrowRight" });
+  params = new URLSearchParams(location.search);
+  expect(params.get("date")).toBe("2028-03-16");
+  expect(params.has("plan")).toBe(false);
 });
 
 it("retains settings after a failed save and persists the day goal and hidden weekends on retry", async () => {

@@ -47,6 +47,8 @@ describe("Today groups", () => {
         task("planned-goal"),
         task("undated-goal"),
         task("late-date", { due_date: oldDay }),
+        task("due-today", { due_date: date }),
+        task("due-later", { due_date: "2028-03-13" }),
         task("peer-date", { due_date: oldDay, assignee_member_id: "other" }),
         task("archived", { archived_at: oldDay }),
         task("canceled", { canceled_at: oldDay }),
@@ -71,7 +73,7 @@ describe("Today groups", () => {
     });
     expect(groups.overdue).toEqual([past]);
     expect(groups.goalTasks.map(({ id }) => id)).toEqual(["late-goal", "undated-goal"]);
-    expect(groups.datedTasks.map(({ id }) => id)).toEqual(["late-date"]);
+    expect(groups.datedTasks.map(({ id }) => id)).toEqual(["late-date", "due-today"]);
   });
 
   it("preserves a future local start and carries past time as an estimate", () => {
@@ -92,6 +94,19 @@ describe("Today groups", () => {
     ).toMatchObject({
       change: { type: "update", plan_date: date, time_mode: "date_only", estimate_minutes: 45 },
     });
+    expect(
+      overduePlanMove(timed, date, timed.time_zone, new Date("2028-03-12T13:00:00Z")),
+    ).toMatchObject({
+      change: { type: "update", plan_date: date, time_mode: "date_only", estimate_minutes: 45 },
+    });
+    expect(
+      overduePlanMove(
+        { ...timed, starts_at: null },
+        date,
+        timed.time_zone,
+        new Date("2028-03-12T13:00:00Z"),
+      ),
+    ).toMatchObject({ change: { type: "move", plan_date: date } });
     expect(
       overduePlanMove(
         { ...timed, starts_at: "2028-03-11T07:30:00Z" },

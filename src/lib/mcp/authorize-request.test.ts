@@ -198,6 +198,15 @@ describe("validateAuthorizeRequest", () => {
     });
   });
 
+  it("rejects omitted scopes when the registered scope contains only whitespace", () => {
+    const registered = { ...client, scope: " \t " };
+    expect(validateAuthorizeRequest(params({ scope: null }), registered)).toMatchObject({
+      kind: "redirect",
+      error: "invalid_scope",
+      state: "state-1",
+    });
+  });
+
   it("intersects whitespace-separated scopes while preserving the requested order", () => {
     const registered = { ...client, scope: " health:read\t\n health:write " };
     const scope = " health:write  \t health:read ";

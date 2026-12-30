@@ -1,17 +1,26 @@
 import React from "react";
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { NextIntlClientProvider } from "next-intl";
-import { beforeEach, expect, it, vi } from "vitest";
+import { createTranslator, NextIntlClientProvider } from "next-intl";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import messages from "@/messages/en.json";
+import { TimeTrashError } from "@/hooks/use-time-trash";
 import { TimeTrash } from "./trash";
 
-const hooks = vi.hoisted(() => ({ list: vi.fn(), mutate: vi.fn() }));
-vi.mock("@/hooks/use-time-trash", () => ({
+const hooks = vi.hoisted(() => ({
+  list: vi.fn(),
+  mutate: vi.fn(),
+  batch: vi.fn((_props: unknown) => null),
+}));
+vi.mock("@/hooks/use-time-trash", async (load) => ({
+  ...(await load<typeof import("@/hooks/use-time-trash")>()),
   useTimeTrash: hooks.list,
   useTimeTrashMutation: hooks.mutate,
 }));
-vi.mock("./task-batch-restore", () => ({ TaskBatchRestore: () => null }));
+vi.mock("./task-batch-restore", () => ({ TaskBatchRestore: hooks.batch }));
+
+const labels = createTranslator({ locale: "en", messages, namespace: "time.trash" });
+const dataLabels = messages.time.catalog;
 
 const project = {
   kind: "project",
@@ -50,10 +59,10 @@ const data = {
   teams: [{ id: "team", name: "Home" }],
 } as never;
 
-function show() {
+function show(overrides: Partial<React.ComponentProps<typeof TimeTrash>> = {}) {
   render(
     <NextIntlClientProvider locale="en" messages={messages} timeZone="UTC">
-      <TimeTrash data={data} />
+      <TimeTrash data={data} {...overrides} />
     </NextIntlClientProvider>,
   );
   return userEvent.setup();
@@ -61,11 +70,16 @@ function show() {
 
 beforeEach(() => {
   hooks.mutate.mockClear();
+  hooks.batch.mockClear();
   hooks.list.mockReturnValue({ data: [project, task] });
   hooks.mutate.mockReturnValue({
     mutateAsync: vi.fn().mockResolvedValue(undefined),
     reset: vi.fn(),
   });
+});
+
+afterEach(() => {
+  vi.useRealTimers();
 });
 
 it("shows one bundle, reveals nested matches and restores a task without its project", async () => {
@@ -121,4 +135,173 @@ it("filters by actor, team and date and hides purge for a member", async () => {
   expect(screen.getByText("Atlas")).toBeVisible();
   await user.type(screen.getByLabelText("Deleted on or after"), "2026-12-02");
   expect(screen.getByText("No items match these filters.")).toBeVisible();
+});
+
+it("filters actors independently and includes the user-local date at both boundaries", () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date("2026-12-04T02:00:00Z"));
+  const home = { ...project, deleted_at: "2026-12-02T03:30:00Z" };
+  const shared = {
+    ...home,
+    id: "shared",
+    bundle_id: "shared",
+    title: "Shared project",
+    actor_id: "other-member",
+    actor_name: "Mira",
+  };
+  const agent = {
+    ...shared,
+    id: "agent",
+    bundle_id: "agent",
+    title: "Agent project",
+    actor_kind: "agent",
+    actor_name: "Planner",
+    confirmed_by_name: "Mira",
+    team_id: "work",
+  };
+  const automation = {
+    ...shared,
+    id: "scheduled",
+    bundle_id: "scheduled",
+    title: "Scheduled project",
+    actor_kind: "system",
+    actor_name: null,
+    team_id: "work",
+  };
+  hooks.list.mockReturnValue({ data: [home, shared, agent, automation] });
+  show({
+    data: {
+      me: { id: "me" },
+      workspace: { id: "ws", time_zone: "America/Los_Angeles" },
+      teams: [
+        { id: "team", name: "Home" },
+        { id: "work", name: "Work" },
+        { id: "empty", name: "Empty" },
+      ],
+    } as never,
+  });
+  const actor = screen.getByRole("combobox", { name: labels("actor") });
+  const team = screen.getByRole("combobox", { name: labels("team") });
+
+  expect(screen.getByRole("button", { name: /^All/ })).toHaveTextContent("4");
+  expect(within(team).queryByRole("option", { name: "Empty" })).not.toBeInTheDocument();
+  fireEvent.change(actor, { target: { value: "others" } });
+  expect(screen.getByText("Shared project")).toBeVisible();
+  expect(screen.queryByText("Agent project")).not.toBeInTheDocument();
+  expect(screen.queryByText("Scheduled project")).not.toBeInTheDocument();
+  fireEvent.change(actor, { target: { value: "agents" } });
+  expect(screen.getByText("Agent project")).toBeVisible();
+  expect(screen.getByText(/Planner.*Mira/)).toBeVisible();
+  fireEvent.change(actor, { target: { value: "automation" } });
+  expect(screen.getByText("Scheduled project")).toBeVisible();
+
+  fireEvent.change(actor, { target: { value: "anyone" } });
+  fireEvent.change(team, { target: { value: "team" } });
+  fireEvent.change(screen.getByLabelText(labels("after")), { target: { value: "2026-12-01" } });
+  fireEvent.change(screen.getByLabelText(labels("before")), { target: { value: "2026-12-01" } });
+  expect(screen.getByRole("button", { name: /^All/ })).toHaveTextContent("2");
+  expect(screen.getByText("Atlas")).toBeVisible();
+  expect(screen.getAllByText(/2 days/)).toHaveLength(2);
+  fireEvent.change(screen.getByLabelText(labels("before")), { target: { value: "2026-11-30" } });
+  expect(screen.getByText(labels("emptyResults"))).toBeVisible();
+});
+
+it("passes only visible restorable tasks to batch recovery and clears selection when tabs change", () => {
+  const restorable = { ...task, bundle_kind: "task", bundle_id: task.id };
+  const locked = {
+    ...restorable,
+    id: "locked",
+    bundle_id: "locked",
+    title: "Read-only task",
+    can_restore: false,
+  };
+  hooks.list.mockReturnValue({ data: [project, restorable, locked] });
+  show({ initialKind: "task" });
+  const selectable = screen.getByRole("checkbox", {
+    name: labels("selectTask", { name: task.title }),
+  });
+  expect(
+    screen.queryByRole("checkbox", { name: labels("selectTask", { name: locked.title }) }),
+  ).toBeNull();
+
+  fireEvent.click(selectable);
+
+  expect(hooks.batch.mock.lastCall?.[0]).toMatchObject({
+    workspaceId: "ws",
+    items: [
+      {
+        task_id: task.id,
+        revision: task.revision,
+        title: task.title,
+        identifier: task.identifier,
+      },
+    ],
+  });
+  fireEvent.change(screen.getByRole("searchbox", { name: labels("search") }), {
+    target: { value: "read-only task" },
+  });
+  expect(hooks.batch.mock.lastCall?.[0]).toMatchObject({ items: [] });
+  fireEvent.click(screen.getByRole("button", { name: /^Projects/ }));
+  fireEvent.change(screen.getByRole("searchbox", { name: labels("search") }), {
+    target: { value: "" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: /^Tasks/ }));
+  expect(
+    screen.getByRole("checkbox", { name: labels("selectTask", { name: task.title }) }),
+  ).not.toBeChecked();
+});
+
+it("restores a filtered nested task through its original bundle", async () => {
+  show();
+  fireEvent.change(screen.getByRole("searchbox", { name: labels("search") }), {
+    target: { value: "  home-101  " },
+  });
+  const row = screen.getByRole("listitem");
+  const mutation = hooks.mutate.mock.results[0].value.mutateAsync;
+
+  fireEvent.click(within(row).getByRole("button", { name: labels("restoreBundle") }));
+
+  expect(mutation).toHaveBeenCalledExactlyOnceWith({
+    id: "p1",
+    kind: "project",
+    revision: 2,
+    type: "restore",
+    mode: "bundle",
+  });
+  expect(await screen.findByRole("status")).toHaveTextContent(labels("restored"));
+});
+
+it("offers recovery of kept children and keeps a stale restore open for retry", async () => {
+  const parent = {
+    ...task,
+    bundle_kind: "task",
+    bundle_id: task.id,
+    blocker_title: null,
+    blocker_kind: null,
+    kept_count: 2,
+  };
+  const mutateAsync = vi
+    .fn()
+    .mockRejectedValueOnce(new TimeTrashError("PT409"))
+    .mockResolvedValueOnce(undefined);
+  hooks.list.mockReturnValue({ data: [parent] });
+  hooks.mutate.mockReturnValue({ mutateAsync, reset: vi.fn() });
+  show();
+
+  fireEvent.click(screen.getByRole("button", { name: dataLabels.restore }));
+  const dialog = within(screen.getByRole("dialog"));
+  const restore = dialog.getByRole("button", { name: labels("restoreKept") });
+  fireEvent.click(restore);
+
+  expect(await dialog.findByRole("alert")).toHaveTextContent(labels("changed"));
+  fireEvent.click(restore);
+  expect(await screen.findByRole("status")).toHaveTextContent(labels("restored"));
+  expect(mutateAsync).toHaveBeenLastCalledWith({
+    id: task.id,
+    kind: "task",
+    revision: 2,
+    type: "restore",
+    mode: "kept_children",
+  });
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
 });

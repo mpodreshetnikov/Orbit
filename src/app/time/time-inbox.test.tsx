@@ -21,6 +21,17 @@ vi.mock("@/hooks/use-time-notices", () => ({
   useTimeNoticeSettings: hooks.preferences,
   useTimeNoticeMutation: hooks.mutation,
 }));
+vi.mock("./time-drafts", () => ({
+  DraftInboxEntry: ({ onOpen }: { onOpen: () => void }) => (
+    <button onClick={onOpen}>Review test drafts</button>
+  ),
+  TimeDrafts: ({ initialId, onBack }: { initialId?: string; onBack: () => void }) => (
+    <>
+      <p>{initialId ?? "All test drafts"}</p>
+      <button onClick={onBack}>Return from test drafts</button>
+    </>
+  ),
+}));
 const plan = "1c6754c7-fc1c-4c33-8592-8d817b719c7f";
 const reminder: TimeNotice = {
   id: "notice",
@@ -99,11 +110,13 @@ beforeEach(() => {
 
 afterEach(() => vi.useRealTimers());
 
-function show(initiallyOpen = true) {
+function show(initiallyOpen = true, props: Partial<React.ComponentProps<typeof TimeInbox>> = {}) {
   const navigate = vi.fn();
   function Inbox() {
     const [open, setOpen] = React.useState(initiallyOpen);
-    return <TimeInbox data={data} open={open} onOpenChange={setOpen} onNavigate={navigate} />;
+    return (
+      <TimeInbox data={data} open={open} onOpenChange={setOpen} onNavigate={navigate} {...props} />
+    );
   }
   const view = () => (
     <NextIntlClientProvider locale="en" timeZone="UTC" messages={messages}>
@@ -163,6 +176,100 @@ it("deduplicates pages and scopes bulk actions to shown rows outside snooze", as
   expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   expect(navigate).toHaveBeenLastCalledWith("/time?section=today");
   expect(hooks.mutate).toHaveBeenCalledTimes(calls);
+});
+
+it("keeps app badges unchanged until preferences load, then sets or clears them at the right boundary", () => {
+  const setAppBadge = vi.fn(async () => {});
+  const clearAppBadge = vi.fn(async () => {});
+  const originalSet = Object.getOwnPropertyDescriptor(navigator, "setAppBadge");
+  const originalClear = Object.getOwnPropertyDescriptor(navigator, "clearAppBadge");
+  Object.defineProperties(navigator, {
+    setAppBadge: { configurable: true, value: setAppBadge },
+    clearAppBadge: { configurable: true, value: clearAppBadge },
+  });
+  try {
+    hooks.preferences.mockReturnValue({});
+    hooks.count.mockReturnValue({});
+    const { refresh } = show(false);
+    expect(screen.getByRole("button", { name: "Inbox" })).toHaveTextContent("Inbox");
+    expect(clearAppBadge).not.toHaveBeenCalled();
+    hooks.preferences.mockReturnValue({ data: { badge: "important" } });
+    refresh();
+    expect(clearAppBadge).not.toHaveBeenCalled();
+
+    hooks.count.mockReturnValue({ data: 99 });
+    refresh();
+    expect(screen.getByRole("button", { name: /Inbox.*99/ })).not.toHaveTextContent("99+");
+    expect(setAppBadge).toHaveBeenLastCalledWith(99);
+    hooks.count.mockReturnValue({ data: 100 });
+    refresh();
+    expect(screen.getByRole("button", { name: /Inbox.*100/ })).toHaveTextContent("99+");
+    expect(setAppBadge).toHaveBeenLastCalledWith(100);
+
+    hooks.count.mockReturnValue({});
+    hooks.preferences.mockReturnValue({ data: { badge: "off" } });
+    refresh();
+    expect(screen.getByRole("button", { name: "Inbox" })).toHaveTextContent(/^Inbox$/);
+    expect(clearAppBadge).toHaveBeenCalledOnce();
+    expect(hooks.count).toHaveBeenLastCalledWith(
+      { workspaceId: "family", memberId: "member" },
+      "off",
+    );
+  } finally {
+    if (originalSet) Object.defineProperty(navigator, "setAppBadge", originalSet);
+    else Reflect.deleteProperty(navigator, "setAppBadge");
+    if (originalClear) Object.defineProperty(navigator, "clearAppBadge", originalClear);
+    else Reflect.deleteProperty(navigator, "clearAppBadge");
+  }
+});
+
+it("keeps draft review separate from notifications and allows direct links without a decision", () => {
+  const draftId = "selected-draft";
+  show(true, {
+    data: { ...data, members: [{ ...data.me, id: "agent-1", kind: "agent" }] },
+    initialDrafts: true,
+    initialDraftId: draftId,
+  });
+  expect(screen.getByRole("dialog", { name: messages.time.drafts.heading })).toBeVisible();
+  expect(screen.getByText(draftId)).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Return from test drafts" }));
+  expect(screen.getByRole("dialog", { name: "Inbox" })).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Review test drafts" }));
+  expect(screen.getByRole("dialog", { name: messages.time.drafts.heading })).toBeVisible();
+  expect(hooks.mutate).not.toHaveBeenCalled();
+});
+
+it("keeps completed transient notices in Earlier and restores the important filter", () => {
+  hooks.list.mockReturnValue({
+    data: {
+      pages: [
+        [
+          {
+            ...reminder,
+            resolved_at: reminder.created_at,
+            read_at: reminder.created_at,
+          },
+        ],
+      ],
+    },
+  });
+  show();
+  expect(screen.queryByRole("heading", { name: "Now" })).toBeNull();
+  expect(screen.getByRole("heading", { name: "Earlier" })).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Mark shown as read" })).toBeNull();
+  expect(screen.getByRole("button", { name: "Delete shown read" })).toBeEnabled();
+  expect(screen.queryByRole("button", { name: "Review test drafts" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "All" }));
+  expect(hooks.list).toHaveBeenLastCalledWith(
+    { workspaceId: "family", memberId: "member" },
+    { important: false, showSnoozed: false },
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Important" }));
+  expect(screen.getByRole("button", { name: "Important" })).toHaveAttribute("aria-pressed", "true");
+  expect(hooks.list).toHaveBeenLastCalledWith(
+    { workspaceId: "family", memberId: "member" },
+    { important: true, showSnoozed: false },
+  );
 });
 
 it("limits snooze choices to before expiry and applies keyboard actions to the focused notice", async () => {

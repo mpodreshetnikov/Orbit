@@ -29,15 +29,14 @@ function ConflictFields({
       return typeof remote?.[group] === "string" ? remote[group] : t("emptyValue");
     const range = [remote?.start, remote?.end].flatMap((value) => {
       if (typeof value !== "string") return [];
-      if (/^\d{4}-\d{2}-\d{2}$/.test(value)) {
-        return [
-          format.dateTime(new Date(`${value}T00:00:00Z`), { dateStyle: "medium", timeZone: "UTC" }),
-        ];
+      const allDay = /^\d{4}-\d{2}-\d{2}$/.test(value);
+      const date = new Date(allDay ? `${value}T00:00:00Z` : value);
+      if (Number.isNaN(date.getTime())) return [];
+      if (allDay) {
+        if (date.toISOString().slice(0, 10) !== value) return [];
+        return [format.dateTime(date, { dateStyle: "medium", timeZone: "UTC" })];
       }
-      const date = new Date(value);
-      return Number.isNaN(date.getTime())
-        ? []
-        : [format.dateTime(date, { dateStyle: "medium", timeStyle: "short" })];
+      return [format.dateTime(date, { dateStyle: "medium", timeStyle: "short" })];
     });
     return range.join(" – ") || t("emptyValue");
   }

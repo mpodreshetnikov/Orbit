@@ -1,5 +1,5 @@
 import React from "react";
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -122,6 +122,25 @@ describe("UserMenu", () => {
     expect(useUIStore.getState().selectedPersonId).toBeNull();
     expect(routerMock.push).toHaveBeenCalledWith("/login");
     expect(routerMock.refresh).toHaveBeenCalledTimes(1);
+  });
+
+  it("updates the menu for session changes without subscribing again", async () => {
+    const supabase = createSupabaseAuthMock({ user: { id: "first", email: "first@example.test" } });
+    vi.doMock("@/lib/supabase", () => ({
+      createClient: () => ({ auth: supabase.auth }),
+    }));
+    const { UserMenu } = await import("./user-menu");
+    render(<UserMenu />);
+
+    expect(await screen.findByText("first@example.test")).toBeVisible();
+    const [notify] = supabase.mocks.onAuthStateChange.mock.calls[0];
+    act(() => notify("SIGNED_IN", { user: { id: "next", email: "next@example.test" } }));
+    expect(screen.getByText("next@example.test")).toBeVisible();
+    expect(screen.queryByText("first@example.test")).not.toBeInTheDocument();
+
+    act(() => notify("SIGNED_OUT", null));
+    expect(screen.queryByRole("button", { name: "nav.profile" })).not.toBeInTheDocument();
+    expect(supabase.mocks.onAuthStateChange).toHaveBeenCalledTimes(1);
   });
 
   it("unsubscribes auth listener on unmount", async () => {

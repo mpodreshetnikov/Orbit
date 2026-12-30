@@ -476,7 +476,7 @@ describe("mutation shard CLI", () => {
     );
   });
 
-  it("keeps a survivor at the annotation byte limit and puts the next one in the artifact", () => {
+  it("uses a second annotation for the same file when another location exceeds the byte limit", () => {
     const file = "src/a.ts";
     const mutants = Array.from({ length: 136 }, (_, i) => ({
       ...survivor(String(i + 100), 1),
@@ -487,29 +487,58 @@ describe("mutation shard CLI", () => {
       report: { schemaVersion: "1.0", files: { [file]: { mutants } } },
     });
     expect(runCli(["--run", "0", "1"], options)).toBe(1);
-    const annotation = options.log.mock.calls.flat().find((line) => line.startsWith("::error"));
-    expect(annotation).toContain("BooleanLiteralExtendedX (#234)%0A1 more in shard.json.");
-    expect(annotation).not.toContain("BooleanLiteral (#235)");
+    const annotations = options.log.mock.calls.flat().filter((line) => line.startsWith("::error"));
+    expect(annotations).toHaveLength(2);
+    expect(annotations[0]).toMatch(/BooleanLiteralExtendedX \(#234\)$/);
+    expect(annotations[1]).toBe(
+      "::error file=src/a.ts,line=1,col=8::src/a.ts%0A1:8 BooleanLiteral (#235)",
+    );
     expect(artifact().survivors).toHaveLength(136);
   });
 
-  it("caps annotations at ten while retaining complete survivor data in the artifact", () => {
+  it("fills all ten annotations before reporting overflow and gives smaller files space first", () => {
     const files = Array.from({ length: 12 }, (_, i) => `src/${i}.ts`);
+    const small = "src/z-small.ts";
     const report = {
       schemaVersion: "1.0",
-      files: Object.fromEntries(
-        files.map((file) => [
-          file,
-          { mutants: Array.from({ length: 200 }, (_, i) => survivor(String(i), i + 1)) },
-        ]),
-      ),
+      files: {
+        ...Object.fromEntries(
+          files.map((file) => [
+            file,
+            { mutants: Array.from({ length: 200 }, (_, i) => survivor(String(i), i + 1)) },
+          ]),
+        ),
+        [small]: { mutants: [survivor("9999")] },
+      },
     };
-    const options = runOptions({ files, report });
+    const options = runOptions({ files: [...files, small], report });
     expect(runCli(["--run", "0", "1"], options)).toBe(1);
     const annotations = options.log.mock.calls.flat().filter((line) => line.startsWith("::error"));
     expect(annotations).toHaveLength(10);
-    expect(annotations.every((line) => line.includes("more in shard.json."))).toBe(true);
-    expect(artifact().survivors).toHaveLength(2400);
-    expect(fs.readFileSync(stepSummary, "utf8")).toContain("2300 more in shard.json.");
+    expect(annotations[0]).toContain("src/z-small.ts%0A23:8 BooleanLiteral (#9999)");
+    expect(annotations[0]).toContain("src/0.ts%0A1:8 BooleanLiteral (#0)");
+    const published = annotations.join("\n").match(/\(#\d+\)/g)?.length ?? 0;
+    expect(published).toBeGreaterThan(1000);
+    const omitted = `${2401 - published} more in shard.json.`;
+    expect(annotations.slice(0, -1).every((line) => !line.includes("more in shard.json."))).toBe(
+      true,
+    );
+    expect(annotations.at(-1)).toContain(`%0A${omitted}`);
+    expect(artifact().survivors).toHaveLength(2401);
+    expect(fs.readFileSync(stepSummary, "utf8")).toContain("2301 more in shard.json.");
+  });
+
+  it("reports an omitted location if even a single path cannot fit in an annotation", () => {
+    const file = `src/${Array.from({ length: 16 }, () => "a".repeat(240)).join("/")}/entry.ts`;
+    const options = runOptions({
+      files: [file],
+      report: { schemaVersion: "1.0", files: { [file]: { mutants: [survivor()] } } },
+    });
+    expect(runCli(["--run", "0", "1"], options)).toBe(1);
+    const annotations = options.log.mock.calls.flat().filter((line) => line.startsWith("::error"));
+    expect(annotations).toEqual(["::error::1 more in shard.json."]);
+    expect(artifact().survivors).toEqual([
+      { path: file, id: "7", mutator: "BooleanLiteral", line: 23, column: 8 },
+    ]);
   });
 });

@@ -342,3 +342,140 @@ it("creates scoped labels, resets the previous parent, and archives or restores 
   expect(screen.getByText(t.noLabels)).toBeVisible();
   expect(screen.getByRole("button", { name: t.newLabel })).toBeDisabled();
 });
+
+it("ranks a task resolved by reference ahead of a title-only match", async () => {
+  replies["rpc/time_find_task"] = json(peer.task.id);
+  const titleMatch = choice("other", "Notes about REF-77");
+  const select = vi.fn();
+  show(
+    <TaskLinkPicker
+      workspaceId="workspace"
+      choices={[titleMatch, peer]}
+      selected={titleMatch.task.id}
+      select={select}
+    />,
+  );
+  expect(screen.queryByText(t.refineTaskSearch)).not.toBeInTheDocument();
+  search("REF-77");
+
+  await screen.findByRole("button", { name: /Prepare release/ });
+  const result = screen.getAllByRole("button");
+  expect(result.map((button) => button.textContent)).toEqual([
+    "T-peerPrepare releaseDesign",
+    "T-otherNotes about REF-77",
+  ]);
+  expect(result[0]).toHaveAttribute("aria-pressed", "false");
+  click(/Prepare release/);
+  expect(select.mock.calls).toEqual([[undefined], [peer.task.id]]);
+});
+
+it("keeps an open relation picker from saving after editability or connectivity changes", () => {
+  const props = relationProps();
+  const { rerender } = show(<TaskRelations {...props} />);
+  expect(screen.getByText(t.noRelations)).toBeVisible();
+  open();
+  click(/Prepare release/);
+  expect(link()).toBeEnabled();
+
+  rerender(<TaskRelations {...props} editable={false} />);
+  fireEvent.click(link());
+  expect(props.save).not.toHaveBeenCalled();
+
+  rerender(<TaskRelations {...props} offline />);
+  expect(link()).toBeDisabled();
+  fireEvent.click(link());
+  expect(props.save).not.toHaveBeenCalled();
+
+  rerender(<TaskRelations {...props} choices={[locked]} />);
+  expect(link()).toBeDisabled();
+  fireEvent.keyDown(document, { key: "Escape" });
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+});
+
+it("shows scope on assigned labels and keeps the configured label color", () => {
+  show(
+    <TaskLabels
+      labels={[high, plain]}
+      assigned={[high, plain]}
+      teamId="team"
+      editable={false}
+      onChange={vi.fn()}
+      scope={(label) => (label.id === plain.id ? "Home" : "")}
+    />,
+  );
+  const scoped = screen.getByTitle("Workshop · Home");
+  expect(within(scoped).getByText("· Home")).toBeVisible();
+  expect(scoped.querySelector("[aria-hidden='true']")).toHaveStyle({
+    backgroundColor: plain.color,
+  });
+  expect(screen.getByTitle("High")).toHaveTextContent("High");
+  expect(screen.queryByRole("button", { name: /Remove/ })).toBeNull();
+});
+
+it("protects label submission when a scope disappears or the editor becomes unavailable", () => {
+  const save = vi.fn<SaveTaskFeature>().mockResolvedValue(true);
+  const props = {
+    labels: [group],
+    scopes: [{ id: "", name: "Workspace" }],
+    busy: false,
+    offline: false,
+    error: null,
+    close: vi.fn(),
+    save,
+  };
+  const { rerender } = show(<TaskLabelManager {...props} />);
+  click(t.newLabel);
+  const input = screen.getByRole("textbox", { name: t.labelName }) as HTMLInputElement;
+  if (!input.form) throw new Error("Missing label form");
+  const form = input.form;
+  fireEvent.change(input, { target: { value: "  " } });
+  fireEvent.submit(form);
+  expect(save).not.toHaveBeenCalled();
+
+  fireEvent.change(input, { target: { value: "New label" } });
+  rerender(<TaskLabelManager {...props} scopes={[]} />);
+  fireEvent.submit(form);
+  rerender(<TaskLabelManager {...props} offline />);
+  expect(screen.getByRole("button", { name: t.create })).toBeDisabled();
+  fireEvent.submit(form);
+  rerender(<TaskLabelManager {...props} busy />);
+  expect(screen.getByRole("button", { name: t.saving })).toBeDisabled();
+  fireEvent.submit(form);
+
+  expect(save).not.toHaveBeenCalled();
+  rerender(<TaskLabelManager {...props} />);
+  click(common.cancel);
+  expect(screen.queryByRole("textbox", { name: t.labelName })).not.toBeInTheDocument();
+});
+
+it("does not nest a label group under a previously selected parent and resets the group toggle", async () => {
+  const save = vi.fn<SaveTaskFeature>().mockResolvedValue(true);
+  show(
+    <TaskLabelManager
+      labels={[group]}
+      scopes={[{ id: "", name: "Workspace" }]}
+      busy={false}
+      offline={false}
+      error={null}
+      close={vi.fn()}
+      save={save}
+    />,
+  );
+  click(t.newLabel);
+  change("combobox", t.parentLabelGroup, group.id);
+  fireEvent.click(screen.getByRole("checkbox", { name: t.labelGroup }));
+  change("textbox", t.labelName, "New group");
+  await act(async () => click(t.create));
+
+  expect(save).toHaveBeenCalledExactlyOnceWith({
+    type: "createLabel",
+    name: "New group",
+    color: "#0d9488",
+    teamId: undefined,
+    parentId: undefined,
+    group: true,
+  });
+  click(t.newLabel);
+  expect(screen.getByRole("checkbox", { name: t.labelGroup })).not.toBeChecked();
+  expect(screen.getByRole("combobox", { name: t.parentLabelGroup })).toHaveValue("");
+});

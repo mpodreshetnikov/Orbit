@@ -565,3 +565,37 @@ it("reports failures on the affected operation and reuses a decision ID for an u
   expect(screen.getByRole("status")).toHaveTextContent("Applied: 2 · Skipped: 0");
   expect(screen.getByText("Applied after review.")).toBeVisible();
 });
+
+it("uses the member deadline zone in both the inbox and the review", async () => {
+  const zoned = { ...data, settings: { ...data.settings, time_zone: "America/New_York" } };
+  const proposal = { ...draft, expires_at: "2090-02-08T03:30:00Z" };
+  hooks.drafts.mockReturnValue({ data: [proposal] });
+  const { user } = show(<TimeDrafts data={zoned} onBack={vi.fn()} />);
+  const row = screen.getByRole("button", { name: /Feb 7, 2090, 10:30 PM/ });
+  await user.click(row);
+  expect(screen.getByText(/Feb 7, 2090, 10:30 PM/)).toBeVisible();
+});
+
+it.each(["different operation", "stale operation", "validation error", "fetching"] as const)(
+  "blocks a confirmation when the selected preview has a %s",
+  (problem) => {
+    const [edit] = operations;
+    const before = { op_keys: operations.map(({ op_key }) => op_key), operations };
+    const exact = {
+      op_keys: [problem === "different operation" ? "other" : edit.op_key],
+      operations: [
+        {
+          ...edit,
+          status: problem === "stale operation" ? "stale" : edit.status,
+          error_code: problem === "validation error" ? "conflict" : edit.error_code,
+        },
+      ],
+    };
+    hooks.preview.mockImplementation((_workspace, _id, _revision, selected) =>
+      selected ? { data: exact, isFetching: problem === "fetching" } : { data: before },
+    );
+    show(<DraftReview data={data} draft={draft} onBack={vi.fn()} />);
+    expect(screen.getByRole("button", { name: "Confirm selected (1)" })).toBeDisabled();
+    expect(hooks.mutate).not.toHaveBeenCalled();
+  },
+);

@@ -169,4 +169,63 @@ describe("POST /api/oauth/authorize/decision", () => {
       "test-signing-secret",
     );
   });
+
+  it("rejects a file in a required text field before reading the registered client", async () => {
+    const input = new FormData();
+    for (const [key, value] of Object.entries(formBody())) input.set(key, value);
+    input.set("client_id", new Blob(["mcp_abc"]), "client.txt");
+    const { POST } = await import("./route");
+
+    const response = await POST(
+      new Request("https://app.test/api/oauth/authorize/decision", { method: "POST", body: input }),
+    );
+
+    expect(response.status).toBe(400);
+    await expect(response.text()).resolves.toBe("Malformed consent submission.");
+    expect(store.getClient).not.toHaveBeenCalled();
+  });
+
+  it("requires a signed-in Time user before validating the consent form", async () => {
+    vi.stubEnv("MCP_TIME_ENABLED", "1");
+    supabaseMocks.createServerSupabaseClient.mockResolvedValue({
+      auth: { getUser: vi.fn().mockResolvedValue({ data: { user: null } }) },
+    });
+
+    const response = await post(formBody({ scope: "time:read", time_team_options: "team-1" }));
+
+    expect(response.status).toBe(401);
+    await expect(response.text()).resolves.toBe("You are not signed in.");
+    expect(cryptoMocks.verifyConsentToken).not.toHaveBeenCalled();
+    expect(store.createAuthorizationCode).not.toHaveBeenCalled();
+  });
+
+  it("requires the chosen Time team to appear in the signed choices", async () => {
+    vi.stubEnv("MCP_TIME_ENABLED", "1");
+    const rpc = vi.fn();
+    supabaseMocks.createServerSupabaseClient.mockResolvedValue({
+      auth: {
+        getUser: vi
+          .fn()
+          .mockResolvedValue({ data: { user: { id: "user-1", email: "u@example.com" } } }),
+      },
+      rpc,
+    });
+
+    const response = await post(formBody({ scope: "time:read", time_team_options: "team-1" }));
+
+    expect(response.status).toBe(400);
+    await expect(response.text()).resolves.toBe("Choose a team you can still access.");
+    expect(rpc).not.toHaveBeenCalled();
+    expect(store.createAuthorizationCode).not.toHaveBeenCalled();
+  });
+
+  it("keeps ordinary consent independent of fields from a Time form", async () => {
+    const response = await post(formBody({ time_team_options: "team-1", time_team_id: "team-1" }));
+
+    expect(response.status).toBe(303);
+    expect(cryptoMocks.verifyConsentToken.mock.calls[0]?.[1]).not.toHaveProperty("timeConsent");
+    expect(store.createAuthorizationCode.mock.calls[0]?.[0]).not.toHaveProperty(
+      "timeConsentTeamId",
+    );
+  });
 });

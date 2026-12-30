@@ -1,5 +1,11 @@
 import { expect, it } from "vitest";
-import { changeDraftSelection, draftFieldChanges, type DraftSelectable } from "./time-draft-model";
+import {
+  attentionDraftOperation,
+  changeDraftSelection,
+  draftFieldChanges,
+  draftOperationSubject,
+  type DraftSelectable,
+} from "./time-draft-model";
 
 const ops = [
   { op_key: "project", depends_on: [], status: "pending" },
@@ -30,4 +36,70 @@ it("distinguishes an existing null value from what the agent saw and shows only 
       args: { patch: { due_date: "2028-03-05" } },
     }),
   ).toEqual([{ name: "due_date", before: null, earlier: "2028-02-29", after: "2028-03-05" }]);
+});
+
+it.each([
+  ["cycle", [{ op_key: "loop", depends_on: ["loop"], status: "pending" }], ["loop"]],
+  ["missing prerequisite", [{ op_key: "loop", depends_on: ["missing"], status: "pending" }], []],
+  [
+    "rejected prerequisite",
+    [{ op_key: "loop", depends_on: [], status: "pending", error_code: "denied" }],
+    [],
+  ],
+] satisfies [string, DraftSelectable[], string[]][])(
+  "resolves %s without changing existing selections",
+  (_label, operations, expected) => {
+    const before = new Set(["independent"]);
+    expect([...changeDraftSelection(operations, before, "loop", true)]).toEqual([
+      "independent",
+      ...expected,
+    ]);
+    expect([...before]).toEqual(["independent"]);
+  },
+);
+
+it("merges direct and nested draft changes while preferring live values", () => {
+  expect(
+    draftFieldChanges({
+      op_type: "task.update",
+      args: { title: "direct", patch: { title: "Patch", amount: 10 }, fields: { title: "Final" } },
+      current: { title: "Current", amount: 5 },
+      base_snapshot: { title: "Previous", amount: 5 },
+    }),
+  ).toEqual([
+    { name: "title", before: "Current", earlier: "Previous", after: "Final" },
+    { name: "amount", before: 5, earlier: undefined, after: 10 },
+  ]);
+});
+
+it("shows live task identity alongside captured task details and omits invalid display fields", () => {
+  expect(
+    draftOperationSubject({
+      current: { identifier: "T-25", plan_date: 14 },
+      base_snapshot: {
+        task_identifier_snapshot: "T-22",
+        task_title_snapshot: "Review estimate",
+        plan_date: "2026-05-01",
+      },
+    }),
+  ).toBe("T-25 · Review estimate");
+  expect(
+    draftOperationSubject({
+      current: [],
+      base_snapshot: { task_title_snapshot: "", plan_date: "2026-05-01" },
+    }),
+  ).toBe("2026-05-01");
+});
+
+it("requires explicit attention for destructive changes and session reassignment", () => {
+  expect(
+    [
+      "task.trash",
+      "plan.delete",
+      "interval.delete",
+      "session.reassign",
+      "plan.cancel",
+      "task.update",
+    ].filter(attentionDraftOperation),
+  ).toEqual(["task.trash", "plan.delete", "interval.delete", "session.reassign"]);
 });

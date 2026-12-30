@@ -1,6 +1,5 @@
 import { NextResponse } from "next/server";
 import { createServerSupabaseClient } from "@/lib/supabase-server";
-import type { PushSubscriptionInput } from "@/types";
 
 export async function POST(request: Request) {
   const supabase = await createServerSupabaseClient();
@@ -13,15 +12,24 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  let body: PushSubscriptionInput;
+  let body: { endpoint?: unknown; keys?: { p256dh?: unknown; auth?: unknown } | null } | null;
   try {
     body = await request.json();
   } catch {
     return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
   }
 
-  const { endpoint, keys } = body;
-  if (!endpoint || !keys?.p256dh || !keys?.auth) {
+  const { endpoint, keys } = body ?? {};
+  const p256dh = keys?.p256dh;
+  const auth = keys?.auth;
+  if (
+    typeof endpoint !== "string" ||
+    !endpoint ||
+    typeof p256dh !== "string" ||
+    !p256dh ||
+    typeof auth !== "string" ||
+    !auth
+  ) {
     return NextResponse.json({ error: "Missing endpoint or keys" }, { status: 400 });
   }
 
@@ -29,8 +37,8 @@ export async function POST(request: Request) {
     {
       auth_user_id: user.id,
       endpoint,
-      p256dh: keys.p256dh,
-      auth: keys.auth,
+      p256dh,
+      auth,
     },
     { onConflict: "endpoint" },
   );
@@ -52,14 +60,14 @@ export async function DELETE(request: Request) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  const body: unknown = await request.json().catch(() => null);
-  if (
-    !body ||
-    typeof body !== "object" ||
-    !("endpoint" in body) ||
-    typeof body.endpoint !== "string" ||
-    !body.endpoint
-  ) {
+  let endpoint: string;
+  try {
+    const { endpoint: value }: { endpoint?: unknown } = await request.json();
+    if (typeof value !== "string" || !value) {
+      return NextResponse.json({ error: "Missing endpoint" }, { status: 400 });
+    }
+    endpoint = value;
+  } catch {
     return NextResponse.json({ error: "Missing endpoint" }, { status: 400 });
   }
 
@@ -67,7 +75,7 @@ export async function DELETE(request: Request) {
     .from("push_subscriptions")
     .delete()
     .eq("auth_user_id", user.id)
-    .eq("endpoint", body.endpoint);
+    .eq("endpoint", endpoint);
   if (error)
     return NextResponse.json({ error: "Could not remove push subscription" }, { status: 500 });
   return new NextResponse(null, { status: 204 });

@@ -58,4 +58,31 @@ describe("recurrence rule fields", () => {
       end_count: null,
     });
   });
+
+  it("sorts explicitly selected weekdays without changing the editable selection", () => {
+    const weekdays = [5, 1, 3];
+    expect(repeatRuleFields({ ...draft, frequency: "week", weekdays }, "2028-02-29")).toMatchObject(
+      {
+        frequency: "week",
+        weekdays: [1, 3, 5],
+        monthly_pattern: "day_of_month",
+        month_ordinal: null,
+      },
+    );
+    expect(weekdays).toEqual([5, 1, 3]);
+  });
+
+  it.each(["daily", "monthly", "yearly"] as const)(
+    "omits hidden weekdays for a %s rule",
+    (preset) => {
+      expect(
+        repeatRuleFields({ ...draft, preset, monthlyPattern: "day_of_month" }, "2028-02-29"),
+      ).toMatchObject({
+        preset,
+        weekdays: [],
+        monthly_pattern: "day_of_month",
+        month_ordinal: null,
+      });
+    },
+  );
 });

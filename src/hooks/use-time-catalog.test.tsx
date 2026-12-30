@@ -11,7 +11,7 @@ import {
 
 const io = vi.hoisted(() => ({
   userId: "user-a" as string | null,
-  rows: {} as Record<string, unknown[]>,
+  rows: {} as Record<string, unknown[] | null>,
   failures: {} as Record<string, { code: string }>,
   from: vi.fn(),
   rpc: vi.fn(),
@@ -62,11 +62,9 @@ function builder(key: string, type: "table" | "rpc", rpcName?: string) {
       const failure = io.failures[key];
       if (failure) return Promise.resolve({ data: null, error: failure }).then(resolve, reject);
       if (type === "rpc") return Promise.resolve({ data: null, error: null }).then(resolve, reject);
-      const rows = io.rows[key] ?? [];
-      return Promise.resolve({ data: rows.slice(start, end + 1), error: null }).then(
-        resolve,
-        reject,
-      );
+      const rows = io.rows[key];
+      const data = rows === null ? null : (rows ?? []).slice(start, end + 1);
+      return Promise.resolve({ data, error: null }).then(resolve, reject);
     },
   };
   return { query, record };
@@ -121,7 +119,7 @@ describe("Time catalog query", () => {
   });
 
   it("does not read when signed out and keeps account caches separate", async () => {
-    const { wrapper } = setup();
+    const { cache, wrapper } = setup();
     io.userId = null;
     const { result, rerender } = renderHook(() => useTimeCatalog("workspace-a"), { wrapper });
     expect(result.current.fetchStatus).toBe("idle");
@@ -130,6 +128,18 @@ describe("Time catalog query", () => {
     rerender();
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     expect(io.authorization).toHaveBeenCalledWith(expect.anything(), "user-b");
+    expect(cache.getQueryData(["time-catalog", "user-b", "workspace-a"])).toBe(result.current.data);
+    expect(cache.getQueryData(["time-catalog", null, "workspace-a"])).toBeUndefined();
+  });
+
+  it("reports a missing table response even when the database did not supply an error code", async () => {
+    const { wrapper } = setup();
+    io.rows.time_directions = null;
+
+    const { result } = renderHook(() => useTimeCatalog("workspace-a"), { wrapper });
+
+    await waitFor(() => expect(result.current.error).toBeInstanceOf(TimeCatalogError));
+    expect(result.current.error).toMatchObject({ code: undefined });
   });
 
   it("continues pagination until a short page and surfaces database errors", async () => {
@@ -236,6 +246,28 @@ describe("Time catalog mutations", () => {
         p_before_id: undefined,
       },
     ],
+    [
+      { type: "trash", kind: "project", id: "p", revision: 8, keepTasks: false },
+      "time_trash_catalog_with_options",
+      {
+        p_workspace_id: "workspace-a",
+        p_id: "p",
+        p_kind: "project",
+        p_expected_revision: 8,
+        p_keep_tasks: false,
+      },
+    ],
+    [
+      { type: "undoTrash", kind: "direction", id: "d", revision: 9 },
+      "time_restore_trash_item",
+      {
+        p_workspace_id: "workspace-a",
+        p_id: "d",
+        p_kind: "direction",
+        p_expected_revision: 9,
+        p_mode: "undo",
+      },
+    ],
     ...(["trash", "restore", "purge"] as const).map(
       (type) =>
         [
@@ -267,6 +299,11 @@ describe("Time catalog mutations", () => {
     } as const;
     await result.current.mutateAsync(action);
     expect(invalidate).toHaveBeenCalledOnce();
+    expect(cache.getMutationCache().getAll()[0].options.mutationKey).toEqual([
+      "time-catalog",
+      "user-a",
+      "workspace-a",
+    ]);
     io.failures.time_update_project = { code: "PT409" };
     await expect(result.current.mutateAsync(action)).rejects.toMatchObject({ code: "PT409" });
     expect(invalidate).toHaveBeenCalledTimes(2);

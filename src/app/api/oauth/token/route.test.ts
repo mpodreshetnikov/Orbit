@@ -208,6 +208,64 @@ describe("POST /api/oauth/token", () => {
     expect(response.status).toBe(404);
   });
 
+  it("accepts JSON requests with a charset and string OAuth parameters", async () => {
+    const { POST } = await import("./route");
+    const response = await POST(
+      new Request("https://app.test/api/oauth/token", {
+        method: "POST",
+        headers: { "content-type": "application/json; charset=utf-8" },
+        body: JSON.stringify({ ...codeGrantBody(), extension_number: 1 }),
+      }),
+    );
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ access_token: "access-1" });
+  });
+
+  it("returns the CORS contract for preflight", async () => {
+    const { OPTIONS } = await import("./route");
+    const response = await OPTIONS();
+    expect(response.status).toBe(204);
+    expect(Object.fromEntries(response.headers)).toEqual({
+      "access-control-allow-origin": "*",
+      "access-control-allow-methods": "POST, OPTIONS",
+      "access-control-allow-headers": "authorization, content-type, mcp-protocol-version",
+      "access-control-max-age": "86400",
+    });
+  });
+
+  it("rejects a valid code when its registered client is unavailable", async () => {
+    store.getClient.mockResolvedValue(null);
+    const { response, body } = await post(codeGrantBody());
+    expect(response.status).toBe(400);
+    expect(body.error).toBe("invalid_client");
+    expect(store.issueGrant).not.toHaveBeenCalled();
+  });
+
+  it("revokes the Time grant recorded on a replayed authorization code", async () => {
+    store.consumeAuthorizationCode.mockResolvedValue({
+      status: "replayed",
+      issuedGrantId: "time-grant",
+      time: true,
+    });
+    const { body } = await post(codeGrantBody());
+    expect(body.error).toBe("invalid_grant");
+    expect(store.revokeTimeMcpGrantChain).toHaveBeenCalledExactlyOnceWith("time-grant");
+    expect(store.revokeGrantChain).not.toHaveBeenCalled();
+  });
+
+  it("returns invalid_grant if Time consent is no longer available at exchange", async () => {
+    vi.stubEnv("MCP_TIME_ENABLED", "1");
+    store.consumeAuthorizationCode.mockResolvedValue({
+      status: "ok",
+      row: { ...codeRow, scope: "time:read" },
+    });
+    store.timeRpc.mockResolvedValue({ data: [], error: null });
+    const { response, body } = await post(codeGrantBody());
+    expect(response.status).toBe(400);
+    expect(body.error).toBe("invalid_grant");
+    expect(store.issueGrant).not.toHaveBeenCalled();
+  });
+
   describe("refresh_token grant", () => {
     const grant = {
       id: "grant-1",
@@ -218,6 +276,46 @@ describe("POST /api/oauth/token", () => {
       revoked_at: null,
       refresh_token_expires_at: new Date(Date.now() + 86_400_000).toISOString(),
     };
+
+    it("requires a refresh token before consulting storage", async () => {
+      const { body } = await post({ grant_type: "refresh_token" });
+      expect(body.error).toBe("invalid_request");
+      expect(store.findGrantByRefreshToken).not.toHaveBeenCalled();
+    });
+
+    it("returns the successor tokens after an atomic Time rotation", async () => {
+      vi.stubEnv("MCP_TIME_ENABLED", "1");
+      store.findGrantByRefreshToken.mockResolvedValue({ ...grant, scope: "time:read" });
+      store.timeRpc.mockResolvedValue({
+        data: [{ grant_id: "time-successor", scope: "time:read" }],
+        error: null,
+      });
+      const { response, body } = await post({
+        grant_type: "refresh_token",
+        refresh_token: "fixture-refresh",
+        client_id: grant.client_id,
+      });
+      expect(response.status).toBe(200);
+      expect(body).toMatchObject({ token_type: "Bearer", scope: "time:read" });
+      expect(store.revokeTimeMcpGrantChain).not.toHaveBeenCalled();
+      expect(store.claimGrantForRotation).not.toHaveBeenCalled();
+    });
+
+    it("revokes a Time chain when a previously revoked Time grant is presented", async () => {
+      store.findGrantByRefreshToken.mockResolvedValue({
+        ...grant,
+        scope: "time:read",
+        revoked_at: new Date().toISOString(),
+      });
+      const { body } = await post({
+        grant_type: "refresh_token",
+        refresh_token: "fixture-refresh",
+      });
+      expect(body.error).toBe("invalid_grant");
+      expect(store.revokeTimeMcpGrantChain).toHaveBeenCalledExactlyOnceWith(grant.id);
+      expect(store.revokeGrantChain).not.toHaveBeenCalled();
+      expect(store.timeRpc).not.toHaveBeenCalled();
+    });
 
     it("uses the Time rotation transaction and revokes its chain on replay", async () => {
       vi.stubEnv("MCP_TIME_ENABLED", "1");

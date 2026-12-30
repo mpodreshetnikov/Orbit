@@ -276,4 +276,49 @@ describe("Bulk task editing", () => {
     await user.click(dialog.getByRole("button", { name: "Cancel" }));
     expect(close).toHaveBeenCalledOnce();
   });
+
+  it.each(["archive", "direction", "team", "cancel", "restore"] as const)(
+    "shows the specific caution for %s",
+    (choice) => {
+      const { dialog } = open({ intent: { targets, initial: choice } });
+      expect(dialog.getByText(messages.time.batch.caution[choice])).toBeVisible();
+      for (const [other, warning] of Object.entries(messages.time.batch.caution)) {
+        if (other !== choice) expect(dialog.queryByText(warning)).not.toBeInTheDocument();
+      }
+    },
+  );
+
+  it("requires a family choice when canceling and does not display a blocker warning", () => {
+    const { dialog, apply } = open({
+      intent: { targets, initial: "cancel" },
+      options: { ...options, needsCloseMode: true, blockers: ["Still waiting"] },
+    });
+    const submit = dialog.getByRole("button", { name: "Apply" });
+    const family = dialog.getByRole("combobox", { name: "Subtasks" });
+
+    expect(dialog.queryByText("Still waiting")).not.toBeInTheDocument();
+    expect(submit).toBeDisabled();
+    fireEvent.submit(submit.closest("form")!);
+    expect(apply).not.toHaveBeenCalled();
+
+    fireEvent.change(family, { target: { value: "all" } });
+    expect(submit).toBeEnabled();
+    fireEvent.click(submit);
+    expect(apply).toHaveBeenCalledExactlyOnceWith({ type: "cancel", mode: "all" });
+  });
+
+  it("hides restore actions in an active selection and keeps ordinary Apply non-destructive", () => {
+    const { dialog, apply } = open();
+    const choose = dialog.getByRole("combobox", { name: "Action" });
+    expect(within(choose).queryByRole("option", { name: "Restore from archive" })).toBeNull();
+    expect(within(choose).queryByRole("option", { name: "Restore from Trash" })).toBeNull();
+    fireEvent.submit(choose.closest("form")!);
+    expect(apply).not.toHaveBeenCalled();
+
+    fireEvent.change(choose, { target: { value: "complete" } });
+    expect(dialog.getByRole("button", { name: "Apply" })).not.toHaveClass("bg-destructive");
+    fireEvent.change(choose, { target: { value: "trash" } });
+    expect(dialog.getByRole("button", { name: "Move to Trash" })).toHaveClass("bg-destructive");
+    expect(dialog.queryByRole("combobox", { name: "Subtasks" })).not.toBeInTheDocument();
+  });
 });

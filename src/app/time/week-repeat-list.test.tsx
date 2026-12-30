@@ -108,12 +108,32 @@ function backend({ rows = [], dates = [], respond }: Options = {}) {
       { id: "home-project", name: "Household", status: "active" },
       { id: "finance", name: "Finances", status: "active" },
       { id: "removed", name: "Deleted project", deleted_at: today },
+      { id: "completed", name: "Completed project", status: "completed" },
+      { id: "canceled", name: "Canceled project", status: "canceled" },
     ],
     time_directions: [
-      { id: "maintain", name: "Maintenance", project_id: "home-project" },
-      { id: "bills", name: "Bills", project_id: "finance" },
-      { id: "closed", name: "Closed direction", project_id: "finance", closed_at: today },
-      { id: "gone", name: "Deleted direction", project_id: "finance", deleted_at: today },
+      { id: "maintain", name: "Maintenance", project_id: "home-project", parent_id: null },
+      { id: "bills", name: "Bills", project_id: "finance", parent_id: null },
+      {
+        id: "closed",
+        name: "Closed direction",
+        project_id: "finance",
+        parent_id: null,
+        closed_at: today,
+      },
+      {
+        id: "hidden-child",
+        name: "Child of closed direction",
+        project_id: "finance",
+        parent_id: "closed",
+      },
+      {
+        id: "gone",
+        name: "Deleted direction",
+        project_id: "finance",
+        parent_id: null,
+        deleted_at: today,
+      },
     ],
     time_project_teams: [],
     time_weekly_goals: [],
@@ -179,51 +199,62 @@ beforeEach(() => {
 });
 afterEach(() => vi.useRealTimers());
 
-it("creates a custom monthly task recurrence with a compatible direction and occurrence limit", async () => {
-  const requests = backend({
-    respond: ({ endpoint }) =>
-      endpoint === "time_create_series" ? Response.json("created") : undefined,
-  });
-  const user = show();
-  await user.click(await screen.findByRole("button", { name: "Create recurrence" }));
-  const title = await screen.findByRole("textbox", { name: "Title" });
-  await user.type(title, "  Reconcile bills  ");
+function changeField(name: string, value: string) {
+  fireEvent.change(screen.getByLabelText(name, { exact: true }), { target: { value } });
+}
+
+it("filters incompatible directions and resets the direction when the project changes", async () => {
+  backend();
+  show();
+  fireEvent.click(await screen.findByRole("button", { name: "Create recurrence" }));
+  const direction = await screen.findByLabelText("Direction", { exact: true });
   expect(
     within(select("Team"))
       .getAllByRole("option")
       .map((option) => option.textContent),
   ).toEqual(["Choose a team", "Home"]);
-  const direction = select("Direction");
   expect(direction).toBeDisabled();
-  await user.selectOptions(select("Project"), "home-project");
-  await user.selectOptions(direction, "maintain");
-  await user.selectOptions(select("Project"), "finance");
+  expect(
+    within(select("Project"))
+      .getAllByRole("option")
+      .map(({ textContent }) => textContent),
+  ).toEqual(["No project", "Household", "Finances"]);
+  changeField("Project", "home-project");
+  fireEvent.change(direction, { target: { value: "maintain" } });
+  changeField("Project", "finance");
   expect(direction).toHaveValue("");
   expect(
     within(direction)
       .getAllByRole("option")
       .map((option) => option.textContent),
   ).toEqual(["No direction", "Bills"]);
-  await user.selectOptions(direction, "bills");
-  await user.selectOptions(select("Repeats"), "custom");
-  const interval = screen.getByRole("spinbutton", { name: "Every" });
-  await user.clear(interval);
-  await user.type(interval, "2");
-  await user.selectOptions(select("Unit"), "month");
-  await user.selectOptions(select("Monthly rule"), "weekday_ordinal");
-  await user.selectOptions(select("Week of the month"), "5");
-  await user.selectOptions(select("Day of the week"), "5");
-  await user.selectOptions(select("Ends"), "after");
-  const count = screen.getByRole("spinbutton", { name: "Number of occurrences" });
-  await user.clear(count);
-  await user.type(count, "6");
-  await user.type(screen.getByRole("spinbutton", { name: "Estimate in minutes" }), "55");
-  await user.click(screen.getByText("Slot details", { exact: true }));
-  await user.selectOptions(select("Priority"), "2");
-  await user.selectOptions(select("Slot priority"), "3");
-  await user.type(screen.getByRole("textbox", { name: "Notes" }), "  Check bank statement  ");
-  await user.click(button("Create recurrence"));
-  expect(await screen.findByRole("dialog", { name: "Recurrences" })).toBeVisible();
+});
+
+it("creates a custom monthly task recurrence with an occurrence limit", async () => {
+  const requests = backend({
+    respond: ({ endpoint }) =>
+      endpoint === "time_create_series" ? Response.json("created") : undefined,
+  });
+  show({ date: today });
+  await screen.findByLabelText("Title", { exact: true });
+  changeField("Title", "  Reconcile bills  ");
+  changeField("Project", "finance");
+  changeField("Direction", "bills");
+  changeField("Repeats", "custom");
+  changeField("Every", "2");
+  changeField("Unit", "month");
+  changeField("Monthly rule", "weekday_ordinal");
+  changeField("Week of the month", "5");
+  changeField("Day of the week", "5");
+  changeField("Ends", "after");
+  changeField("Number of occurrences", "6");
+  changeField("Estimate in minutes", "55");
+  fireEvent.click(screen.getByText("Slot details", { exact: true }));
+  changeField("Priority", "2");
+  changeField("Slot priority", "3");
+  changeField("Notes", "  Check bank statement  ");
+  fireEvent.click(button("Create recurrence"));
+  expect(await screen.findByText("Back to week plan")).toBeVisible();
   expect(requests("time_create_series")).toEqual([
     {
       p_workspace_id: "w",
@@ -257,7 +288,19 @@ it("creates a custom monthly task recurrence with a compatible direction and occ
   ]);
 });
 
-it("keeps at least one weekday selected and retries a failed timed meeting recurrence", async () => {
+it("keeps at least one weekday selected for a weekly recurrence", async () => {
+  backend();
+  show({ date: today });
+  const wednesday = await screen.findByRole("button", { name: "Wednesday" });
+  fireEvent.click(wednesday);
+  expect(wednesday).toHaveAttribute("aria-pressed", "true");
+  fireEvent.click(button("Friday"));
+  fireEvent.click(wednesday);
+  expect(wednesday).toHaveAttribute("aria-pressed", "false");
+  expect(button("Friday")).toHaveAttribute("aria-pressed", "true");
+});
+
+it("retries a failed timed meeting recurrence without creating a second request", async () => {
   let available = false;
   const requests = backend({
     respond: ({ endpoint }) =>
@@ -267,30 +310,25 @@ it("keeps at least one weekday selected and retries a failed timed meeting recur
           : failure("503", 503)
         : undefined,
   });
-  const user = show({ date: today });
-  await user.type(await screen.findByRole("textbox", { name: "Title" }), "Team check-in");
-  await user.selectOptions(select("Add"), "meeting");
+  show({ date: "2028-03-17" });
+  const title = await screen.findByLabelText("Title", { exact: true });
+  fireEvent.change(title, { target: { value: "Team check-in" } });
+  changeField("Add", "meeting");
   expect(screen.queryByRole("combobox", { name: "Direction" })).not.toBeInTheDocument();
-  await user.click(button("Wednesday"));
-  expect(button("Wednesday")).toHaveAttribute("aria-pressed", "true");
-  await user.click(button("Friday"));
-  await user.click(button("Wednesday"));
-  expect(button("Wednesday")).toHaveAttribute("aria-pressed", "false");
-  await user.selectOptions(select("Time"), "timed");
-  fireEvent.change(screen.getByLabelText("Start time"), { target: { value: "16:20" } });
-  const duration = screen.getByRole("spinbutton", { name: "Duration in minutes" });
-  await user.clear(duration);
-  await user.type(duration, "40");
-  await user.selectOptions(select("Ends"), "on");
-  fireEvent.change(screen.getByLabelText("End date"), { target: { value: "2028-06-02" } });
-  await user.click(button("Create recurrence"));
+  changeField("Time", "timed");
+  changeField("Start time", "16:20");
+  changeField("Duration in minutes", "40");
+  changeField("Ends", "on");
+  changeField("End date", "2028-06-02");
+  const save = button("Create recurrence");
+  fireEvent.click(save);
   expect(await screen.findByRole("alert")).toHaveTextContent(
     "Could not save the recurrence change.",
   );
   expect(screen.getByLabelText("Start time")).toHaveValue("16:20");
   available = true;
-  await user.click(button("Create recurrence"));
-  expect(await screen.findByRole("status")).toHaveTextContent("Back to week plan");
+  fireEvent.click(save);
+  expect(await screen.findByText("Back to week plan")).toBeVisible();
   const writes = requests("time_create_series");
   expect(writes[1]).toEqual(writes[0]);
   expect(writes[0]).toMatchObject({
@@ -424,6 +462,41 @@ it("retries the list, shows rule and zone details, and restores a deleted series
       p_action: { type: "restore" },
     },
   ]);
+});
+
+it("offers edit and end on today's original occurrence, but not on an earlier one moved into the future", async () => {
+  const weeks = [
+    series("today", "Weekday review", {
+      preset: "weekdays",
+      weekdays: [1, 2, 3, 4, 5],
+      end_kind: "on",
+      end_date: "2028-04-04",
+    }),
+    series("older", "Moved from yesterday"),
+  ];
+  backend({
+    rows: weeks,
+    dates: [
+      { series_id: "today", plan_date: "2028-03-19", occurrence_date: today },
+      { series_id: "older", plan_date: "2028-03-20", occurrence_date: "2028-03-14" },
+    ],
+  });
+  const user = show();
+  await user.click(
+    await screen.findByRole("button", { name: "Recurrence actions for Moved from yesterday" }),
+  );
+  expect(screen.queryByRole("menuitem", { name: "End this and future" })).toBeNull();
+  expect(screen.queryByRole("menuitem", { name: "Edit this and future" })).toBeNull();
+  await user.keyboard("{Escape}");
+  await user.click(button("Recurrence actions for Weekday review"));
+  expect(screen.getByRole("menuitem", { name: "End this and future" })).toBeVisible();
+  const rule = screen.getByText(/^Weekdays/).closest("li");
+  expect(rule).toHaveTextContent("Weekdays · through Apr 4, 2028");
+  expect(rule).not.toHaveTextContent("Mon, Tue");
+  await user.click(screen.getByRole("menuitem", { name: "Edit this and future" }));
+  expect(await screen.findByRole("textbox", { name: "Title" })).toHaveValue("Weekday review");
+  expect(screen.getByLabelText("First occurrence")).toHaveValue(today);
+  expect(screen.getByLabelText("First occurrence")).toHaveAttribute("readonly");
 });
 
 it("previews pausing in the series time zone and can resume after a failed write", async () => {

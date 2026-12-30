@@ -19,12 +19,9 @@ export async function issueTimeMcpGrant(
   });
   if (error?.code === "PT409") return { kind: "replayed" };
   const grant = Array.isArray(data) ? data[0] : undefined;
-  if (
-    error ||
-    typeof grant?.scope !== "string" ||
-    !isTimeMcpScopeSet(grant.scope) ||
-    typeof grant?.grant_id !== "string"
-  ) {
+  if (error || !grant) return { kind: "unavailable" };
+  const { scope, grant_id: grantId } = grant;
+  if (typeof scope !== "string" || !isTimeMcpScopeSet(scope) || typeof grantId !== "string") {
     return { kind: "unavailable" };
   }
   return {
@@ -33,8 +30,8 @@ export async function issueTimeMcpGrant(
       accessToken,
       refreshToken,
       expiresInSeconds: ACCESS_TOKEN_TTL_SECONDS,
-      scope: grant.scope,
-      grantId: grant.grant_id,
+      scope,
+      grantId,
     },
   };
 }

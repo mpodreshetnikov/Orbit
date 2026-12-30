@@ -124,6 +124,19 @@ describe("POST /api/mcp", () => {
       expect(store.resolveTimeGrant).not.toHaveBeenCalled();
     }, 15_000);
 
+    it("identifies the dedicated Time server and its review policy during initialization", async () => {
+      timeGrant("time:read");
+      const response = await callMcp(INITIALIZE, protocol);
+
+      expect(response.status).toBe(200);
+      expect(await readJsonRpc(response)).toMatchObject({
+        result: {
+          serverInfo: { name: "orbit-time", version: "1.0.0" },
+          instructions: expect.stringContaining("after human review and confirmation"),
+        },
+      });
+    });
+
     it.each(["time:read", "time:read time:draft"])(
       "exposes only Time tools within %s",
       async (scope) => {
@@ -155,20 +168,42 @@ describe("POST /api/mcp", () => {
     it.each(["time:write", "time:draft", "time:read health:read", "time:read money:read"])(
       "rejects %s before establishing a database session",
       async (scope) => {
+        const authority = await import("@/lib/mcp/time-authority");
+        const resolveAuthority = vi.spyOn(authority, "resolveTimeMcpAuthority");
         timeGrant(scope);
-        expect((await callMcp(list, protocol)).status).toBe(403);
-        expect(store.resolveTimeGrant).not.toHaveBeenCalled();
+        try {
+          expect((await callMcp(list, protocol)).status).toBe(403);
+          expect(resolveAuthority).not.toHaveBeenCalled();
+        } finally {
+          resolveAuthority.mockRestore();
+        }
       },
     );
 
     it("requires the Time switch and a live scoped grant", async () => {
+      const authority = await import("@/lib/mcp/time-authority");
+      const resolveAuthority = vi.spyOn(authority, "resolveTimeMcpAuthority");
       timeGrant("time:read");
       vi.stubEnv("MCP_TIME_ENABLED", "");
-      expect((await callMcp(list, protocol)).status).toBe(403);
-      expect(store.resolveTimeGrant).not.toHaveBeenCalled();
+      try {
+        expect((await callMcp(list, protocol)).status).toBe(403);
+        expect(resolveAuthority).not.toHaveBeenCalled();
+      } finally {
+        resolveAuthority.mockRestore();
+      }
       vi.stubEnv("MCP_TIME_ENABLED", "1");
       store.resolveTimeGrant.mockResolvedValue({ data: [], error: null });
       expect((await callMcp(list, protocol)).status).toBe(403);
+    });
+
+    it("reports a temporary failure when the live Time grant cannot be verified", async () => {
+      timeGrant("time:read");
+      store.resolveTimeGrant.mockRejectedValue(new Error("Database unavailable"));
+
+      const response = await callMcp(list, protocol);
+
+      expect(response.status).toBe(503);
+      await expect(response.text()).resolves.toBe("Time access verification is unavailable.");
     });
 
     it("rejects extra arguments on draft proposals", async () => {
@@ -242,6 +277,22 @@ describe("POST /api/mcp", () => {
   });
 
   describe("authentication challenge", () => {
+    it("requires verified auth at the dispatcher boundary", async () => {
+      vi.doMock("mcp-handler", async (importOriginal) => ({
+        ...(await importOriginal<typeof import("mcp-handler")>()),
+        withMcpAuth: (handler: (request: Request) => Promise<Response>) => handler,
+      }));
+
+      try {
+        const response = await callMcp(INITIALIZE);
+
+        expect(response.status).toBe(401);
+        await expect(response.text()).resolves.toBe("Unauthorized");
+      } finally {
+        vi.doUnmock("mcp-handler");
+      }
+    });
+
     it("answers an unauthenticated call with 401 and points at the resource metadata", async () => {
       const response = await callMcp(INITIALIZE);
 

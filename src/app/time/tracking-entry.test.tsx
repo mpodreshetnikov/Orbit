@@ -20,15 +20,18 @@ const mock = vi.hoisted(() => ({
   entries: vi.fn(),
   catalog: vi.fn(),
   tasks: vi.fn(),
+  pending: vi.fn<() => boolean>(),
+  timer: vi.fn(),
 }));
 vi.mock("@/hooks/use-time-tracking-entries", () => ({
   useTimeWorkEntries: mock.entries,
-  useTimeWorkMutation: () => ({ mutateAsync: mock.mutate }),
+  useTimeWorkMutation: () => ({ mutateAsync: mock.mutate, isPending: mock.pending() }),
 }));
 vi.mock("@/hooks/use-time-catalog", () => ({
   useTimeCatalog: mock.catalog,
 }));
 vi.mock("@/hooks/use-time-tasks", () => ({ useTimeTasks: mock.tasks }));
+vi.mock("./tracking-timer", () => ({ useTrackingTimer: mock.timer }));
 
 const workspace = {
   workspace: { id: "w", time_zone: "UTC" },
@@ -85,6 +88,8 @@ beforeEach(() => {
   mock.mutate.mockReset().mockResolvedValue({});
   mock.catalog.mockReset().mockReturnValue({ data: { projects: [], teams: [] } });
   mock.tasks.mockReset().mockReturnValue({ data: { tasks: [] } });
+  mock.pending.mockReset().mockReturnValue(false);
+  mock.timer.mockReset().mockReturnValue(undefined);
 });
 
 afterEach(() => vi.useRealTimers());
@@ -180,6 +185,7 @@ describe("Editing worked time", () => {
     mock.entries.mockReturnValue({ isPending: true });
     const { user, close, refresh, dialog } = open({ kind: "edit", intervalId: existing.id });
     expect(dialog.getByRole("status")).toHaveTextContent("Loading");
+    expect(mock.entries).toHaveBeenLastCalledWith("w", { intervalId: existing.id, memberId: "m" });
     mock.entries.mockReturnValue({});
     refresh();
     expect(dialog.getByRole("alert")).toHaveTextContent("Could not load time records.");
@@ -209,6 +215,15 @@ describe("Editing worked time", () => {
     await user.type(dialog.getByLabelText("Duration"), "50m");
     await user.click(dialog.getByRole("button", { name: "Save" }));
     expect(dialog.getByRole("alert")).toHaveTextContent("This record changed.");
+    expect(lastMutation()).toEqual({
+      id: "interval",
+      revision: 3,
+      action: {
+        type: "edit_interval",
+        start_at: "2026-01-02T09:00:00.000Z",
+        end_at: "2026-01-02T09:50:00.000Z",
+      },
+    });
     expect(close).not.toHaveBeenCalled();
     await user.click(dialog.getByRole("button", { name: "Work details" }));
     expect(dialog.queryByRole("alert")).not.toBeInTheDocument();
@@ -280,11 +295,15 @@ describe("Creating worked time", () => {
         teams: [
           { team_id: "b", project_id: "repairs" },
           { team_id: "b", project_id: "done" },
+          { team_id: "b", project_id: "canceled" },
+          { team_id: "b", project_id: "deleted" },
           { team_id: "a", project_id: "garden" },
         ],
         projects: [
           { id: "repairs", name: "Repairs", status: "active" },
           { id: "done", name: "Finished work", status: "completed" },
+          { id: "canceled", name: "Canceled work", status: "canceled" },
+          { id: "deleted", name: "Deleted work", status: "active", deleted_at: "2026-01-01" },
           { id: "garden", name: "Garden", status: "active" },
         ],
       },
@@ -294,6 +313,8 @@ describe("Creating worked time", () => {
     await user.selectOptions(dialog.getByRole("combobox", { name: "Team" }), "b");
     expect(dialog.queryByRole("option", { name: "Garden" })).not.toBeInTheDocument();
     expect(dialog.queryByRole("option", { name: "Finished work" })).not.toBeInTheDocument();
+    expect(dialog.queryByRole("option", { name: "Canceled work" })).not.toBeInTheDocument();
+    expect(dialog.queryByRole("option", { name: "Deleted work" })).not.toBeInTheDocument();
     await user.selectOptions(dialog.getByRole("combobox", { name: "Project" }), "repairs");
     await user.type(dialog.getByLabelText("Task title"), "  Fix door  ");
     await user.click(dialog.getByRole("button", { name: "Yesterday" }));
@@ -389,6 +410,10 @@ describe("Creating worked time", () => {
     expect(screen.queryByRole("button", { name: "Add time" })).not.toBeInTheDocument();
     rerender(view({ ...workspace, me: { ...workspace.me, kind: "agent" } }));
     expect(screen.queryByRole("button", { name: "Add time" })).not.toBeInTheDocument();
+    rerender(
+      view({ ...workspace, settings: { ...workspace.settings, show_time_tracking: false } }),
+    );
+    expect(screen.queryByRole("button", { name: "Add time" })).not.toBeInTheDocument();
     rerender(view(workspace));
     const user = userEvent.setup();
     await user.click(screen.getByRole("button", { name: "Add time" }));
@@ -399,5 +424,212 @@ describe("Creating worked time", () => {
     expect(dialog.getByLabelText("Date")).toHaveValue("2026-01-04");
     await user.keyboard("{Escape}");
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+});
+
+describe("Manual work entry defaults and details", () => {
+  it("uses the workspace time zone, timer clock offset and explicit planned duration", async () => {
+    mock.timer.mockReturnValue({ query: { data: { clockOffset: 3_600_000 } } });
+    const data = {
+      ...workspace,
+      settings: { ...workspace.settings, time_zone: "America/New_York" },
+    };
+    const { user, dialog, close } = open(
+      { kind: "create", durationMinutes: 45, title: "Meal prep" },
+      data,
+    );
+    expect(dialog.getByText("America/New_York")).toBeVisible();
+    expect(mock.entries).toHaveBeenLastCalledWith(undefined, {
+      intervalId: undefined,
+      memberId: "m",
+    });
+    expect(dialog.getByLabelText("Date")).toHaveValue("2026-01-04");
+    expect(dialog.getByLabelText("Start")).toHaveValue("09:30");
+    expect(dialog.getByLabelText("Duration")).toHaveValue("45");
+    expect(dialog.getByLabelText("Work title (optional)")).toHaveValue("Meal prep");
+    fireEvent.change(dialog.getByLabelText("Work title (optional)"), {
+      target: { value: "  Meal prep  " },
+    });
+    fireEvent.change(dialog.getByLabelText("Note"), { target: { value: "  Put portions away  " } });
+    await user.click(dialog.getByRole("button", { name: "Save" }));
+    expect(lastMutation().fields).toEqual({
+      title: "Meal prep",
+      note: "Put portions away",
+      start_at: "2026-01-04T14:30:00.000Z",
+      end_at: "2026-01-04T15:15:00.000Z",
+    });
+    expect(close).toHaveBeenCalledOnce();
+  });
+
+  it("prefills a supplied start and disables both edit tabs while another save is pending", async () => {
+    const { dialog, user, close } = open({
+      kind: "create",
+      date: "2026-01-02",
+      startAt: "2026-01-02T11:24:00Z",
+    });
+    expect(dialog.getByLabelText("Start")).toHaveValue("11:24");
+    await user.click(dialog.getByRole("button", { name: "Cancel" }));
+    expect(close).toHaveBeenCalledOnce();
+    mock.entries.mockReturnValue({ data: [existing] });
+    mock.pending.mockReturnValue(true);
+    const edit = open({ kind: "edit", intervalId: existing.id });
+    expect(edit.dialog.getByRole("button", { name: "Save" })).toBeDisabled();
+    await edit.user.click(edit.dialog.getByRole("button", { name: "Work details" }));
+    expect(edit.dialog.getByRole("button", { name: "Save" })).toBeDisabled();
+    expect(edit.dialog.getByRole("button", { name: "Move session to trash" })).toBeDisabled();
+    expect(mock.mutate).not.toHaveBeenCalled();
+  });
+
+  it("does not preserve the old timestamp when the date changes but the displayed clocks match", async () => {
+    mock.entries.mockReturnValue({ data: [existing] });
+    const { user, dialog, close } = open({ kind: "edit", intervalId: existing.id });
+    fireEvent.change(dialog.getByLabelText("Date"), { target: { value: "2026-01-03" } });
+    expect(dialog.getByLabelText("Start")).toHaveValue("09:00");
+    expect(dialog.getByLabelText("End")).toHaveValue("10:00");
+    await user.click(dialog.getByRole("button", { name: "Save" }));
+    expect(lastMutation()).toEqual({
+      id: "interval",
+      revision: 3,
+      action: {
+        type: "edit_interval",
+        start_at: "2026-01-03T09:00:00.000Z",
+        end_at: "2026-01-03T10:00:00.000Z",
+      },
+    });
+    expect(close).toHaveBeenCalledOnce();
+  });
+
+  it("filters archived and unrelated tasks and teams, honors the default team, and validates new titles", async () => {
+    const data = {
+      ...workspace,
+      settings: { ...workspace.settings, default_team_id: "b" },
+      teams: [
+        ...workspace.teams,
+        { id: "b", name: "House", key: "B", archived_at: null, color_index: 1 },
+        { id: "c", name: "Archived work", key: "C", archived_at: "2026-01-01", color_index: 2 },
+        { id: "d", name: "Other household", key: "D", archived_at: null, color_index: 3 },
+      ],
+      links: [
+        ...workspace.links,
+        { member_id: "m", team_id: "b", team_role: "member" },
+        { member_id: "m", team_id: "c", team_role: "member" },
+        { member_id: "other", team_id: "d", team_role: "member" },
+      ],
+    };
+    mock.tasks.mockReturnValue({
+      data: {
+        tasks: [
+          { id: "house", team_id: "b", number: 7, title: "Visible work", archived_at: null },
+          {
+            id: "archived",
+            team_id: "b",
+            number: 8,
+            title: "Archived task",
+            archived_at: "2026-01-01",
+          },
+          {
+            id: "hidden",
+            team_id: "d",
+            number: 9,
+            title: "Another member's task",
+            archived_at: null,
+          },
+        ],
+      },
+    });
+    const { user, dialog, close } = open(undefined, data);
+    const task = dialog.getByRole("combobox", { name: "Task" });
+    expect(within(task).getByRole("option", { name: "B-7 · Visible work" })).toBeInTheDocument();
+    expect(
+      within(task).queryByRole("option", { name: /Archived task|Another member's task/ }),
+    ).not.toBeInTheDocument();
+    await user.selectOptions(task, "new");
+    const teams = dialog.getByRole("combobox", { name: "Team" });
+    expect(teams).toHaveValue("b");
+    expect(
+      within(teams).queryByRole("option", { name: /Archived work|Other household/ }),
+    ).not.toBeInTheDocument();
+    fireEvent.change(dialog.getByLabelText("Task title"), { target: { value: "  " } });
+    const save = dialog.getByRole("button", { name: "Save" });
+    await user.click(save);
+    expect(dialog.getByRole("alert")).toHaveTextContent("Could not save the tracking change.");
+    expect(mock.mutate).not.toHaveBeenCalled();
+    fireEvent.change(dialog.getByLabelText("Task title"), { target: { value: "  New review  " } });
+    await user.click(save);
+    expect(lastMutation().fields).toEqual({
+      new_task: { team_id: "b", title: "New review", fields: undefined },
+      start_at: "2026-01-02T09:00:00.000Z",
+      end_at: "2026-01-02T10:00:00.000Z",
+    });
+    expect(close).toHaveBeenCalledOnce();
+  });
+});
+
+describe("Manual overlap recovery", () => {
+  it("reports ongoing recorded work, ignores planned and touching records, and allows manual correction", async () => {
+    mock.mutate.mockRejectedValueOnce(new TimeTrackingError("23P01"));
+    mock.entries.mockImplementation((workspaceId) => ({
+      data: workspaceId
+        ? [
+            {
+              ...existing,
+              id: "adjacent",
+              task_title_snapshot: "Earlier finished work",
+              start_at: "2026-01-04T13:00:00Z",
+              end_at: "2026-01-04T13:30:00Z",
+            },
+            {
+              ...existing,
+              id: "planned",
+              source: "from_plan",
+              task_title_snapshot: "Planned work only",
+              start_at: "2026-01-04T13:40:00Z",
+              end_at: "2026-01-04T14:10:00Z",
+            },
+            {
+              ...existing,
+              id: "running",
+              task_title_snapshot: null,
+              session: { ...existing.session, title: "Still running" },
+              start_at: "2026-01-04T14:10:00Z",
+              end_at: null,
+            },
+          ]
+        : [],
+    }));
+    const { user, dialog, close } = open({ kind: "create" });
+    const save = dialog.getByRole("button", { name: "Save" });
+    await user.click(save);
+    expect(mock.entries).toHaveBeenLastCalledWith("w", {
+      memberId: "m",
+      from: "2026-01-03T13:30:00.000Z",
+      to: "2026-01-04T14:30:00.000Z",
+    });
+    expect(dialog.getByText(/Still running.*14:10–14:30/)).toBeVisible();
+    expect(dialog.queryByText(/Planned work only|Earlier finished work/)).not.toBeInTheDocument();
+    expect(dialog.getByRole("button", { name: "Work in parallel" })).toBeEnabled();
+    await user.click(dialog.getByRole("button", { name: "Change manually" }));
+    expect(dialog.queryByRole("alert")).not.toBeInTheDocument();
+    expect(mock.mutate).toHaveBeenCalledOnce();
+    fireEvent.change(dialog.getByLabelText("Duration"), { target: { value: "30" } });
+    await user.click(save);
+    expect(lastMutation().fields).toEqual({
+      start_at: "2026-01-04T13:30:00.000Z",
+      end_at: "2026-01-04T14:00:00.000Z",
+    });
+    expect(close).toHaveBeenCalledOnce();
+  });
+
+  it("excludes the interval being edited and does not offer meaningless alternatives", async () => {
+    mock.mutate.mockRejectedValueOnce(new TimeTrackingError("23P01"));
+    mock.entries.mockReturnValue({ data: [existing] });
+    const { user, dialog } = open({ kind: "edit", intervalId: existing.id });
+    await user.click(dialog.getByRole("button", { name: "Save" }));
+    expect(dialog.getByRole("alert")).toHaveTextContent("This interval overlaps recorded time.");
+    expect(dialog.queryByText(/Original task.*09:00/)).not.toBeInTheDocument();
+    expect(
+      dialog.queryByRole("button", { name: /Shift to|Trim to|Work in parallel/ }),
+    ).not.toBeInTheDocument();
+    expect(dialog.getByRole("button", { name: "Change manually" })).toBeEnabled();
   });
 });

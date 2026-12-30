@@ -1,6 +1,6 @@
 import React from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { NextIntlClientProvider } from "next-intl";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -162,7 +162,7 @@ function server() {
   return { data, requests };
 }
 
-function show(initial = workspace, selected = team) {
+function show(initial = workspace, selected: TimeWorkspace["teams"][number] = team) {
   const cache = new QueryClient();
   const element = (data: TimeWorkspace) => (
     <QueryClientProvider client={cache}>
@@ -219,6 +219,7 @@ describe("Team process settings", () => {
     const { open, user } = show();
     const dialog = await open();
     expect(await dialog.findByRole("alert")).toHaveTextContent("You need an active membership");
+    expect(dialog.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
     expect(requests.map(({ path }) => path)).toEqual([
       "rpc/time_current_member",
       "rpc/time_is_team_member",
@@ -334,6 +335,79 @@ describe("Team process settings", () => {
         is_type_default: true,
       },
     ]);
+  });
+
+  it.each(["owner", "admin"] as const)(
+    "allows a joined workspace %s to edit with an ordinary team link",
+    async (role) => {
+      server();
+      const { open } = show({
+        ...workspace,
+        me: { ...actor, role },
+        links: [{ ...workspace.links[0], team_role: "member" }],
+      });
+      const dialog = await open();
+      expect(await dialog.findByRole("button", { name: "Add state" })).toBeEnabled();
+    },
+  );
+
+  it("hides team settings for archived teams and disabled or automated actors", () => {
+    const { update } = show();
+    const entry = () => screen.queryByRole("button", { name: "Task settings for Home" });
+    expect(entry()).toBeVisible();
+    update({ ...workspace, me: { ...actor, status: "disabled" } });
+    expect(entry()).not.toBeInTheDocument();
+    update({ ...workspace, me: { ...actor, kind: "agent" } });
+    expect(entry()).not.toBeInTheDocument();
+    const archived = { ...team, archived_at: "2026-01-02T00:00:00Z" };
+    show({ ...workspace, teams: [archived] }, archived);
+    expect(entry()).not.toBeInTheDocument();
+  });
+
+  it("prevents a duplicate workflow state from becoming default and saves the other edits", async () => {
+    const { data, requests } = server();
+    data.states = [started, { ...review, is_duplicate_state: true }];
+    const { open, user } = show();
+    const dialog = await open();
+    await user.click(await dialog.findByRole("button", { name: "Edit Review" }));
+    const name = dialog.getByRole("textbox", { name: "State name" });
+    const defaultSwitch = dialog.getByRole("switch", { name: "Default for this type" });
+    expect(defaultSwitch).not.toBeChecked();
+    expect(defaultSwitch).toBeDisabled();
+    expect(dialog.getByRole("button", { name: "Edit In progress" })).toBeDisabled();
+    fireEvent.change(name, { target: { value: "  Recheck  " } });
+    await user.click(
+      within(dialog.getByRole("tabpanel", { name: "Workflow" })).getByRole("button", {
+        name: "Save",
+      }),
+    );
+    await waitFor(() =>
+      expect(
+        requests.find(({ path }) => path === "rpc/time_save_workflow_state")?.body?.p_state,
+      ).toMatchObject({
+        id: "review",
+        revision: 2,
+        name: "Recheck",
+        is_type_default: false,
+      }),
+    );
+  });
+
+  it("drops reverted rule changes and warns only before reducing subtask depth", async () => {
+    server();
+    const { open, user } = show();
+    const dialog = await open();
+    await user.click(await dialog.findByRole("tab", { name: "Task rules" }));
+    const depth = dialog.getByRole("spinbutton", { name: messages.time.process.subtaskDepth });
+    const save = dialog.getByRole("button", { name: "Save" });
+    fireEvent.change(depth, { target: { value: "2" } });
+    expect(dialog.getByText(messages.time.process.depthWarning)).toBeVisible();
+    expect(save).toBeEnabled();
+    fireEvent.change(depth, { target: { value: "4" } });
+    expect(dialog.queryByText(messages.time.process.depthWarning)).not.toBeInTheDocument();
+    expect(save).toBeEnabled();
+    fireEvent.change(depth, { target: { value: "3" } });
+    expect(save).toBeDisabled();
   });
 
   it("reuses the existing labels manager for the selected team", async () => {
