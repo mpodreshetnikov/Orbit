@@ -1,6 +1,6 @@
 {
   "app": {
-    "name": "Семейное приложение",
+    "name": "Orbit",
     "tagline": "Цифровой дом вашей семьи"
   },
   "nav": {
@@ -51,7 +51,7 @@
       "deniedInstructions": "Уведомления заблокированы. Чтобы включить, перейдите в настройки браузера и разрешите уведомления для этого сайта.",
       "lastNotification": "Последнее уведомление",
       "testNotificationTitle": "Тестовое уведомление",
-      "testNotificationBody": "Это тестовое уведомление от Семейного приложения!",
+      "testNotificationBody": "Это тестовое уведомление от Orbit!",
       "testNotificationBodyRich": "Тестовое уведомление.\nНажмите Открыть или Настройки.",
       "notificationActionOpen": "Открыть",
       "notificationActionSettings": "Настройки",
@@ -2604,7 +2604,7 @@
   },
   "auth": {
     "welcome": "Добро пожаловать",
-    "subtitle": "Войдите, чтобы получить доступ к семейному приложению",
+    "subtitle": "Войдите в Orbit, чтобы продолжить",
     "signInWithGoogle": "Войти через Google",
     "signingIn": "Вход...",
     "devBypass": {
