@@ -158,7 +158,7 @@ CASE "source"
 END))),
     CONSTRAINT "time_plans_calendar_privacy" CHECK ((("visibility" = ANY (ARRAY['full'::"text", 'busy'::"text", 'private'::"text"])) AND (("source" = 'calendar'::"text") OR (("visibility" = 'full'::"text") AND (NOT "is_read_only"))))),
     CONSTRAINT "time_plans_calendar_source" CHECK ((("source" = ANY (ARRAY['native'::"text", 'calendar'::"text"])) AND (("source" = 'native'::"text") OR (("kind" = 'meeting'::"text") AND ("task_id" IS NULL) AND ("series_id" IS NULL))))),
-    CONSTRAINT "time_plans_calendar_span" CHECK (((("span_days" >= 1) AND ("span_days" <= 366)) AND ((("source" = 'calendar'::"text") AND ("time_mode" = 'all_day'::"text")) OR ("span_days" = 1)))),
+    CONSTRAINT "time_plans_calendar_span" CHECK (((("span_days" >= 1) AND ("span_days" <= 366)) AND (("time_mode" = 'all_day'::"text") OR ("span_days" = 1)))),
     CONSTRAINT "time_plans_check1" CHECK (
 CASE "time_mode"
     WHEN 'timed'::"text" THEN (("starts_at" IS NOT NULL) AND ("duration_minutes" IS NOT NULL))

@@ -16,7 +16,7 @@ migration_status AS (
          (SELECT array_agg(version ORDER BY version) FROM actual_versions)
      AND (SELECT count(*) FROM actual_versions WHERE version IN
           ('20261229090000', '20261229100000', '20261229110000',
-           '20261229120000', '20261230090000')) = 5 AS ok
+           '20261229120000', '20261230090000', '20261230100000')) = 6 AS ok
 ),
 required_tables(name, authenticated_select) AS (
   VALUES

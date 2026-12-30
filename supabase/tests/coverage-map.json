@@ -234,7 +234,8 @@
     ],
     "supabase/db/functions/time_calendar_sync.sql": [
       "supabase/tests/functions/time_calendar_sync_test.sql",
-      "supabase/tests/functions/time_calendar_recovery_declined_test.sql"
+      "supabase/tests/functions/time_calendar_recovery_declined_test.sql",
+      "supabase/tests/functions/time_calendar_native_span_test.sql"
     ],
     "supabase/db/functions/time_calendar_ranges.sql": [
       "supabase/tests/functions/time_calendar_ranges_test.sql"
@@ -260,7 +261,10 @@
       "supabase/tests/functions/time_recurrences_test.sql",
       "supabase/tests/functions/time_timer_calendar_review_test.sql"
     ],
-    "supabase/db/functions/time_plans.sql": ["supabase/tests/functions/time_plans_test.sql"],
+    "supabase/db/functions/time_plans.sql": [
+      "supabase/tests/functions/time_plans_test.sql",
+      "supabase/tests/functions/time_calendar_native_span_test.sql"
+    ],
     "supabase/db/functions/time_goal_periods.sql": [
       "supabase/tests/functions/time_goal_periods_test.sql"
     ],

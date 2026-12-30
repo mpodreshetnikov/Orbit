@@ -138,6 +138,7 @@ BEGIN
     ELSE p_task_estimate END END;
   p_plan.time_zone := v_zone;
   p_plan.time_mode := v_mode;
+  IF v_mode <> 'all_day' THEN p_plan.span_days := 1; END IF;
   p_plan.plan_date := v_date;
   RETURN p_plan;
 END;
@@ -276,6 +277,7 @@ BEGIN
     time_mode = v_plan.time_mode,starts_at = v_plan.starts_at,duration_minutes = v_plan.duration_minutes,
     estimate_minutes = v_plan.estimate_minutes,priority_override = v_plan.priority_override,
     location = v_plan.location,notes = v_plan.notes,sort_order = v_plan.sort_order,
+    span_days = v_plan.span_days,
     completed_at = v_plan.completed_at,canceled_at = v_plan.canceled_at,closed_by_event_id = v_plan.closed_by_event_id,
     deleted_at = v_plan.deleted_at,updated_by = v_actor
   WHERE id = p_plan_id RETURNING * INTO v_plan;
