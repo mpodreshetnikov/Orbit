@@ -79,6 +79,7 @@ function show(date: string, view: CalendarView, locale: "en" | "ru" = "en") {
       </NextIntlClientProvider>
     </QueryClientProvider>,
   );
+  return cache;
 }
 
 type RequestRange = { p_from: string; p_to: string; p_workspace_id: string };
@@ -167,9 +168,11 @@ function respond({
   return requests;
 }
 
+const now = new Date("2028-05-03T12:00:00Z");
+
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"] });
-  vi.setSystemTime(new Date("2028-05-03T12:00:00Z"));
+  vi.setSystemTime(now);
   vi.stubGlobal("fetch", io.fetch);
 });
 
@@ -182,18 +185,27 @@ afterEach(() => {
 });
 
 it("polls for month-grid dates beyond the normal window and displays newly imported events", async () => {
+  vi.useRealTimers();
+  vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
+  vi.setSystemTime(now);
   let finished = false;
   const requests = respond({
     range: () => Response.json({ status: finished ? "ready" : "pending", clipped: false }),
   });
-  show("2028-07-14", "month");
+  const cache = show("2028-07-14", "month");
 
   const status = await screen.findByText(english.time.googleCalendar.rangeLoading);
   expect(status).toHaveAttribute("role", "status");
   expect(screen.queryByText(english.time.planner.emptyDay)).not.toBeInTheDocument();
   const bounds = { p_workspace_id: "w", p_from: "2028-06-26", p_to: "2028-08-06" };
-  await waitFor(() => expect(requests).toEqual([bounds]));
+  await act(async () => {
+    await vi.waitFor(() => {
+      expect(requests).toEqual([bounds]);
+      expect(cache.isFetching()).toBe(0);
+    });
+  });
   finished = true;
+  await act(async () => vi.advanceTimersByTimeAsync(3_000));
 
   expect(
     await screen.findByRole("button", { name: "Imported appointment" }, { timeout: 5_000 }),
@@ -299,6 +311,29 @@ it("explains when a date is wholly outside the import limit", async () => {
   expect(
     screen.queryByRole("button", { name: english.time.googleCalendar.rangeRetry }),
   ).not.toBeInTheDocument();
+});
+
+it("keeps a clipped range silent when the server finds no eligible calendars", async () => {
+  const requests = respond({ range: () => Response.json({ status: "idle", clipped: true }) });
+  show("2029-05-02", "month");
+
+  await waitFor(() => expect(requests).toHaveLength(1));
+  expect(await screen.findByText(english.time.planner.emptyDay)).toBeVisible();
+  expect(screen.queryByText(english.time.googleCalendar.rangeClipped)).not.toBeInTheDocument();
+});
+
+it("keeps Google range requests off while viewing someone else’s dates", async () => {
+  const requests = respond();
+  show("2028-08-01", "day");
+  fireEvent.click(await screen.findByRole("button", { name: english.time.planner.filters }));
+  fireEvent.change(await screen.findByRole("combobox", { name: english.time.planner.person }), {
+    target: { value: "peer" },
+  });
+  fireEvent.click(screen.getByRole("button", { name: english.time.planner.followingPeriod }));
+  expect(await screen.findByText(english.time.planner.emptyDay)).toBeVisible();
+  expect(window.location.search).toContain("date=2028-08-02");
+  expect(screen.queryByText(english.time.googleCalendar.rangeLoading)).not.toBeInTheDocument();
+  expect(requests).toEqual([]);
 });
 
 it.each([

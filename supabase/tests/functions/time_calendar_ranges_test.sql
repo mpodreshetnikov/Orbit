@@ -229,6 +229,8 @@ SELECT public.time_calendar_update_calendar(pg_temp.range_id('workspace'),pg_tem
 SELECT is(pg_temp.range_request(-161,-160)->>'status','pending','re-enabled calendars require fresh range coverage');
 SELECT public.time_calendar_disconnect(pg_temp.range_id('workspace'),pg_temp.range_id('account'),false);
 SELECT is(pg_temp.range_request(-161,-160)->>'status','idle','disconnection leaves no eligible calendar');
+SELECT is(pg_temp.range_request(367,700),'{"status":"idle","clipped":true}'::jsonb,
+  'an out-of-horizon view is idle after the last eligible calendar disconnects');
 SELECT is(public.time_calendar_request_range(pg_temp.range_id('workspace'),'0001-01-01','9999-12-31'),
   '{"status":"idle","clipped":true}'::jsonb,'a wide planner range is clipped before it can create work');
 RESET ROLE;

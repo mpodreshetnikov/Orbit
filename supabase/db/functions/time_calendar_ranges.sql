@@ -52,7 +52,11 @@ BEGIN
     RAISE invalid_parameter_value USING MESSAGE = 'Invalid calendar range';
   END IF;
   IF p_from >= upper(v_horizon) OR p_to < lower(v_horizon) THEN
-    RETURN jsonb_build_object('status','outside','clipped',true);
+    RETURN jsonb_build_object('status',CASE WHEN EXISTS (
+      SELECT FROM public.time_calendar_accounts a JOIN public.time_calendar_calendars c ON c.account_id = a.id
+      WHERE a.workspace_id = p_workspace_id AND a.member_id = v_member
+        AND a.status NOT IN ('disconnected','suspended','paused') AND public.time_calendar_range_eligible(c)
+    ) THEN 'outside' ELSE 'idle' END,'clipped',true);
   END IF;
   v_clipped := p_from < lower(v_horizon) OR p_to >= upper(v_horizon);
   v_days := daterange(greatest(p_from,lower(v_horizon)),least(p_to,upper(v_horizon) - 1) + 1);
