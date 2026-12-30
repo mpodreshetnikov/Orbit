@@ -143,6 +143,33 @@ export function useTimeUserId() {
   return userId;
 }
 
+export function useTimeNavigationAccess() {
+  const userId = useTimeUserId();
+  const access = useQuery({
+    queryKey: ["time-navigation-access", userId],
+    enabled: Boolean(userId),
+    gcTime: 0,
+    retry: false,
+    queryFn: async ({ signal }) => {
+      const db = createClient();
+      const auth = await authorization(db, userId);
+      signal.throwIfAborted();
+      // The same workspace policy gates the Time page. Read only whether a row is visible.
+      const rows = await read(
+        db
+          .from("time_workspaces")
+          .select("id")
+          .eq("mode", "family")
+          .limit(1)
+          .abortSignal(signal)
+          .setHeader("Authorization", auth),
+      );
+      return rows.length > 0;
+    },
+  });
+  return access.isSuccess && access.data;
+}
+
 export function useTimeWorkspace() {
   const userId = useTimeUserId();
   return useQuery({

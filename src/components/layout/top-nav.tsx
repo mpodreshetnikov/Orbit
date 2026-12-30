@@ -34,6 +34,7 @@ import { LanguageToggle } from "./language-toggle";
 import { PersonSelector } from "./person-selector";
 import { UserMenu } from "@/components/auth/user-menu";
 import { AddMeasurementDialog } from "@/components/measurements/add-measurement-dialog";
+import { useTimeNavigationAccess } from "@/hooks/use-time-workspace";
 import { useUIStore } from "@/stores/ui-store";
 import { getAppSection } from "@/lib/app-section";
 
@@ -45,6 +46,7 @@ export function TopNav() {
   const section = getAppSection(pathname);
   const isTime = section === "time";
   const isMoney = section === "money";
+  const canOpenTime = useTimeNavigationAccess();
 
   return (
     <>
@@ -84,12 +86,14 @@ export function TopNav() {
                     {t("nav.money")}
                   </Link>
                 </DropdownMenuItem>
-                <DropdownMenuItem asChild>
-                  <Link href="/time" className="flex items-center gap-2">
-                    <Clock3 className="h-4 w-4" />
-                    {t("nav.time")}
-                  </Link>
-                </DropdownMenuItem>
+                {canOpenTime && (
+                  <DropdownMenuItem asChild>
+                    <Link href="/time" className="flex items-center gap-2">
+                      <Clock3 className="h-4 w-4" />
+                      {t("nav.time")}
+                    </Link>
+                  </DropdownMenuItem>
+                )}
               </DropdownMenuContent>
             </DropdownMenu>
           </div>

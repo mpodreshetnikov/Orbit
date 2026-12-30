@@ -14,9 +14,10 @@ describe("POST /api/notifications/mark-shown", () => {
   });
 
   function mockAuthenticatedSupabase(options?: { updateError?: string }) {
-    const eq = vi.fn().mockResolvedValue({
+    const neq = vi.fn().mockResolvedValue({
       error: options?.updateError ? { message: options.updateError } : null,
     });
+    const eq = vi.fn().mockReturnValue({ neq });
     const inFilter = vi.fn().mockReturnValue({ eq });
     const update = vi.fn().mockReturnValue({ in: inFilter });
     const from = vi.fn().mockReturnValue({ update });
@@ -31,7 +32,7 @@ describe("POST /api/notifications/mark-shown", () => {
       from,
     });
 
-    return { from, update, inFilter, eq };
+    return { from, update, inFilter, eq, neq };
   }
 
   it("returns 401 when user is unauthenticated", async () => {
@@ -105,22 +106,23 @@ describe("POST /api/notifications/mark-shown", () => {
     await expect(response.json()).resolves.toEqual({ error: "update failed" });
   });
 
-  it("marks filtered ids as shown and returns 204", async () => {
-    const { from, update, inFilter, eq } = mockAuthenticatedSupabase();
+  it("marks filtered ids as shown while excluding Time deliveries", async () => {
+    const { from, update, inFilter, eq, neq } = mockAuthenticatedSupabase();
 
     const { POST } = await import("./route");
     const response = await POST(
       new Request("http://localhost/api/notifications/mark-shown", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ ids: ["digest-1", "", "digest-2"] }),
+        body: JSON.stringify({ ids: ["digest-1", "", "digest-time"] }),
       }),
     );
 
     expect(response.status).toBe(204);
     expect(from).toHaveBeenCalledWith("notification_digests");
     expect(update).toHaveBeenCalledWith({ sent_at: expect.any(String) });
-    expect(inFilter).toHaveBeenCalledWith("id", ["digest-1", "digest-2"]);
+    expect(inFilter).toHaveBeenCalledWith("id", ["digest-1", "digest-time"]);
     expect(eq).toHaveBeenCalledWith("auth_user_id", "user-1");
+    expect(neq).toHaveBeenCalledWith("type", "time");
   });
 });

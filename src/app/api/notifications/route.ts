@@ -37,6 +37,7 @@ export async function GET(request: Request) {
     .from("notification_digests")
     .select("id, type, scheduled_at, payload_json, person_id")
     .eq("auth_user_id", user.id)
+    .neq("type", "time")
     .is("sent_at", null)
     .gte("scheduled_at", fromDate)
     .lte("scheduled_at", toDate)

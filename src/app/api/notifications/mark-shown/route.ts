@@ -34,7 +34,8 @@ export async function POST(request: Request) {
     .from("notification_digests")
     .update({ sent_at: new Date().toISOString() })
     .in("id", idsToMark)
-    .eq("auth_user_id", user.id);
+    .eq("auth_user_id", user.id)
+    .neq("type", "time");
 
   if (error) {
     return NextResponse.json({ error: error.message }, { status: 500 });

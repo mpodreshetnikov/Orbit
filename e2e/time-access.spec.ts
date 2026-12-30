@@ -15,4 +15,13 @@ test("Time requires both an Orbit session and a workspace membership", async ({ 
     "href",
     "/health",
   );
+  await expect(page.getByRole("menuitem", { name: /^(Time|Время)$/ })).toHaveCount(0);
+  await page.getByRole("menuitem", { name: /^(Health|Здоровье)$/ }).click();
+  await expect(page).toHaveURL(/\/health(?:\/|$)/);
+  await page.getByRole("button", { name: /^(Health|Здоровье)$/ }).click();
+  await expect(page.getByRole("menuitem", { name: /^(Money|Деньги)$/ })).toHaveAttribute(
+    "href",
+    "/money",
+  );
+  await expect(page.getByRole("menuitem", { name: /^(Time|Время)$/ })).toHaveCount(0);
 });

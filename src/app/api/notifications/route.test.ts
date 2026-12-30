@@ -18,14 +18,19 @@ describe("GET /api/notifications", () => {
     rows?: Array<Record<string, unknown>>;
     routedPersons?: Array<{ person_id: string }>;
   }) {
-    const order = vi.fn().mockResolvedValue({
-      data: options?.rows ?? [],
+    let excludedType: string | undefined;
+    const order = vi.fn(async () => ({
+      data: options?.rows?.filter((row) => row.type !== excludedType) ?? [],
       error: options?.queryError ? { message: options.queryError } : null,
-    });
+    }));
     const lte = vi.fn().mockReturnValue({ order });
     const gte = vi.fn().mockReturnValue({ lte });
     const isFilter = vi.fn().mockReturnValue({ gte });
-    const eq = vi.fn().mockReturnValue({ is: isFilter });
+    const neq = vi.fn((_column: string, type: string) => {
+      excludedType = type;
+      return { is: isFilter };
+    });
+    const eq = vi.fn().mockReturnValue({ neq, is: isFilter });
     const select = vi.fn().mockReturnValue({ eq });
     const from = vi.fn().mockReturnValue({ select });
     const rpc = vi.fn().mockResolvedValue({
@@ -44,7 +49,7 @@ describe("GET /api/notifications", () => {
       rpc,
     });
 
-    return { from, select, eq, isFilter, gte, lte, order, rpc };
+    return { from, select, eq, neq, isFilter, gte, lte, order, rpc };
   }
 
   it("returns 401 when user is unauthenticated", async () => {
@@ -78,8 +83,8 @@ describe("GET /api/notifications", () => {
     await expect(response.json()).resolves.toEqual({ error: "db failed" });
   });
 
-  it("filters notifications by routed person ids", async () => {
-    mockAuthenticatedSupabase({
+  it("returns routed and global notifications while excluding Time deliveries", async () => {
+    const { neq } = mockAuthenticatedSupabase({
       rows: [
         {
           id: "digest-allowed",
@@ -109,6 +114,13 @@ describe("GET /api/notifications", () => {
           person_id: null,
           payload_json: { title: "Global", body: "Body", url: "/settings" },
         },
+        {
+          id: "digest-time",
+          type: "time",
+          scheduled_at: "2026-02-01T13:00:00.000Z",
+          person_id: null,
+          payload_json: { notification_id: "time-reminder" },
+        },
       ],
       routedPersons: [{ person_id: "person-1" }],
     });
@@ -124,6 +136,7 @@ describe("GET /api/notifications", () => {
     );
 
     expect(response.status).toBe(200);
+    expect(neq).toHaveBeenCalledWith("type", "time");
     await expect(response.json()).resolves.toEqual({
       notifications: [
         {
