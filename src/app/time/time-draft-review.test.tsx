@@ -141,6 +141,7 @@ it("requires a separate decision to reject and only passes a normalized optional
     </NextIntlClientProvider>,
   );
   const user = userEvent.setup();
+  expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: "Reject…" }));
   expect(hooks.mutate).not.toHaveBeenCalled();
   await user.type(
@@ -148,6 +149,8 @@ it("requires a separate decision to reject and only passes a normalized optional
     "  Keep the original plan.  ",
   );
   await user.click(screen.getByRole("button", { name: "Reject draft" }));
+  expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Reject…" })).toBeVisible();
   expect(hooks.mutate).toHaveBeenLastCalledWith({
     type: "reject",
     draft,

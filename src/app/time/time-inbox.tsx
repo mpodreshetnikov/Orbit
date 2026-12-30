@@ -106,13 +106,7 @@ export function TimeInbox({
           </SheetDescription>
         </SheetHeader>
         {drafts ? (
-          <>
-            <Button className="w-fit" variant="ghost" onClick={() => setDrafts(false)}>
-              <ArrowLeft aria-hidden />
-              {t("back")}
-            </Button>
-            <TimeDrafts data={data} initialId={initialDraftId} />
-          </>
+          <TimeDrafts data={data} initialId={initialDraftId} onBack={() => setDrafts(false)} />
         ) : settings ? (
           <>
             <Button className="w-fit" variant="ghost" onClick={() => setSettings(false)}>

@@ -32,8 +32,17 @@ export function DraftInboxEntry({ data, onOpen }: { data: TimeWorkspace; onOpen:
   );
 }
 
-export function TimeDrafts({ data, initialId }: { data: TimeWorkspace; initialId?: string }) {
+export function TimeDrafts({
+  data,
+  initialId,
+  onBack,
+}: {
+  data: TimeWorkspace;
+  initialId?: string;
+  onBack: () => void;
+}) {
   const t = useTranslations("time.drafts");
+  const inbox = useTranslations("time.inbox");
   const common = useTranslations("common");
   const locale = useLocale();
   const [filter, setFilter] = useState<"awaiting" | "all" | "decided">("awaiting");
@@ -59,6 +68,12 @@ export function TimeDrafts({ data, initialId }: { data: TimeWorkspace; initialId
     );
   return (
     <div className="grid min-w-0 gap-3">
+      {(!open || !query.data) && (
+        <Button className="w-fit" variant="ghost" onClick={onBack}>
+          <ArrowLeft aria-hidden />
+          {inbox("back")}
+        </Button>
+      )}
       {open && query.data && (
         <div className="flex flex-wrap items-center gap-2">
           <Button size="sm" variant="outline" onClick={() => setOpen(undefined)}>

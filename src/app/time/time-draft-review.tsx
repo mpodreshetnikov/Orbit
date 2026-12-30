@@ -124,6 +124,10 @@ export function DraftReview({ data, draft, onBack }: ReviewProps) {
     knownDraftOperation(operation.op_type)
       ? t(`operations.${operation.op_type.replace(".", "_")}`)
       : t("unknownOperation");
+  function operationName(key: string) {
+    const index = operations.findIndex((op) => op.op_key === key);
+    return index < 0 ? t("unavailableValue") : `${index + 1}. ${titleOf(operations[index])}`;
+  }
   function show(field: string, value: Json | undefined): string {
     if (value === undefined || value === null || value === "") return t("emptyValue");
     if (typeof value === "boolean") return t(value ? "yes" : "no");
@@ -168,7 +172,7 @@ export function DraftReview({ data, draft, onBack }: ReviewProps) {
     if (field === "state_id")
       return tasks.data?.states.find((state) => state.id === value)?.name ?? t("unavailableValue");
     if (field === "task_id" || field === "parent_task_id") {
-      if (value.startsWith("$")) return t("draftReference", { key: value.slice(1) });
+      if (value.startsWith("$")) return operationName(value.slice(1));
       const task = tasks.data?.tasks.find((task) => task.id === value);
       return task
         ? `${taskIdentifier(task, data.teams.find((team) => team.id === task.team_id)?.key)} · ${task.title}`
@@ -228,10 +232,11 @@ export function DraftReview({ data, draft, onBack }: ReviewProps) {
       )}
       {!!operations.length && (
         <ol className="grid min-w-0 gap-2">
-          {operations.map((original) => {
+          {operations.map((original, index) => {
             const operation = byKey.get(original.op_key) ?? original;
             const label = titleOf(operation);
             const changes = draftFieldChanges(operation);
+            const creating = operation.op_type.endsWith(".create");
             const subject = draftOperationSubject(operation);
             const editable =
               available &&
@@ -245,6 +250,7 @@ export function DraftReview({ data, draft, onBack }: ReviewProps) {
                     <label className="flex min-h-8 min-w-0 items-center gap-2 font-medium">
                       <input
                         type="checkbox"
+                        className="size-4 shrink-0 accent-teal-700"
                         checked={selected.has(operation.op_key)}
                         disabled={
                           (!editable && !selected.has(operation.op_key)) || mutation.isPending
@@ -260,6 +266,9 @@ export function DraftReview({ data, draft, onBack }: ReviewProps) {
                           )
                         }
                       />
+                      <span className="text-xs tabular-nums text-muted-foreground" aria-hidden>
+                        {index + 1}.
+                      </span>
                       {label}
                     </label>
                   ) : (
@@ -280,7 +289,7 @@ export function DraftReview({ data, draft, onBack }: ReviewProps) {
                 {subject && <p className="break-words text-sm text-muted-foreground">{subject}</p>}
                 {operation.depends_on.length > 0 && (
                   <p className="text-xs text-muted-foreground">
-                    {t("depends", { keys: operation.depends_on.join(", ") })}
+                    {t("depends", { keys: operation.depends_on.map(operationName).join(", ") })}
                   </p>
                 )}
                 {changes.length ? (
@@ -292,18 +301,24 @@ export function DraftReview({ data, draft, onBack }: ReviewProps) {
                             ? t(`fields.${name}`)
                             : name.replaceAll("_", " ")}
                         </dt>
-                        <dd className="grid min-w-0 gap-2 sm:grid-cols-2">
-                          <div className="min-w-0 rounded bg-muted p-2">
-                            <p className="text-xs text-muted-foreground">{t("before")}</p>
-                            <p className="whitespace-pre-wrap break-words">{show(name, before)}</p>
-                            {earlier !== undefined && (
-                              <p className="mt-1 whitespace-pre-wrap break-words text-xs text-muted-foreground">
-                                {t("earlier", { value: show(name, earlier) })}
+                        <dd className={creating ? "min-w-0" : "grid min-w-0 gap-2 sm:grid-cols-2"}>
+                          {!creating && (
+                            <div className="min-w-0 rounded bg-muted p-2">
+                              <p className="text-xs text-muted-foreground">{t("before")}</p>
+                              <p className="whitespace-pre-wrap break-words">
+                                {show(name, before)}
                               </p>
-                            )}
-                          </div>
+                              {earlier !== undefined && (
+                                <p className="mt-1 whitespace-pre-wrap break-words text-xs text-muted-foreground">
+                                  {t("earlier", { value: show(name, earlier) })}
+                                </p>
+                              )}
+                            </div>
+                          )}
                           <div className="min-w-0 rounded bg-teal-50 p-2 dark:bg-teal-950/50">
-                            <p className="text-xs text-muted-foreground">{t("after")}</p>
+                            {!creating && (
+                              <p className="text-xs text-muted-foreground">{t("after")}</p>
+                            )}
                             <p className="whitespace-pre-wrap break-words">{show(name, after)}</p>
                           </div>
                         </dd>
@@ -353,7 +368,7 @@ export function DraftReview({ data, draft, onBack }: ReviewProps) {
         </p>
       )}
       {canDecide && open && !expired && (
-        <div className="sticky bottom-0 z-10 grid min-w-0 gap-2 border-t bg-background py-2">
+        <div className="sticky -bottom-4 z-10 -mb-4 grid min-w-0 gap-2 border-t bg-background pt-2 pb-4 sm:-bottom-6 sm:-mb-6 sm:pb-6">
           {rejecting && (
             <label className="grid gap-1.5 text-sm font-medium">
               {t("decisionNote")}
