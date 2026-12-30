@@ -34,6 +34,7 @@ export type CatalogItem = {
       projectId: string;
       weekStart: string;
       completed: boolean;
+      completedAt?: string | null;
       periodClosed?: boolean;
     }
 );

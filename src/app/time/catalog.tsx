@@ -40,7 +40,7 @@ import {
   type CatalogDialogState,
   type CatalogItem,
 } from "./catalog-dialog";
-import { goalWeekRange, goalWeekStart } from "./week-goal-model";
+import { achievedInGoalWeek, goalWeekRange, goalWeekStart } from "./week-goal-model";
 
 const colors = [
   "bg-teal-100 text-teal-900 dark:bg-teal-950 dark:text-teal-200",
@@ -217,6 +217,7 @@ export function TimeCatalog({
     name: g.title,
     weekStart: g.week_start,
     completed: Boolean(g.completed_at),
+    completedAt: g.completed_at,
     deletedAt: g.deleted_at,
     periodClosed: Boolean(g.period_closed_at),
   }));
@@ -229,7 +230,9 @@ export function TimeCatalog({
   const projectGoals = goals.filter(
     (goal) => goal.projectId === current?.id && goal.weekStart === week && !goal.deletedAt,
   );
-  const goalsDone = projectGoals.filter((goal) => goal.completed).length;
+  const goalsDone = projectGoals.filter((goal) =>
+    achievedInGoalWeek(goal.completedAt ?? null, week, workspace.time_zone),
+  ).length;
   const currentWritable = Boolean(member && current && editableProjects.has(current.id));
   const error =
     mutation.error instanceof TimeCatalogError && mutation.error.code === "PT409"

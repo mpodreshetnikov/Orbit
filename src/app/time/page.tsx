@@ -26,6 +26,7 @@ import { TimeTasksWithFeatures } from "./tasks";
 import { TeamProcessEntry } from "./team-process";
 import { TimeTrash } from "./trash";
 import { TimeNavigation, type TimeSection } from "./time-navigation";
+import { WeekGoals } from "./week-goals";
 import { WeekPlanner } from "./week-plan";
 
 type Context = { data: TimeWorkspace };
@@ -70,11 +71,18 @@ function WorkspaceTabs({ data }: Context) {
   const t = useTranslations("time");
   const [tab, setTab] = useState<TimeSection>("teams");
   const [trashEntry, setTrashEntry] = useState<
-    { origin: "projects"; week: string; kind?: "goal" } | { origin: "tasks"; kind: "task" }
+    | { origin: "projects" | "goals"; week: string; kind?: "goal" }
+    | { origin: "tasks"; kind: "task" }
   >();
+  const [goalEntry, setGoalEntry] = useState<{ id: string; week: string; projectId: string }>();
   function openTrash(entry: NonNullable<typeof trashEntry>) {
     setTrashEntry(entry);
     setTab("trash");
+  }
+  function openGoal(id: string, week: string, projectId: string) {
+    setGoalEntry({ id, week, projectId });
+    setTrashEntry(undefined);
+    setTab("goals");
   }
   const [projectContext, setProjectContext] = useState<{
     id: string;
@@ -83,6 +91,7 @@ function WorkspaceTabs({ data }: Context) {
   }>();
   const sections: TimeSection[] = [
     "planner",
+    "goals",
     "tasks",
     "projects",
     "teams",
@@ -95,6 +104,7 @@ function WorkspaceTabs({ data }: Context) {
     if (!section) return;
     setTab(section);
     setTrashEntry(undefined);
+    setGoalEntry(undefined);
     setProjectContext(undefined);
   }
   return (
@@ -107,6 +117,16 @@ function WorkspaceTabs({ data }: Context) {
       <h1 className="sr-only">{t("title")}</h1>
       <TimeNavigation section={tab} available={sections} onChange={changeSection} />
       <div className="min-w-0 [&>[role=tabpanel]]:mt-0">
+        <TabsContent value="goals">
+          <WeekGoals
+            data={data}
+            key={goalEntry?.id ?? "goals"}
+            initialWeek={trashEntry?.origin === "goals" ? trashEntry.week : goalEntry?.week}
+            initialGoalId={goalEntry?.id}
+            initialProjectId={goalEntry?.projectId}
+            onOpenTrash={(week) => openTrash({ origin: "goals", week, kind: "goal" })}
+          />
+        </TabsContent>
         <TabsContent value="teams">
           <Directory data={data} teams />
         </TabsContent>
@@ -115,6 +135,7 @@ function WorkspaceTabs({ data }: Context) {
             data={data}
             initialWeek={trashEntry?.origin === "projects" ? trashEntry.week : undefined}
             onOpenTrash={(week, kind) => openTrash({ origin: "projects", week, kind })}
+            onOpenGoal={openGoal}
             onShowTasks={(id, create, directionId) => {
               setProjectContext({ id, create, directionId });
               setTab("tasks");
@@ -126,6 +147,7 @@ function WorkspaceTabs({ data }: Context) {
             data={data}
             projectContext={projectContext}
             onOpenTrash={() => openTrash({ origin: "tasks", kind: "task" })}
+            onOpenGoal={openGoal}
           />
         </TabsContent>
         <TabsContent value="planner">
@@ -138,7 +160,14 @@ function WorkspaceTabs({ data }: Context) {
             initialKind={trashEntry?.kind}
             onBack={trashEntry && (() => setTab(trashEntry.origin))}
             backLabel={
-              trashEntry && t(trashEntry.origin === "tasks" ? "trash.backToTasks" : "catalog.back")
+              trashEntry &&
+              t(
+                trashEntry.origin === "tasks"
+                  ? "trash.backToTasks"
+                  : trashEntry.origin === "goals"
+                    ? "goals.heading"
+                    : "catalog.back",
+              )
             }
           />
         </TabsContent>

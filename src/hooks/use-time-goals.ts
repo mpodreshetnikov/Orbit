@@ -4,7 +4,6 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createClient } from "@/lib/supabase";
 import type { Database } from "@/types/database";
 import { catalogKey, goalsKey, timeWorkspaceQueries } from "./time-query-keys";
-import { useTimeCatalogMutation } from "./use-time-catalog";
 import { trashKey } from "./use-time-trash";
 import { authorization, useTimeUserId } from "./use-time-workspace";
 
@@ -178,7 +177,6 @@ export function useTimeGoalPeriods(workspaceId: string | null | undefined, scope
 export function useTimeGoalActions(workspaceId: string) {
   const userId = useTimeUserId();
   const cache = useQueryClient();
-  const catalogMutation = useTimeCatalogMutation(workspaceId);
   const mutationOptions = {
     mutationKey: [goalsKey, userId, workspaceId],
     networkMode: "always" as const,
@@ -219,8 +217,19 @@ export function useTimeGoalActions(workspaceId: string) {
   });
   const updateGoal = useMutation({
     ...mutationOptions,
-    mutationFn: ({ goalId, revision, patch }: GoalEdit) =>
-      catalogMutation.mutateAsync({ kind: "goal", type: "edit", id: goalId, revision, patch }),
+    mutationFn: async ({ goalId, revision, patch }: GoalEdit) => {
+      const db = createClient();
+      const auth = await authorization(db, userId);
+      const { error } = await db
+        .rpc("time_update_weekly_goal", {
+          p_workspace_id: workspaceId,
+          p_goal_id: goalId,
+          p_expected_revision: revision,
+          p_patch: patch,
+        })
+        .setHeader("Authorization", auth);
+      if (error) throw new TimeGoalError(error.code);
+    },
   });
   const applyGoalAction = useMutation({
     ...mutationOptions,
