@@ -1,0 +1,735 @@
+import React from "react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { NextIntlClientProvider } from "next-intl";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type { TimePlan } from "@/hooks/use-time-plans";
+import type { TimeTask } from "@/hooks/use-time-tasks";
+import type { TimeWorkspace } from "@/hooks/use-time-workspace";
+import messages from "@/messages/en.json";
+import { TimeToday } from "./today";
+
+const fetchDb = vi.hoisted(() => vi.fn<typeof fetch>());
+
+vi.mock("@/lib/supabase", async () => {
+  const { createClient } = await import("@supabase/supabase-js");
+  const session = { user: { id: "user" }, access_token: "test-token" };
+  const db = createClient("https://orbit.test", "public", {
+    accessToken: async () => session.access_token,
+    global: { fetch: fetchDb },
+  });
+  return {
+    createClient: () => ({
+      from: db.from.bind(db),
+      rpc: db.rpc.bind(db),
+      auth: {
+        getSession: async () => ({ data: { session } }),
+        onAuthStateChange: (listener: (event: string, value: typeof session) => void) => {
+          listener("INITIAL_SESSION", session);
+          return { data: { subscription: { unsubscribe: () => {} } } };
+        },
+      },
+    }),
+  };
+});
+
+const day = "2028-03-15";
+const me = {
+  id: "ana",
+  display_name: "Ana",
+  handle: "ana",
+  kind: "human",
+  role: "member",
+  status: "active",
+  email: null,
+};
+const peer = { ...me, id: "ben", display_name: "Ben", handle: "ben" };
+const team = { id: "home", name: "Home", key: "HOME", color_index: 0, archived_at: null };
+const data: TimeWorkspace = {
+  workspace: {
+    id: "w",
+    name: "Home",
+    mode: "family",
+    time_zone: "UTC",
+    team_creation_policy: "admins",
+  },
+  me,
+  members: [
+    me,
+    peer,
+    { ...peer, id: "bot", display_name: "Assistant", kind: "agent" },
+    { ...peer, id: "inactive", display_name: "Inactive", status: "inactive" },
+    { ...peer, id: "unrelated", display_name: "Outside" },
+  ],
+  teams: [team, { ...team, id: "old", key: "OLD", name: "Former team", archived_at: day }],
+  links: [
+    { member_id: me.id, team_id: team.id, team_role: "team_admin" },
+    { member_id: peer.id, team_id: team.id, team_role: "member" },
+    { member_id: "bot", team_id: team.id, team_role: "member" },
+    { member_id: "inactive", team_id: team.id, team_role: "member" },
+    { member_id: me.id, team_id: "old", team_role: "member" },
+  ],
+  candidates: [],
+  settings: {
+    member_id: me.id,
+    time_zone: null,
+    default_team_id: "home",
+    closed_on_top: false,
+    show_time_tracking: false,
+  },
+};
+function task(id: string, title: string, patch: Partial<TimeTask> = {}) {
+  return {
+    id,
+    title,
+    number: 42,
+    team_id: team.id,
+    state_id: "started",
+    revision: 3,
+    creator_member_id: me.id,
+    archived_at: null,
+    completed_at: null,
+    canceled_at: null,
+    due_date: null,
+    ...patch,
+  } as TimeTask;
+}
+function plan(id: string, title: string | null, patch: Partial<TimePlan> = {}) {
+  return {
+    id,
+    title,
+    workspace_id: "w",
+    team_id: team.id,
+    member_id: me.id,
+    revision: 5,
+    plan_date: day,
+    time_zone: "UTC",
+    source: "native",
+    kind: "meeting",
+    time_mode: "date_only",
+    sort_order: 0,
+    ...patch,
+  } as TimePlan;
+}
+
+type Fields = Record<string, unknown>;
+type Request = { endpoint: string; fields: Fields };
+type Options = {
+  tasks?: TimeTask[];
+  plans?: TimePlan[];
+  respond?: (request: Request, query: URLSearchParams) => Response | undefined;
+};
+const weekGoals = [
+  {
+    id: "budget",
+    title: "Budget approved",
+    taskIds: ["approvals", "draft"],
+    status: "in_progress",
+  },
+  { id: "office", title: "Office ready", taskIds: [], status: "achieved" },
+];
+function backend({ tasks = [], plans = [], respond }: Options = {}) {
+  const requests: Request[] = [];
+  const reads: Record<string, unknown> = {
+    time_tasks: tasks,
+    time_task_identifiers: [{ task_id: "draft", identifier: "HOME-42", is_current: true }],
+    time_workflow_states: [
+      { id: "done", type: "completed", is_type_default: true, team_id: team.id },
+    ],
+    time_teams: [{ id: team.id, estimate_unit: "minutes" }],
+    time_projects: [],
+    time_directions: [],
+    time_project_teams: [],
+    time_planner_preferences: null,
+    time_work_intervals: [],
+    time_weekly_goals: weekGoals.map(({ id, title }) => ({
+      id,
+      title,
+      week_start: "2028-03-13",
+      time_goal_tasks: [],
+      time_goal_directions: [],
+    })),
+  };
+  fetchDb.mockImplementation(async (input, init) => {
+    const url = new URL(String(input));
+    const endpoint = url.pathname.split("/").at(-1)!;
+    const fields = JSON.parse(String(init?.body ?? "{}")) as Fields;
+    const request = { endpoint, fields };
+    requests.push(request);
+    const response = respond?.(request, url.searchParams);
+    if (response) return response;
+    const owner = url.searchParams.get("member_id")?.replace("eq.", "");
+    switch (endpoint) {
+      case "time_calendar_range":
+        return Response.json(
+          plans.filter(
+            (entry) => entry.member_id === fields.p_member_id && entry.plan_date === fields.p_from,
+          ),
+        );
+      case "time_plans":
+        return Response.json(
+          plans.filter(
+            (entry) =>
+              entry.member_id === owner &&
+              !entry.completed_at &&
+              !entry.canceled_at &&
+              !entry.deleted_at,
+          ),
+        );
+      case "time_read_goal_periods":
+        return Response.json(
+          fields.p_week_start === "2028-03-13"
+            ? weekGoals.map((goal) => ({
+                goal_id: goal.id,
+                status: goal.status,
+                task_ids: goal.taskIds,
+                completed_task_ids: [],
+                work_seconds: 0,
+              }))
+            : [],
+        );
+      case "time_planner_member_zone":
+        return Response.json("Pacific/Auckland");
+      default:
+        if (endpoint in reads) return Response.json(reads[endpoint]);
+        throw new Error(`Unexpected Supabase request: ${endpoint}`);
+    }
+  });
+  return (endpoint: string) =>
+    requests.filter((request) => request.endpoint === endpoint).map(({ fields }) => fields);
+}
+
+function show(workspace = data) {
+  const user = userEvent.setup();
+  const ui = render(
+    <QueryClientProvider client={new QueryClient()}>
+      <NextIntlClientProvider locale="en" timeZone="UTC" messages={messages}>
+        <TimeToday data={workspace} />
+      </NextIntlClientProvider>
+    </QueryClientProvider>,
+  );
+  return { user, ui };
+}
+
+const failure = (code: string, status = 400) =>
+  Response.json({ code, message: "Failed" }, { status });
+const button = (name: string) => screen.getByRole("button", { name });
+const selectDay = (date: string) =>
+  fireEvent.change(screen.getByLabelText("Selected day"), { target: { value: date } });
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date(`${day}T12:15:00Z`));
+});
+afterEach(() => vi.useRealTimers());
+
+it("groups slots by timing, preserves totals while filtering, and resets goals when navigating to a new week", async () => {
+  backend({
+    tasks: [task("draft", "Draft budget"), task("approvals", "Collect approvals")],
+    plans: [
+      plan("all-day", "Company holiday", { time_mode: "all_day" }),
+      plan("draft-slot", null, { kind: "task", task_id: "draft", estimate_minutes: 30 }),
+      plan("late", "Late meeting", {
+        time_mode: "timed",
+        starts_at: `${day}T16:00:00Z`,
+        duration_minutes: 60,
+        sort_order: 1,
+      }),
+      plan("early", "Early meeting", {
+        time_mode: "timed",
+        starts_at: `${day}T09:00:00Z`,
+        duration_minutes: 45,
+        sort_order: 2,
+        completed_at: day,
+      }),
+    ],
+  });
+  const { user } = show();
+  expect(await screen.findByRole("region", { name: "All day · 1" })).toHaveTextContent(
+    "Company holiday",
+  );
+  expect(screen.getByRole("region", { name: "No time · 1" })).toHaveTextContent("Draft budget");
+  const timed = within(screen.getByRole("region", { name: "Scheduled times" }));
+  expect(timed.getByRole("heading")).toHaveTextContent("Scheduled times By time");
+  expect(
+    timed
+      .getAllByRole("button", { name: /^(Early|Late) meeting$/ })
+      .map((node) => node.textContent),
+  ).toEqual(["Early meeting", "Late meeting"]);
+  const meter = screen.getByRole("meter", { name: "Day goal" });
+  expect(meter).toHaveAttribute("aria-valuetext", "Planned 135 of 240 min");
+  expect(screen.getByText("Done 1", { exact: true })).toBeVisible();
+  expect(screen.getByText("Left 3", { exact: true })).toBeVisible();
+  expect(screen.getByText("0/2", { exact: true })).toBeVisible();
+  await user.click(button("Budget approved"));
+  const filter = screen.getByRole("combobox", { name: "Filter by goal" });
+  expect(filter).toHaveValue("budget");
+  expect(screen.queryByRole("button", { name: "Company holiday" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("region", { name: "Scheduled times" })).not.toBeInTheDocument();
+  expect(screen.getByRole("region", { name: "Weekly goal tasks" })).toHaveTextContent(
+    "Collect approvals",
+  );
+  expect(meter).toHaveAttribute("aria-valuetext", "Planned 135 of 240 min");
+  await user.click(button("Budget approved"));
+  expect(filter).toHaveValue("");
+  await user.selectOptions(filter, "office");
+  expect(screen.getByText("No slots planned for this day.")).toBeVisible();
+  await user.click(button("Previous day"));
+  expect(screen.getByLabelText("Selected day")).toHaveValue("2028-03-14");
+  expect(await screen.findByRole("combobox", { name: "Filter by goal" })).toHaveValue("office");
+  selectDay("2028-03-20");
+  expect(await screen.findByText("No goals this week.")).toBeVisible();
+  expect(screen.queryByRole("combobox", { name: "Filter by goal" })).not.toBeInTheDocument();
+  await user.click(button("Go to today"));
+  expect(await screen.findByRole("combobox", { name: "Filter by goal" })).toHaveValue("");
+  expect(screen.getByLabelText("Selected day")).toHaveValue(day);
+});
+
+it("shows the current position and opens a timed creation form directly from the day scale", async () => {
+  backend({
+    plans: [
+      plan("late", "Overnight watch", {
+        time_mode: "timed",
+        starts_at: `${day}T23:40:00Z`,
+        duration_minutes: 70,
+      }),
+      plan("canceled", null, {
+        time_mode: "timed",
+        starts_at: `${day}T11:00:00Z`,
+        duration_minutes: 20,
+        canceled_at: day,
+      }),
+    ],
+  });
+  const { user } = show();
+  await user.click(await screen.findByRole("button", { name: "Day scale" }));
+  expect(button("Day scale")).toHaveAttribute("aria-pressed", "true");
+  const scale = screen.getByRole("region", { name: "Day scale" });
+  expect(within(scale).getByRole("button", { name: "Overnight watch ↦" })).toBeEnabled();
+  expect(within(scale).getByRole("button", { name: "Task slot" })).toBeVisible();
+  expect(screen.getByLabelText("Now, 12:15")).toBeInTheDocument();
+  const scrollTo = vi.fn();
+  scale.scrollTo = scrollTo;
+  await user.click(button("Now"));
+  expect(scrollTo).toHaveBeenLastCalledWith({ top: 782 });
+  await user.click(within(scale).getByRole("button", { name: "Schedule at 14:00" }));
+  const editor = within(await screen.findByRole("dialog", { name: "Add slot" }));
+  expect(await editor.findByLabelText("Start time")).toHaveValue("14:00");
+  expect(editor.getByLabelText("Date", { exact: true })).toHaveValue(day);
+  await user.click(editor.getByRole("button", { name: "Cancel" }));
+  await user.click(button("Next day"));
+  await screen.findByRole("region", { name: "Day scale" });
+  expect(screen.queryByRole("button", { name: "Now" })).not.toBeInTheDocument();
+  expect(screen.getByLabelText("Selected day")).toHaveValue("2028-03-16");
+});
+
+it("shows a teammate's local day after a time-zone failure and scopes slot creation to that member", async () => {
+  let zoneAvailable = false;
+  const requests = backend({
+    respond: ({ endpoint }) =>
+      endpoint === "time_planner_member_zone" && !zoneAvailable ? failure("503", 503) : undefined,
+    plans: [plan("peer-slot", "Morning review", { member_id: peer.id, plan_date: "2028-03-16" })],
+  });
+  const { user } = show();
+  await screen.findByRole("meter");
+  const member = screen.getByRole("combobox", { name: "Planner owner" });
+  expect(
+    within(member)
+      .getAllByRole("option")
+      .map((option) => option.textContent),
+  ).toEqual(["My plan", "Ben"]);
+  await user.selectOptions(member, peer.id);
+  expect(await screen.findByRole("alert")).toHaveTextContent("Could not load the day plan.");
+  expect(screen.queryByLabelText("Selected day")).not.toBeInTheDocument();
+  zoneAvailable = true;
+  await user.click(button("Retry"));
+  expect(await screen.findByRole("button", { name: "Morning review" })).toBeVisible();
+  expect(screen.queryByRole("meter", { name: "Day goal" })).not.toBeInTheDocument();
+  expect(screen.getByLabelText("Selected day")).toHaveValue("2028-03-16");
+  expect(requests("time_calendar_range").at(-1)).toEqual({
+    p_workspace_id: "w",
+    p_member_id: "ben",
+    p_from: "2028-03-16",
+    p_to: "2028-03-16",
+  });
+  await user.click(button("Add to plan"));
+  const dialog = within(await screen.findByRole("dialog", { name: "Add slot" }));
+  expect(await dialog.findByLabelText("Date", { exact: true })).toHaveValue("2028-03-16");
+});
+
+it("blocks scheduling on another member's plan without team admin rights", async () => {
+  backend({
+    tasks: [task("peer-due", "Peer deadline", { assignee_member_id: peer.id, due_date: day })],
+    plans: [
+      plan("peer-slot", "Morning review", {
+        member_id: peer.id,
+        plan_date: "2028-03-16",
+        time_mode: "timed",
+        starts_at: "2028-03-16T08:00:00Z",
+        duration_minutes: 30,
+      }),
+    ],
+  });
+  const { user } = show({
+    ...data,
+    links: data.links.map((link) => ({ ...link, team_role: "member" })),
+  });
+  await user.selectOptions(screen.getByRole("combobox", { name: "Planner owner" }), peer.id);
+  const dated = within(await screen.findByRole("region", { name: "Task dates" }));
+  expect(dated.getByText("Peer deadline", { exact: true })).toBeVisible();
+  expect(dated.queryByRole("button", { name: "For this day" })).not.toBeInTheDocument();
+  expect(dated.queryByRole("button", { name: "For today" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Add to plan" })).not.toBeInTheDocument();
+  await user.click(button("Day scale"));
+  const scale = within(screen.getByRole("region", { name: "Day scale" }));
+  expect(scale.getByRole("button", { name: "Morning review" })).toBeDisabled();
+  expect(scale.queryByRole("button", { name: "Schedule at 08:00" })).not.toBeInTheDocument();
+});
+
+it("retries a failed day query without clearing the selected day", async () => {
+  let available = false;
+  const date = "2028-03-16";
+  backend({
+    plans: [plan("later", "Recovered review", { plan_date: date })],
+    respond: ({ endpoint, fields }) =>
+      endpoint === "time_calendar_range" && fields.p_from === date && !available
+        ? failure("503", 503)
+        : undefined,
+  });
+  const { user } = show();
+  await screen.findByRole("meter");
+  await user.click(button("Next day"));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Could not load the day plan.");
+  available = true;
+  await user.click(button("Retry"));
+  expect(await screen.findByRole("button", { name: "Recovered review" })).toBeVisible();
+  expect(screen.getByLabelText("Selected day")).toHaveValue(date);
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+});
+
+it("reuses a failed quick-schedule request and sends past dates through confirmation", async () => {
+  const due = task("draft", "Draft budget", { due_date: "2028-03-14" });
+  const unscheduled = task("approvals", "Collect approvals");
+  const plans: TimePlan[] = [];
+  let available = false;
+  const requests = backend({
+    tasks: [due, unscheduled],
+    plans,
+    respond: ({ endpoint }) => {
+      if (endpoint !== "time_create_plan") return undefined;
+      if (!available) return failure("PT409", 409);
+      plans.push(plan("task-slot", null, { kind: "task", task_id: due.id }));
+      return Response.json("task-slot");
+    },
+  });
+  const { user } = show();
+  const dated = within(await screen.findByRole("region", { name: "Task dates" }));
+  await user.click(dated.getByRole("button", { name: "For today" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "The item changed. Review the latest values and try again.",
+  );
+  available = true;
+  await user.click(dated.getByRole("button", { name: "For today" }));
+  expect(await screen.findByRole("button", { name: "Draft budget" })).toBeVisible();
+  expect(screen.queryByRole("region", { name: "Task dates" })).not.toBeInTheDocument();
+  const writes = requests("time_create_plan");
+  expect(writes).toEqual([
+    {
+      p_workspace_id: "w",
+      p_request_id: expect.any(String),
+      p_fields: {
+        kind: "task",
+        member_id: me.id,
+        task_id: due.id,
+        plan_date: day,
+        time_mode: "date_only",
+      },
+    },
+    writes[0],
+  ]);
+  await user.click(button("Previous day"));
+  const goalTasks = within(await screen.findByRole("region", { name: "Weekly goal tasks" }));
+  expect(goalTasks.getByText("Collect approvals", { exact: true })).toBeVisible();
+  await user.click(goalTasks.getByRole("button", { name: "For this day" }));
+  const editor = within(await screen.findByRole("dialog", { name: "Add slot" }));
+  expect(
+    await editor.findByText("The selected day has already passed.", { exact: true }),
+  ).toBeVisible();
+  expect(editor.getByLabelText("Date", { exact: true })).toHaveValue("2028-03-14");
+  expect(requests("time_create_plan")).toHaveLength(2);
+});
+
+it("retains a failed due-date edit, then clears the old task date on success", async () => {
+  const due = task("draft", "Draft budget", { due_date: day });
+  let available = false;
+  const requests = backend({
+    tasks: [due],
+    respond: ({ endpoint, fields }) => {
+      if (endpoint !== "time_update_task") return undefined;
+      if (!available) return failure("503", 503);
+      due.due_date = (fields.p_patch as { due_date: string | null }).due_date;
+      return Response.json(null);
+    },
+  });
+  const { user } = show();
+  await user.click(await screen.findByRole("button", { name: "Move date" }));
+  const editor = within(screen.getByRole("dialog", { name: "Move date" }));
+  expect(editor.getByRole("button", { name: "Save" })).toBeDisabled();
+  expect(editor.getByLabelText("Task date")).toHaveValue(day);
+  fireEvent.change(editor.getByLabelText("Task date"), { target: { value: "" } });
+  await user.click(editor.getByRole("button", { name: "Save" }));
+  expect(await editor.findByRole("alert")).toHaveTextContent("Changes were not saved.");
+  expect(editor.getByLabelText("Task date")).toHaveValue("");
+  await user.click(editor.getByRole("button", { name: "Cancel" }));
+  await user.click(button("Move date"));
+  const reopened = within(screen.getByRole("dialog", { name: "Move date" }));
+  expect(reopened.queryByRole("alert")).not.toBeInTheDocument();
+  expect(reopened.getByLabelText("Task date")).toHaveValue(day);
+  fireEvent.change(reopened.getByLabelText("Task date"), { target: { value: "" } });
+  available = true;
+  await user.click(reopened.getByRole("button", { name: "Save" }));
+  await waitFor(() =>
+    expect(screen.queryByRole("region", { name: "Task dates" })).not.toBeInTheDocument(),
+  );
+  expect(screen.queryByRole("dialog", { name: "Move date" })).not.toBeInTheDocument();
+  expect(requests("time_update_task")).toEqual(
+    Array(2).fill({
+      p_workspace_id: "w",
+      p_task_id: due.id,
+      p_expected_revision: 3,
+      p_patch: { due_date: null },
+    }),
+  );
+});
+
+it("offers parent-only completion after the server requires a subtask decision", async () => {
+  const parent = task("draft", "Draft budget");
+  const child = task("approvals", "Collect approvals", { parent_task_id: parent.id });
+  const closed = task("already-done", "Find receipts", {
+    parent_task_id: parent.id,
+    completed_at: day,
+  });
+  const requests = backend({
+    tasks: [parent, child, closed],
+    respond: ({ endpoint, fields }) => {
+      if (endpoint !== "time_complete_task") return undefined;
+      if (!fields.p_mode) return failure("PT422", 422);
+      parent.completed_at = day;
+      return Response.json("completed");
+    },
+  });
+  const { user } = show();
+  await user.click(await screen.findByRole("button", { name: "Complete Draft budget" }));
+  const confirm = within(await screen.findByRole("dialog", { name: "Complete parent task" }));
+  expect(confirm.getByText("This task has 1 open subtask.", { exact: true })).toBeVisible();
+  await user.click(confirm.getByRole("button", { name: "Only the parent" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  expect(screen.getByRole("region", { name: "Weekly goal tasks" })).toHaveTextContent(
+    "Collect approvals",
+  );
+  expect(screen.queryByRole("button", { name: "Complete Draft budget" })).not.toBeInTheDocument();
+  const common = {
+    p_workspace_id: "w",
+    p_task_id: parent.id,
+    p_expected_revision: 3,
+    p_state_id: "done",
+  };
+  expect(requests("time_complete_task")).toEqual([common, { ...common, p_mode: "parent" }]);
+});
+
+it("opens the overdue review and moves an elapsed timed task to today's unscheduled list", async () => {
+  const late = task("draft", "Draft budget");
+  const overdue = plan("older", null, {
+    kind: "task",
+    task_id: late.id,
+    plan_date: "2028-03-14",
+    starts_at: "2028-03-14T09:00:00Z",
+    time_mode: "timed",
+    duration_minutes: 35,
+  });
+  const requests = backend({
+    tasks: [late],
+    plans: [overdue],
+    respond: ({ endpoint }) => {
+      if (endpoint !== "time_apply_plan_action") return undefined;
+      Object.assign(overdue, {
+        plan_date: day,
+        time_mode: "date_only",
+        starts_at: null,
+        duration_minutes: null,
+        estimate_minutes: 35,
+      });
+      return Response.json("older");
+    },
+  });
+  const { user } = show();
+  await user.click(await screen.findByRole("button", { name: "1 overdue slot" }));
+  const review = within(screen.getByRole("dialog", { name: "Review overdue slots" }));
+  expect(review.getByText("Draft budget", { exact: true })).toBeVisible();
+  await user.click(review.getByRole("button", { name: "Review Draft budget" }));
+  await user.click(screen.getByRole("menuitem", { name: "Move to today" }));
+  expect(await review.findByText("0 overdue slots", { exact: true })).toBeVisible();
+  await user.click(review.getByRole("button", { name: "Close" }));
+  const untimed = screen.getByRole("region", { name: "No time · 1" });
+  expect(untimed).toHaveTextContent("Draft budget");
+  expect(untimed).toHaveTextContent("35 min");
+  expect(requests("time_apply_plan_action")).toEqual([
+    {
+      p_workspace_id: "w",
+      p_plan_id: "older",
+      p_expected_revision: 5,
+      p_action: { type: "update", plan_date: day, time_mode: "date_only", estimate_minutes: 35 },
+    },
+  ]);
+});
+
+it("filters recorded items on the day scale while the daily time goal still reflects all work", async () => {
+  function interval(id: string, title: string, taskId: string | null, start: string, end: string) {
+    return {
+      id,
+      member_id: me.id,
+      start_at: `${day}T${start}:00Z`,
+      end_at: `${day}T${end}:00Z`,
+      tz: "UTC",
+      source: "manual",
+      revision: 1,
+      session_id: id,
+      is_time_approximate: false,
+      session: { id, title, task_id: taskId, is_unplanned: false },
+    };
+  }
+  backend({
+    respond: ({ endpoint }) =>
+      endpoint === "time_work_intervals"
+        ? Response.json([
+            interval("draft-record", "Draft editing", "draft", "08:00", "09:00"),
+            interval("email-record", "Email cleanup", null, "09:30", "10:00"),
+          ])
+        : undefined,
+  });
+  const { user } = show({ ...data, settings: { ...data.settings, show_time_tracking: true } });
+  expect(button("Add time")).toBeVisible();
+  expect(await screen.findByRole("meter", { name: "Daily time goal" })).toHaveAttribute(
+    "aria-valuenow",
+    "5400",
+  );
+  expect(screen.getByText("Draft editing", { exact: true })).toBeVisible();
+  expect(screen.getByText("Email cleanup", { exact: true })).toBeVisible();
+  await user.click(button("Day scale"));
+  const scale = within(screen.getByRole("region", { name: "Day scale" }));
+  expect(scale.getByRole("button", { name: "Draft editing" })).toBeEnabled();
+  expect(scale.getByRole("button", { name: "Email cleanup" })).toBeEnabled();
+  await user.selectOptions(screen.getByRole("combobox", { name: "Filter by goal" }), "budget");
+  expect(scale.getByRole("button", { name: "Draft editing" })).toBeEnabled();
+  expect(scale.queryByRole("button", { name: "Email cleanup" })).not.toBeInTheDocument();
+  expect(screen.getByRole("meter", { name: "Daily time goal" })).toHaveAttribute(
+    "aria-valuenow",
+    "5400",
+  );
+});
+
+it("persists weekly goal disclosure on the owner's plan and respects their chosen sort", async () => {
+  let collapsed = true;
+  const requests = backend({
+    plans: [
+      plan("budget", "Budget meeting", {
+        time_mode: "timed",
+        starts_at: `${day}T14:00:00Z`,
+        duration_minutes: 30,
+        priority_override: 1,
+      }),
+      plan("team", "Team meeting", {
+        time_mode: "timed",
+        starts_at: `${day}T09:00:00Z`,
+        duration_minutes: 30,
+        priority_override: 2,
+      }),
+    ],
+    respond: ({ endpoint, fields }) => {
+      if (endpoint === "time_planner_preferences") {
+        return Response.json([
+          { goal_minutes: 60, planner_sort: "priority", today_goals_collapsed: collapsed },
+        ]);
+      }
+      if (endpoint === "time_save_planner_preferences") {
+        collapsed = (fields.p_patch as { today_goals_collapsed: boolean }).today_goals_collapsed;
+        return Response.json(null);
+      }
+    },
+  });
+  const { user } = show();
+  const summary = await screen.findByText("2 weekly goals", { exact: true });
+  expect(screen.getByRole("meter")).toHaveAttribute("aria-valuetext", "Planned 60 of 60 min");
+  expect(summary.closest("details")).not.toHaveAttribute("open");
+  await user.click(summary);
+  expect(await screen.findByRole("button", { name: "Budget approved" })).toBeVisible();
+  const timed = within(screen.getByRole("region", { name: "Scheduled times" }));
+  expect(timed.getByRole("heading")).toHaveTextContent("Scheduled times By priority");
+  expect(
+    timed
+      .getAllByRole("button", { name: /^(Budget|Team) meeting$/ })
+      .map((node) => node.textContent),
+  ).toEqual(["Budget meeting", "Team meeting"]);
+  await waitFor(() =>
+    expect(requests("time_save_planner_preferences")).toEqual([
+      {
+        p_workspace_id: "w",
+        p_patch: { today_goals_collapsed: false },
+      },
+    ]),
+  );
+});
+
+it("lets a guest review goals and task dates without edit or schedule controls", async () => {
+  backend({
+    tasks: [
+      task("draft", "Draft budget", { due_date: day }),
+      task("approvals", "Collect approvals", { due_date: day, team_id: "old" }),
+    ],
+  });
+  show({ ...data, me: { ...me, role: "guest" }, members: [me] });
+  const goalTasks = within(await screen.findByRole("region", { name: "Weekly goal tasks" }));
+  const dates = within(screen.getByRole("region", { name: "Task dates" }));
+  expect(screen.getByText("My plan", { exact: true })).toBeVisible();
+  expect(goalTasks.getByText("Draft budget", { exact: true })).toBeVisible();
+  expect(dates.getByText("Collect approvals", { exact: true })).toBeVisible();
+  expect(goalTasks.queryAllByRole("button")).toEqual([]);
+  expect(dates.queryAllByRole("button")).toEqual([]);
+  expect(screen.queryByRole("button", { name: "Add to plan" })).not.toBeInTheDocument();
+});
+
+it("keeps a meeting visible on failure and exposes reopen after successfully canceling it", async () => {
+  const meeting = plan("retro", "Team retro");
+  let available = false;
+  const requests = backend({
+    plans: [meeting],
+    respond: ({ endpoint }) => {
+      if (endpoint !== "time_apply_plan_action") return undefined;
+      if (!available) return failure("503", 503);
+      meeting.canceled_at = day;
+      return Response.json("retro");
+    },
+  });
+  const { user } = show();
+  async function actions() {
+    await user.click(await screen.findByRole("button", { name: "Actions for Team retro" }));
+    return within(screen.getByRole("menu"));
+  }
+  await user.click((await actions()).getByRole("menuitem", { name: "Cancel slot" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Changes were not saved.");
+  expect((await actions()).getByRole("menuitem", { name: "Took place" })).toBeVisible();
+  available = true;
+  await user.click(screen.getByRole("menuitem", { name: "Cancel slot" }));
+  expect(await screen.findByText("Home · Canceled", { exact: true })).toBeVisible();
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  expect((await actions()).getByRole("menuitem", { name: "Reopen slot" })).toBeVisible();
+  expect(requests("time_apply_plan_action")).toEqual(
+    Array(2).fill({
+      p_workspace_id: "w",
+      p_plan_id: "retro",
+      p_expected_revision: 5,
+      p_action: { type: "cancel" },
+    }),
+  );
+});
