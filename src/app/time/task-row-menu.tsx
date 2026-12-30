@@ -11,6 +11,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import type { TimeTask } from "@/hooks/use-time-tasks";
+import { useTrackingTimer } from "./tracking-timer";
 
 type TaskRowAction = { label: string; run: () => void; destructive?: boolean };
 
@@ -24,7 +25,15 @@ export function TaskRowMenu({
   busy: boolean;
 }) {
   const t = useTranslations("time.task");
+  const trackingText = useTranslations("time.tracking");
+  const tracking = useTrackingTimer();
   const items = actions.filter((action): action is TaskRowAction => Boolean(action));
+  if (tracking?.canUse && tracking.show && !task.archived_at) {
+    items.unshift({
+      label: trackingText("start"),
+      run: () => tracking.openStart({ taskId: task.id }),
+    });
+  }
   if (!items.length) return null;
   return (
     <DropdownMenu>

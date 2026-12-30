@@ -20,6 +20,7 @@ import {
 import { cn } from "@/lib/utils";
 import type { TimePlan } from "@/hooks/use-time-plans";
 import type { TimeTask } from "@/hooks/use-time-tasks";
+import { useTrackingTimer } from "./tracking-timer";
 import { type PlanEditorTarget } from "./week-plan-editor";
 import type { RepeatTarget } from "./week-repeat-editor";
 import {
@@ -105,7 +106,23 @@ export function PlanSlotMenu({
 }: SlotControls & { slot: PlanSlot; compact?: boolean }) {
   const t = useTranslations("time.planner");
   const repeatText = useTranslations("time.repeat");
+  const trackingText = useTranslations("time.tracking");
+  const tracking = useTrackingTimer();
   const { plan, editable, task } = slot;
+  const startTracking =
+    tracking?.canUse &&
+    tracking.show &&
+    plan.member_id === tracking.memberId &&
+    !plan.completed_at &&
+    !plan.canceled_at &&
+    !plan.deleted_at
+      ? () =>
+          tracking.openStart({
+            planId: plan.id,
+            taskId: plan.task_id ?? undefined,
+            title: slot.title,
+          })
+      : undefined;
   const completeTask =
     onCompleteTask &&
     task &&
@@ -115,7 +132,11 @@ export function PlanSlotMenu({
     !plan.canceled_at
       ? () => onCompleteTask(task)
       : undefined;
-  if (!editable || (!onOpen && !onRepeat && !onAction && !onReorder && !completeTask)) return null;
+  if (
+    !editable ||
+    (!onOpen && !onRepeat && !onAction && !onReorder && !completeTask && !startTracking)
+  )
+    return null;
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -131,6 +152,9 @@ export function PlanSlotMenu({
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end">
+        {startTracking && (
+          <DropdownMenuItem onSelect={startTracking}>{trackingText("start")}</DropdownMenuItem>
+        )}
         {onOpen && (
           <>
             <DropdownMenuItem onSelect={() => onOpen({ plan, date: plan.plan_date })}>

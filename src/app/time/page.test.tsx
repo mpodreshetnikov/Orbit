@@ -13,6 +13,11 @@ vi.mock("./time-inbox", () => ({
   TimeInbox: ({ open }: { open: boolean }) => (open ? <h2>Inbox opened</h2> : null),
 }));
 vi.mock("./today", () => ({ TimeToday: () => <h2>Day plan</h2> }));
+vi.mock("./tracking-timer", () => ({
+  TrackingTimerProvider: ({ children }: { children: React.ReactNode }) => children,
+  TrackingTimerHeader: () => null,
+  useTrackingTimer: () => undefined,
+}));
 vi.mock("@/components/layout", () => ({
   LanguageSync: () => null,
   TopNav: () => <nav aria-label="Orbit" />,

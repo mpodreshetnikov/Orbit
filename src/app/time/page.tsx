@@ -29,6 +29,7 @@ import { TimeInbox } from "./time-inbox";
 import { parseTimeRoute } from "./time-notice-model";
 import { TimeNavigation, type TimeSection } from "./time-navigation";
 import { TimeToday } from "./today";
+import { TrackingTimerHeader, TrackingTimerProvider } from "./tracking-timer";
 import { WeekGoals } from "./week-goals";
 import { WeekPlanner } from "./week-plan";
 
@@ -152,18 +153,19 @@ function WorkspaceTabs({ data }: Context) {
     setGoalEntry(undefined);
     setProjectContext(undefined);
   }
-  return (
+  const contents = (
     <Tabs
       value={tab}
       onValueChange={changeSection}
       orientation="vertical"
-      className="grid min-w-0 items-start gap-4 lg:grid-cols-[10.75rem_minmax(0,1fr)] lg:gap-8 xl:grid-cols-[11.5rem_minmax(0,1fr)] xl:gap-10"
+      className="grid min-w-0 items-start gap-4 lg:grid-cols-[10.75rem_minmax(0,1fr)] lg:gap-8 xl:grid-cols-[11.5rem_minmax(0,1fr)] xl:gap-10 [&:has([data-tracking-active])]:max-lg:pb-20"
     >
       <h1 className="sr-only">{t("title")}</h1>
       <TimeNavigation
         section={tab}
         available={sections}
         onChange={changeSection}
+        tracking={<TrackingTimerHeader />}
         inbox={
           data.me.kind === "human" && (
             <TimeInbox
@@ -254,6 +256,11 @@ function WorkspaceTabs({ data }: Context) {
         </TabsContent>
       </div>
     </Tabs>
+  );
+  return (
+    <TrackingTimerProvider data={data} keyboardEnabled={tab === "today"}>
+      {contents}
+    </TrackingTimerProvider>
   );
 }
 
