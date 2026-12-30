@@ -55,7 +55,7 @@ it("previews an occurrence split, recalculates reset impact and saves with the p
         weekdays: [],
         end_kind: "never",
         revision: 5,
-      } as TimeRecurrenceSeries,
+      } satisfies Partial<TimeRecurrenceSeries>,
     ],
   });
   hooks.write.mockResolvedValue(undefined);

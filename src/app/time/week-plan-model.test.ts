@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 import type { TimePlan } from "@/hooks/use-time-plans";
-import { packTimedSlots, planTotals, weekDates } from "./week-plan-model";
+import {
+  makePlanSlots,
+  sortPlanSlots,
+  packTimedSlots,
+  planTotals,
+  weekDates,
+} from "./week-plan-model";
 
 function slot(fields: Partial<TimePlan>): TimePlan {
   return {
@@ -131,5 +137,96 @@ describe("week planner", () => {
     expect(packTimedSlots([{ ...plan, duration_minutes: 60 }], "Europe/Berlin")).toMatchObject([
       { start: 165, end: 225, continues: false },
     ]);
+  });
+});
+
+describe("agenda slot presentation", () => {
+  const workspace = {
+    me: { id: "me" },
+    teams: [{ id: "a", name: "Athletics", key: "RUN", color_index: 2 }],
+    links: [
+      { member_id: "me", team_role: "team_admin", team_id: "a" },
+      { member_id: "me", team_role: "member", team_id: "b" },
+      { member_id: "other", team_role: "team_admin", team_id: "b" },
+    ],
+  } as Parameters<typeof makePlanSlots>[1];
+  const tasks = {
+    tasks: [{ id: "t", number: 3, title: "Stretch", project_id: "p", priority: 2 }],
+  } as Parameters<typeof makePlanSlots>[2];
+  const catalog = { projects: [{ id: "p", name: "Fitness", color_index: 0 }] } as Parameters<
+    typeof makePlanSlots
+  >[3];
+
+  it("uses the current member's team rights and respects read-only overrides", () => {
+    const [admin, mine, member, locked] = makePlanSlots(
+      [
+        slot({ team_id: "a", member_id: "other", task_id: "t", title: null }),
+        slot({ team_id: "b", member_id: "me", task_id: "t", title: "Personal note" }),
+        slot({ team_id: "b", member_id: "other" }),
+        slot({ team_id: "a", member_id: "me", is_read_only: true, title: "Meeting" }),
+      ],
+      workspace,
+      tasks,
+      catalog,
+    );
+    expect(admin).toMatchObject({
+      editable: true,
+      identifier: "RUN-3",
+      title: "Stretch",
+      teamName: "Athletics",
+      projectName: "Fitness",
+      color: 0,
+      task: tasks!.tasks[0],
+    });
+    expect(mine).toMatchObject({
+      editable: true,
+      title: "Personal note",
+      identifier: "t",
+      teamName: undefined,
+    });
+    expect(member).toMatchObject({
+      editable: false,
+      color: undefined,
+      identifier: undefined,
+      projectName: undefined,
+      title: undefined,
+    });
+    expect(locked).toMatchObject({ editable: false, title: "Meeting", color: 2 });
+    const [pending] = makePlanSlots([admin.plan], workspace);
+    expect(pending).toMatchObject({
+      title: undefined,
+      task: undefined,
+      color: 2,
+      projectName: undefined,
+    });
+  });
+
+  it("orders by the selected field only and breaks ties by position then ID", () => {
+    const rows = makePlanSlots(
+      [
+        slot({ id: "a", sort_order: 3, priority_override: 1, starts_at: "2028-02-29T11:00:00Z" }),
+        slot({ id: "b", sort_order: 2, task_id: "t", priority_override: null }),
+        slot({ id: "d", sort_order: 1, task_id: "t", priority_override: 0, starts_at: null }),
+        slot({ id: "c", sort_order: 1, priority_override: null, starts_at: null }),
+      ],
+      workspace,
+      tasks,
+      catalog,
+    );
+    rows[2].projectName = "Art";
+    const ids = (order: Parameters<typeof sortPlanSlots>[1], input = rows) =>
+      sortPlanSlots(input, order, "en")
+        .map(({ plan }) => plan.id)
+        .join("");
+    expect(ids("manual")).toBe("cdba");
+    expect(ids("priority")).toBe("abcd");
+    expect(ids("time")).toBe("cdba");
+    expect(ids("project")).toBe("dbca");
+    expect(ids("project", [...rows].reverse())).toBe("dbca");
+    expect(ids("time", [...rows].reverse())).toBe("cdba");
+    rows[0].plan.starts_at = "2028-02-29T08:00:00Z";
+    expect(ids("time")).toBe("cdab");
+    expect(ids("manual")).toBe("cdba");
+    expect(rows.map(({ plan }) => plan.id)).toEqual(["a", "b", "d", "c"]);
   });
 });
