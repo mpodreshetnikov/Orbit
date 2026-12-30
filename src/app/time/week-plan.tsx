@@ -8,6 +8,7 @@ import {
   ChevronRight,
   List,
   Plus,
+  Repeat2,
   Settings2,
   SlidersHorizontal,
   Trash2,
@@ -34,6 +35,7 @@ import {
   type TimePlan,
   type TimePlanAction,
 } from "@/hooks/use-time-plans";
+import { useTimeRecurrenceBackfill } from "@/hooks/use-time-recurrences";
 import { useTimePlannerMemberZone } from "@/hooks/use-time-planner-member-zone";
 import { useTimeTasks } from "@/hooks/use-time-tasks";
 import type { TimeWorkspace } from "@/hooks/use-time-workspace";
@@ -42,6 +44,8 @@ import { localDay } from "./task-views";
 import { PlanDayList, PlanDayLoad, type PlanCommand } from "./week-plan-day";
 import { WeekPlanEditor, plannerSelectClass, type PlanEditorTarget } from "./week-plan-editor";
 import { PlanWeekGrid } from "./week-plan-grid";
+import { WeekRepeatEditor, type RepeatTarget } from "./week-repeat-editor";
+import { WeekRepeatList } from "./week-repeat-list";
 import {
   makePlanSlots,
   planTotals,
@@ -65,6 +69,7 @@ const sorts = ["manual", "project", "priority", "time"] as const;
 
 export function WeekPlanner({ data }: { data: TimeWorkspace }) {
   const t = useTranslations("time.planner");
+  const repeatText = useTranslations("time.repeat");
   const common = useTranslations("common");
   const locale = useLocale();
   const narrow = useSyncExternalStore(watchCompact, compact, notCompact);
@@ -73,6 +78,8 @@ export function WeekPlanner({ data }: { data: TimeWorkspace }) {
   const [memberId, setMemberId] = useState(data.me.id);
   const [editor, setEditor] = useState<PlanEditorTarget>();
   const [settings, setSettings] = useState(false);
+  const [repeats, setRepeats] = useState(false);
+  const [repeat, setRepeat] = useState<RepeatTarget>();
   const [trash, setTrash] = useState(false);
   const [source, setSource] = useState("all");
   const [projectId, setProjectId] = useState("");
@@ -85,6 +92,14 @@ export function WeekPlanner({ data }: { data: TimeWorkspace }) {
   const workspaceId = data.workspace.id;
   const memberZone = useTimePlannerMemberZone(workspaceId, own ? undefined : memberId);
   const today = localDay(new Date(), memberZone.data ?? myZone);
+  const lastBackfill = shiftPlanDate(today, 366);
+  const through =
+    own && week.to > shiftPlanDate(today, 90) && week.from <= lastBackfill
+      ? week.to < lastBackfill
+        ? week.to
+        : lastBackfill
+      : undefined;
+  const backfill = useTimeRecurrenceBackfill(workspaceId, through);
   const plans = useTimePlans(workspaceId, week);
   const preferenceQuery = useTimePlannerPreferences(workspaceId, data.me.id);
   const preferences = preferenceQuery.data ?? plannerDefaults;
@@ -186,6 +201,16 @@ export function WeekPlanner({ data }: { data: TimeWorkspace }) {
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
+          {canAdd && (
+            <Button
+              variant="outline"
+              size="icon"
+              aria-label={repeatText("heading")}
+              onClick={() => setRepeats(true)}
+            >
+              <Repeat2 aria-hidden />
+            </Button>
+          )}
           <Button
             variant="outline"
             size="icon"
@@ -361,6 +386,11 @@ export function WeekPlanner({ data }: { data: TimeWorkspace }) {
           )}
         </div>
       </div>
+      {backfill.isError && (
+        <p role="alert" className="text-sm text-destructive">
+          {repeatText("backfillError")}
+        </p>
+      )}
       {notice && (
         <p
           role={notice === "removed" ? "status" : "alert"}
@@ -404,6 +434,7 @@ export function WeekPlanner({ data }: { data: TimeWorkspace }) {
             goal={own ? preferences.goal_minutes : undefined}
             onOpen={setEditor}
             onAction={act}
+            onRepeat={own ? setRepeat : undefined}
             canAdd={canAdd}
             onDrop={drop}
             onDragStart={drag}
@@ -451,6 +482,7 @@ export function WeekPlanner({ data }: { data: TimeWorkspace }) {
                 slots={active}
                 onOpen={setEditor}
                 onAction={act}
+                onRepeat={own ? setRepeat : undefined}
                 onDragStart={drag}
                 onReorder={preferences.planner_sort === "manual" ? reorder : undefined}
                 pending={mutation.isPending}
@@ -467,6 +499,10 @@ export function WeekPlanner({ data }: { data: TimeWorkspace }) {
           onSaved={setSelected}
         />
       )}
+      {repeat && (
+        <WeekRepeatEditor data={data} target={repeat} onClose={() => setRepeat(undefined)} />
+      )}
+      {repeats && <WeekRepeatList data={data} today={today} onClose={() => setRepeats(false)} />}
       {settings && (
         <PlannerSettings
           goal={preferences.goal_minutes}

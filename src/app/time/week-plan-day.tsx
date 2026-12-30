@@ -21,6 +21,7 @@ import { cn } from "@/lib/utils";
 import type { TimePlan } from "@/hooks/use-time-plans";
 import type { TimeTask } from "@/hooks/use-time-tasks";
 import { type PlanEditorTarget } from "./week-plan-editor";
+import type { RepeatTarget } from "./week-repeat-editor";
 import {
   effortMinutes,
   planClock,
@@ -33,6 +34,7 @@ export type PlanCommand = "complete" | "cancel" | "reopen" | "trash" | "restore"
 
 type SlotControls = {
   onOpen?: (target: PlanEditorTarget) => void;
+  onRepeat?: (target: RepeatTarget) => void;
   onAction?: (plan: TimePlan, command: PlanCommand) => void;
   onCompleteTask?: (task: TimeTask) => void;
   onReorder?: (plan: TimePlan, by: -1 | 1) => void;
@@ -94,6 +96,7 @@ export function PlanDayLoad({
 export function PlanSlotMenu({
   slot,
   onOpen,
+  onRepeat,
   onAction,
   onCompleteTask,
   onReorder,
@@ -101,6 +104,7 @@ export function PlanSlotMenu({
   compact,
 }: SlotControls & { slot: PlanSlot; compact?: boolean }) {
   const t = useTranslations("time.planner");
+  const repeatText = useTranslations("time.repeat");
   const { plan, editable, task } = slot;
   const completeTask =
     onCompleteTask &&
@@ -111,7 +115,7 @@ export function PlanSlotMenu({
     !plan.canceled_at
       ? () => onCompleteTask(task)
       : undefined;
-  if (!editable || (!onOpen && !onAction && !onReorder && !completeTask)) return null;
+  if (!editable || (!onOpen && !onRepeat && !onAction && !onReorder && !completeTask)) return null;
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -130,7 +134,7 @@ export function PlanSlotMenu({
         {onOpen && (
           <>
             <DropdownMenuItem onSelect={() => onOpen({ plan, date: plan.plan_date })}>
-              {t("edit")}
+              {plan.series_id ? repeatText("editOne") : t("edit")}
             </DropdownMenuItem>
             <DropdownMenuItem
               onSelect={() => onOpen({ plan, date: plan.plan_date, intent: "move" })}
@@ -146,6 +150,30 @@ export function PlanSlotMenu({
             </DropdownMenuItem>
           </>
         )}
+        {onRepeat &&
+          (plan.series_id ? (
+            <>
+              <DropdownMenuItem
+                onSelect={() => onRepeat({ date: plan.occurrence_date ?? plan.plan_date, plan })}
+              >
+                {repeatText("editFuture")}
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                onSelect={() =>
+                  onRepeat({ date: plan.occurrence_date ?? plan.plan_date, plan, action: "end" })
+                }
+              >
+                {repeatText("end")}
+              </DropdownMenuItem>
+            </>
+          ) : (
+            !plan.completed_at &&
+            !plan.canceled_at && (
+              <DropdownMenuItem onSelect={() => onRepeat({ date: plan.plan_date, plan, task })}>
+                {repeatText("repeat")}
+              </DropdownMenuItem>
+            )
+          ))}
         {onReorder && (
           <>
             <DropdownMenuItem onSelect={() => onReorder(plan, -1)}>{t("moveUp")}</DropdownMenuItem>
@@ -177,7 +205,7 @@ export function PlanSlotMenu({
               className="text-destructive focus:text-destructive"
               onSelect={() => onAction(plan, "trash")}
             >
-              {t("removeSlot")}
+              {plan.series_id ? repeatText("removeOne") : t("removeSlot")}
             </DropdownMenuItem>
           </>
         )}

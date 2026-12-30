@@ -90,7 +90,9 @@ export function useTimePlans(workspaceId: string, range: PlanRange) {
       for (let offset = 0; ; offset += pageSize) {
         signal.throwIfAborted();
         let query = db.from("time_plans").select("*").eq("workspace_id", workspaceId);
-        query = range.trash ? query.not("deleted_at", "is", null) : query.is("deleted_at", null);
+        query = range.trash
+          ? query.not("deleted_at", "is", null).eq("hidden_by_series", false)
+          : query.is("deleted_at", null);
         if (range.memberId) query = query.eq("member_id", range.memberId);
         if (range.taskId) query = query.eq("task_id", range.taskId);
         if (range.from) query = query.gte("plan_date", range.from);
