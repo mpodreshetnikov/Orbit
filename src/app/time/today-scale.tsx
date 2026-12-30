@@ -10,6 +10,9 @@ import { PlanSlotMenu, type PlanCommand } from "./week-plan-day";
 import type { PlanEditorTarget } from "./week-plan-editor";
 import { packTimedSlots, planClock, planMinute, type PlanSlot } from "./week-plan-model";
 import type { TimeTask } from "@/hooks/use-time-tasks";
+import type { TimeWorkspace } from "@/hooks/use-time-workspace";
+import { TrackingActualScale } from "./tracking-today";
+import { trackingScalePositions, type TrackingDaySlice } from "./tracking-today-model";
 
 const hourHeight = 68;
 const offset = (minute: number) => (minute * hourHeight) / 60;
@@ -26,6 +29,7 @@ export function TodayScale({
   onAction,
   onCompleteTask,
   canAdd,
+  actual,
 }: {
   slots: PlanSlot[];
   date: string;
@@ -37,18 +41,26 @@ export function TodayScale({
   onAction: (plan: TimePlan, command: PlanCommand) => void;
   onCompleteTask: (task: TimeTask) => void;
   canAdd: boolean;
+  actual?: { data: TimeWorkspace; now: number; slices: TrackingDaySlice[] };
 }) {
   const t = useTranslations("time.today");
   const text = useTranslations("time.planner");
+  const tracking = useTranslations("time.tracking");
   const scroller = useRef<HTMLDivElement>(null);
   const positions = packTimedSlots(slots.map(({ plan }) => plan));
   const byId = new Map(slots.map((slot) => [slot.plan.id, slot]));
   const clock = planClock(now.getTime(), zone);
   const minute = planMinute(clock);
-  const firstSlot = positions[0]?.start;
+  const firstActual = actual ? trackingScalePositions(actual.slices, date)[0]?.start : undefined;
+  const firstSlot = Math.min(positions[0]?.start ?? Infinity, firstActual ?? Infinity);
+  const columns = actual
+    ? "grid-cols-[2.75rem_minmax(0,1.15fr)_minmax(0,1fr)]"
+    : "grid-cols-[3.25rem_minmax(0,1fr)]";
   useEffect(() => {
     if (scroller.current)
-      scroller.current.scrollTop = offset(Math.max(0, (firstSlot ?? 9 * 60) - 30));
+      scroller.current.scrollTop = offset(
+        Math.max(0, (Number.isFinite(firstSlot) ? firstSlot : 9 * 60) - 30),
+      );
   }, [date, firstSlot]);
 
   function scrollToNow() {
@@ -65,6 +77,13 @@ export function TodayScale({
           </Button>
         </div>
       )}
+      {actual && (
+        <div className={cn("grid border-b text-xs font-medium text-muted-foreground", columns)}>
+          <span aria-hidden />
+          <p className="px-2 py-1">{t("dayPlan")}</p>
+          <p className="border-s px-2 py-1">{tracking("actual")}</p>
+        </div>
+      )}
       <div
         ref={scroller}
         tabIndex={0}
@@ -73,7 +92,7 @@ export function TodayScale({
         className="h-[max(20rem,45vh)] overflow-y-auto overscroll-contain focus-visible:outline-ring"
       >
         <div
-          className="relative grid grid-cols-[3.25rem_minmax(0,1fr)]"
+          className={cn("relative grid", columns)}
           style={{ height: hourHeight * clocks.length }}
         >
           <div
@@ -151,6 +170,15 @@ export function TodayScale({
               />
             )}
           </div>
+          {actual && (
+            <TrackingActualScale
+              data={actual.data}
+              date={date}
+              now={actual.now}
+              slices={actual.slices}
+              hourHeight={hourHeight}
+            />
+          )}
         </div>
       </div>
     </div>

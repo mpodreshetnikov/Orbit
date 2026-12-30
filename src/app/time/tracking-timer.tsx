@@ -403,6 +403,22 @@ export function TrackingTimerHeader() {
   const enabled = Boolean(snapshot) && !controls.pending && !controls.query.isError;
   const controlClass = "size-8 shrink-0";
   const grouped = participants.length > 1;
+  if (!state && !controls.query.isError) {
+    return (
+      <Button
+        type="button"
+        variant="ghost"
+        size="sm"
+        disabled={!enabled}
+        className="size-8 shrink-0 p-0 lg:h-9 lg:w-full lg:justify-start lg:px-2"
+        aria-label={t("start")}
+        onClick={controls.toggle}
+      >
+        <Play className="text-teal-700 dark:text-teal-400" aria-hidden />
+        <span className="hidden lg:inline">{t("start")}</span>
+      </Button>
+    );
+  }
 
   return (
     <section

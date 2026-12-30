@@ -326,6 +326,14 @@
       "recordPurged": "Запись времени удалена",
       "emptyTrash": "Нет удалённых записей времени.",
       "confirmPurge": "Удалить этот сеанс и все его интервалы навсегда?",
+      "actualGoal": "Цель по времени на день",
+      "actualAgainstGoal": "Записано {actual} из {goal}",
+      "planTotal": "План {total}",
+      "remainingGoal": "До цели {total}",
+      "actualUntimed": "Записано без точного времени",
+      "offPlan": "Вне плана · {count}",
+      "resizeStart": "Изменить начало · {title}",
+      "resizeEnd": "Изменить конец · {title}",
       "source": { "manual": "Вручную", "timer": "Таймер", "from_plan": "Из плана" }
     },
     "goals": {

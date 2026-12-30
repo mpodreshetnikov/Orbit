@@ -130,10 +130,12 @@ export function TrackingRecordList({
   data,
   entries,
   now = Date.now(),
+  bounds,
 }: {
   data: TimeWorkspace;
   entries: TrackingEntry[];
   now?: number;
+  bounds?: ReadonlyMap<string, { from: number; to: number }>;
 }) {
   const t = useTranslations("time.tracking");
   const format = useFormatter();
@@ -149,9 +151,11 @@ export function TrackingRecordList({
   return (
     <ul className="divide-y rounded-lg border bg-card">
       {entries.map((entry) => {
-        const start = new Date(entry.start_at);
+        const slice = bounds?.get(entry.id);
+        const start = new Date(slice?.from ?? entry.start_at);
         const running = !entry.end_at;
-        const finish = new Date(entry.end_at ?? now);
+        const finish = new Date(slice?.to ?? entry.end_at ?? now);
+        const endsHere = !running || Boolean(slice && slice.to < now);
         const duration = Math.max(0, Math.floor((finish.getTime() - start.getTime()) / 1000));
         const grouped = (parallel.get(entry.parallel_group_id ?? "")?.size ?? 0) > 1;
         return (
@@ -170,7 +174,7 @@ export function TrackingRecordList({
                 {" · "}
                 {entry.is_time_approximate
                   ? t("approximate")
-                  : `${trackingClock(start, entry.tz)}–${running ? t("running") : trackingClock(finish, entry.tz)}`}
+                  : `${trackingClock(start, entry.tz)}–${endsHere ? trackingClock(finish, entry.tz) : t("running")}`}
               </p>
             </div>
             {grouped && (
@@ -200,7 +204,15 @@ export function TrackingRecordList({
   );
 }
 
-export function TrackingTaskPanel({ data, task, estimateUnit }: { data: TimeWorkspace; task: TimeTask; estimateUnit?: string }) {
+export function TrackingTaskPanel({
+  data,
+  task,
+  estimateUnit,
+}: {
+  data: TimeWorkspace;
+  task: TimeTask;
+  estimateUnit?: string;
+}) {
   const t = useTranslations("time.tracking");
   const show = data.settings.show_time_tracking;
   const tracking = useTrackingTimer();

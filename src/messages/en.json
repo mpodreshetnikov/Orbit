@@ -326,6 +326,14 @@
       "recordPurged": "Time record deleted",
       "emptyTrash": "No deleted time records.",
       "confirmPurge": "Permanently delete this time session and its intervals?",
+      "actualGoal": "Daily time goal",
+      "actualAgainstGoal": "Recorded {actual} of {goal}",
+      "planTotal": "Plan {total}",
+      "remainingGoal": "{total} left to the goal",
+      "actualUntimed": "Recorded without an exact time",
+      "offPlan": "Off plan · {count}",
+      "resizeStart": "Adjust start · {title}",
+      "resizeEnd": "Adjust end · {title}",
       "source": { "manual": "Manual", "timer": "Timer", "from_plan": "From plan" }
     },
     "goals": {

@@ -45,6 +45,8 @@ import { localDay, taskChildren, taskDescendants } from "./task-views";
 import { buildTodaySections, isOpenTodayTask } from "./today-model";
 import { TodayOverdue } from "./today-overdue";
 import { TodayScale } from "./today-scale";
+import { TrackingAddTimeButton } from "./tracking-entry";
+import { TrackingDayLoad, TrackingTodayRecords, useTrackingToday } from "./tracking-today";
 import { PlanDayList, PlanDayLoad, type PlanCommand } from "./week-plan-day";
 import { WeekPlanEditor, plannerSelectClass, type PlanEditorTarget } from "./week-plan-editor";
 import {
@@ -130,6 +132,13 @@ export function TimeToday({ data }: { data: TimeWorkspace }) {
   const visiblePlans = selectedGoal
     ? plans.filter((plan) => plan.task_id && goalTasks.has(plan.task_id))
     : plans;
+  const trackingEnabled = Boolean(data.settings.show_time_tracking && zone);
+  const actual = useTrackingToday(trackingEnabled ? workspaceId : undefined, memberId, date);
+  const visibleActual = selectedGoal
+    ? actual.slices.filter(
+        ({ record }) => record.session.task_id && goalTasks.has(record.session.task_id),
+      )
+    : actual.slices;
   const entries = makePlanSlots(visiblePlans, data, taskQuery.data, catalog.data);
   const visibleSlots = sortPlanSlots(entries, prefs.planner_sort, locale);
   const timedSort =
@@ -319,6 +328,7 @@ export function TimeToday({ data }: { data: TimeWorkspace }) {
               {t("add")}
             </Button>
           )}
+          {self && canWrite && trackingEnabled && <TrackingAddTimeButton data={data} date={date} />}
         </div>
       </header>
       {zone && (
@@ -426,7 +436,18 @@ export function TimeToday({ data }: { data: TimeWorkspace }) {
             )}
           </details>
           <div className="grid min-w-0 gap-3 rounded-lg border bg-card px-3 py-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center">
-            <PlanDayLoad plans={plans} goal={self ? prefs.goal_minutes : undefined} />
+            {trackingEnabled ? (
+              <TrackingDayLoad
+                slices={actual.slices}
+                now={actual.now}
+                planned={load.minutes}
+                goal={self ? prefs.goal_minutes : undefined}
+                pending={actual.query.isPending}
+                failed={actual.query.isError}
+              />
+            ) : (
+              <PlanDayLoad plans={plans} goal={self ? prefs.goal_minutes : undefined} />
+            )}
             <div className="flex flex-wrap items-center gap-2 text-sm tabular-nums">
               <span>{t("done", { count: load.done })}</span>
               <span aria-hidden>·</span>
@@ -536,10 +557,21 @@ export function TimeToday({ data }: { data: TimeWorkspace }) {
                 zone={zone}
                 isToday={date === today}
                 canAdd={canAdd}
+                actual={
+                  trackingEnabled ? { data, now: actual.now, slices: visibleActual } : undefined
+                }
                 {...slotControls}
               />
             )}
           </section>
+          {trackingEnabled && (
+            <TrackingTodayRecords
+              data={data}
+              slices={visibleActual}
+              now={actual.now}
+              scale={view === "scale"}
+            />
+          )}
           {unscheduledGoals.length > 0 && (
             <TodayTasks
               heading={t("weeklyGoalTasks")}
