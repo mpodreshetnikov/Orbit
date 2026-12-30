@@ -25,6 +25,7 @@ import { TimeRecordDrawer, TimeReportRecords, type RecordScope } from "./time-re
 import { shiftPlanDate } from "./week-plan-model";
 import { drilldown, reportQuery } from "./time-report-scope";
 import { ReportChart, ReportSummary, ReportTable } from "./time-report-views";
+import { TimeReportExport } from "./time-report-export-controls";
 
 function loadOptions(storageKey: string) {
   if (typeof window === "undefined") return "";
@@ -71,6 +72,16 @@ export function TimeReports({ data }: { data: TimeWorkspace }) {
     catalog.data && tracking ? reportQuery(data, actualPeriod, zone, visibleOptions) : undefined;
   const query = useTimeWorkReport(input);
   const stateSearch = reportSearch(period, options);
+  const filterLabels = [
+    visibleOptions.source && t(`sources.${visibleOptions.source}`),
+    visibleOptions.unplanned && t("unplannedOnly"),
+    visibleOptions.review && t("reviewOnly"),
+    !visibleOptions.noProject && t("export.withoutNoProject"),
+    catalog.data?.directions.find((direction) => direction.id === visibleOptions.direction)?.name,
+    ...(catalog.data?.projects
+      .filter((project) => visibleOptions.excluded.includes(project.id))
+      .map((project) => t("export.excluded", { title: project.name })) ?? []),
+  ].filter((label): label is string => Boolean(label));
   useEffect(() => {
     if (!validReportPeriod(period)) return;
     try {
@@ -131,6 +142,17 @@ export function TimeReports({ data }: { data: TimeWorkspace }) {
               {t("history")}
             </Button>
           </div>
+          {!history && data.me.role !== "guest" && input && query.data && (
+            <TimeReportExport
+              data={data}
+              input={input}
+              period={period}
+              options={options}
+              report={query.data}
+              zone={zone}
+              filterLabels={filterLabels}
+            />
+          )}
           {!history && (
             <Button
               size="icon"
