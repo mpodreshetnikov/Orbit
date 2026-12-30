@@ -110,7 +110,7 @@ function backend(
   return calls;
 }
 
-function show(fields: Partial<TimeGoalPeriod> = {}, reviewing = false) {
+function show(fields: Partial<TimeGoalPeriod> = {}, reviewing = false, writable = true) {
   function Host() {
     const [feedback, setFeedback] = useState("");
     return (
@@ -120,7 +120,7 @@ function show(fields: Partial<TimeGoalPeriod> = {}, reviewing = false) {
           goal={{ ...goal, ...fields }}
           tasks={tasks}
           directions={directions}
-          writable
+          writable={writable}
           reviewing={reviewing}
           onOpenPeriod={(id, date, project) => setFeedback(`${id} · ${date} · ${project}`)}
           onReviewed={() => setFeedback("Review complete")}
@@ -140,19 +140,14 @@ function show(fields: Partial<TimeGoalPeriod> = {}, reviewing = false) {
 }
 
 const button = (name: string) => screen.getByRole("button", { name });
-const checked = (name: string) => screen.getByRole("checkbox", { name });
+const checked = (name: string) => screen.getByLabelText(name, { selector: "input[type=checkbox]" });
 const scope = { p_workspace_id: "workspace", p_goal_id: "goal", p_expected_revision: 3 };
 const failed = (code: string, status: number) =>
   Response.json({ code, message: "Failed" }, { status });
 
-it("preserves selection through search and a failed include, and excludes eligible closed tasks on retry", async () => {
-  const attempt = Promise.withResolvers<Response>();
-  const calls = backend(({ fields }) =>
-    fields.p_action === "include" ? attempt.promise : undefined,
-  );
-  const user = show();
-  await user.click(screen.getByText("Choose tasks and directions"));
-  const search = screen.getByRole("searchbox", { name: "Find a task or direction" });
+it("lists linked entries with the live project and prevents re-including a completed task", () => {
+  show();
+  fireEvent.click(screen.getByText("Choose tasks and directions"));
   expect(screen.getAllByRole("checkbox").map((box) => box.parentElement?.textContent)).toEqual([
     "Prepare draft",
     "Collect signaturesInclude",
@@ -164,33 +159,46 @@ it("preserves selection through search and a failed include, and excludes eligib
     "Operations",
   ]);
   expect(button("Include")).toBeDisabled();
-  await user.click(checked("Prepare draft"));
-  await user.click(checked("Prepare draft"));
+  fireEvent.click(checked("Prepare draft"));
+  fireEvent.click(checked("Prepare draft"));
   expect(checked("Prepare draft")).not.toBeChecked();
-  await user.click(checked("Collect signaturesInclude"));
+  fireEvent.click(checked("Collect signaturesInclude"));
   expect(button("Include")).toBeDisabled();
   expect(button("Exclude")).toBeEnabled();
+  fireEvent.click(checked("Prepare draft"));
+  expect(button("Include")).toBeEnabled();
+});
+
+it("preserves selection through search and a failed include, and excludes eligible closed tasks on retry", async () => {
+  const attempt = Promise.withResolvers<Response>();
+  const calls = backend(({ fields }) =>
+    fields.p_action === "include" ? attempt.promise : undefined,
+  );
+  show();
+  fireEvent.click(screen.getByText("Choose tasks and directions"));
+  const search = screen.getByRole("searchbox", { name: "Find a task or direction" });
+  fireEvent.click(checked("Collect signaturesInclude"));
   for (const name of [
     "Prepare draft",
     "Schedule reviewExcluded",
     "Train staffInclude",
     "Former directionExcluded",
   ])
-    await user.click(checked(name));
-  await user.type(search, " INVOICES ");
+    fireEvent.click(checked(name));
+  fireEvent.change(search, { target: { value: " INVOICES " } });
   expect(screen.getAllByText("No available items.")).toHaveLength(1);
-  await user.click(checked("Invoices"));
-  await user.clear(search);
+  fireEvent.click(checked("Invoices"));
+  fireEvent.change(search, { target: { value: "" } });
   expect(checked("Train staffInclude")).toBeChecked();
-  await user.click(button("Include"));
-  expect(button("Exclude")).toBeDisabled();
+  fireEvent.click(button("Include"));
+  await waitFor(() => expect(button("Exclude")).toBeDisabled());
   expect(button("Remove exclusion · Schedule review")).toBeDisabled();
   attempt.resolve(failed("503", 503));
   expect(await screen.findByRole("alert")).toHaveTextContent("Could not save this goal change.");
   expect(checked("Invoices")).toBeChecked();
   expect(checked("Collect signaturesInclude")).toBeChecked();
-  await user.click(button("Exclude"));
-  await vi.waitFor(() => expect(checked("Invoices")).not.toBeChecked());
+  fireEvent.click(button("Exclude"));
+  await waitFor(() => expect(checked("Invoices")).not.toBeChecked());
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   expect(calls.map(({ fields }) => fields)).toEqual([
     { ...scope, p_action: "include", p_task_ids: ["open"], p_direction_ids: ["child"] },
@@ -205,28 +213,28 @@ it("preserves selection through search and a failed include, and excludes eligib
 
 it("clears mixed saved bindings, including items no longer eligible to add", async () => {
   const calls = backend();
-  const user = show();
-  await user.click(screen.getByText("Choose tasks and directions"));
-  await user.click(checked("Train staffInclude"));
-  await user.click(checked("Former directionExcluded"));
+  show();
+  fireEvent.click(screen.getByText("Choose tasks and directions"));
+  fireEvent.click(checked("Train staffInclude"));
+  fireEvent.click(checked("Former directionExcluded"));
   expect(button("Include")).toBeDisabled();
   expect(button("Exclude")).toBeDisabled();
-  await user.click(button("Clear binding"));
-  await vi.waitFor(() => expect(checked("Train staffInclude")).not.toBeChecked());
+  fireEvent.click(button("Clear binding"));
+  await waitFor(() => expect(checked("Train staffInclude")).not.toBeChecked());
   expect(checked("Former directionExcluded")).not.toBeChecked();
 
-  await user.click(checked("Prepare draft"));
-  await user.click(button("Clear binding · Collect signatures"));
-  await vi.waitFor(() => expect(checked("Prepare draft")).not.toBeChecked());
-  await user.click(checked("Invoices"));
-  await user.click(button("Remove exclusion · Former direction"));
-  await vi.waitFor(() => expect(checked("Invoices")).not.toBeChecked());
+  fireEvent.click(checked("Prepare draft"));
+  fireEvent.click(button("Clear binding · Collect signatures"));
+  await waitFor(() => expect(checked("Prepare draft")).not.toBeChecked());
+  fireEvent.click(checked("Invoices"));
+  fireEvent.click(button("Remove exclusion · Former direction"));
+  await waitFor(() => expect(checked("Invoices")).not.toBeChecked());
   expect(calls.map(({ fields }) => fields)).toEqual([
     { ...scope, p_action: "clear", p_task_ids: ["foreign"], p_direction_ids: ["removed"] },
     { ...scope, p_action: "clear", p_task_ids: ["done"] },
     { ...scope, p_action: "clear", p_direction_ids: ["removed"] },
   ]);
-  await user.type(screen.getByRole("searchbox"), "unknown");
+  fireEvent.change(screen.getByRole("searchbox"), { target: { value: "unknown" } });
   expect(screen.getAllByText("No available items.")).toHaveLength(2);
 });
 
@@ -419,59 +427,65 @@ it("only submits eligible selected tasks and directions after the pending write 
   expect(checked("Invoices")).not.toBeChecked();
 });
 
-it("loads task-linked goal details in batches and does not invent a goal absent from the detail query", async () => {
-  const progress = Array.from({ length: 101 }, (_, index) => ({
-    goal_id: `goal-${index}`,
-    status: "in_progress",
-    task_ids: ["open"],
-    completed_task_ids: [],
-    work_seconds: index,
-  }));
-  const detailIds: string[][] = [];
-  fetchDb.mockImplementation(async (input, init) => {
-    const uri = new URL(String(input));
-    if (uri.pathname.endsWith("/time_read_goal_periods")) {
-      expect(JSON.parse(String(init?.body))).toEqual({
-        p_workspace_id: "workspace",
-        p_task_id: "open",
-      });
-      return Response.json(progress);
-    }
-    const ids = (uri.searchParams.get("id") ?? "").slice(4, -1).split(",").filter(Boolean);
-    detailIds.push(ids);
-    if (detailIds.length > 2) return Response.json({ code: "unexpected" }, { status: 500 });
-    return Response.json(
-      ids
-        .filter((id) => id !== "goal-50")
-        .map((id) => ({
-          id,
-          title: `Detail ${id}`,
-          time_goal_tasks: [{ task_id: "open", mode: "include" }],
-          time_goal_directions: [{ direction_id: "parent", mode: "exclude" }],
-        })),
+it.each([100, 101])(
+  "loads %i task-linked goals in batches and omits the missing detail",
+  async (length) => {
+    const progress = Array.from({ length }, (_, index) => ({
+      goal_id: `goal-${index}`,
+      status: "in_progress",
+      task_ids: ["open"],
+      completed_task_ids: [],
+      work_seconds: index,
+    }));
+    const detailIds: string[][] = [];
+    fetchDb.mockImplementation(async (input, init) => {
+      const uri = new URL(String(input));
+      if (uri.pathname.endsWith("/time_read_goal_periods")) {
+        expect(JSON.parse(String(init?.body))).toEqual({
+          p_workspace_id: "workspace",
+          p_task_id: "open",
+        });
+        return Response.json(progress);
+      }
+      const ids = (uri.searchParams.get("id") ?? "").slice(4, -1).split(",").filter(Boolean);
+      detailIds.push(ids);
+      if (detailIds.length > 2) return Response.json({ code: "unexpected" }, { status: 500 });
+      return Response.json(
+        ids
+          .filter((id) => id !== "goal-50")
+          .map((id) => ({
+            id,
+            title: `Detail ${id}`,
+            time_goal_tasks: [{ task_id: "open", mode: "include" }],
+            time_goal_directions: [{ direction_id: "parent", mode: "exclude" }],
+          })),
+      );
+    });
+    const cache = new QueryClient();
+    const wrapper = ({ children }: { children: React.ReactNode }) => (
+      <QueryClientProvider client={cache}>{children}</QueryClientProvider>
     );
-  });
-  const cache = new QueryClient();
-  const wrapper = ({ children }: { children: React.ReactNode }) => (
-    <QueryClientProvider client={cache}>{children}</QueryClientProvider>
-  );
-  const { result } = renderHook(() => useTimeGoalPeriods("workspace", { taskId: "open" }), {
-    wrapper,
-  });
-  await waitFor(() => expect(result.current.data).toHaveLength(100));
-  expect(detailIds).toEqual([progress.slice(0, 100).map((row) => row.goal_id), ["goal-100"]]);
-  expect(result.current.data?.at(-1)).toEqual(
-    expect.objectContaining({
-      id: "goal-100",
-      title: "Detail goal-100",
-      taskIds: ["open"],
-      workSeconds: 100,
-      taskBindings: [{ task_id: "open", mode: "include" }],
-      directionBindings: [{ direction_id: "parent", mode: "exclude" }],
-    }),
-  );
-  expect(result.current.data?.some(({ id }) => id === "goal-50")).toBe(false);
-});
+    const { result } = renderHook(() => useTimeGoalPeriods("workspace", { taskId: "open" }), {
+      wrapper,
+    });
+    await waitFor(() => expect(result.current.data).toHaveLength(length - 1));
+    expect(detailIds).toEqual([
+      progress.slice(0, 100).map((row) => row.goal_id),
+      ...(length === 101 ? [["goal-100"]] : []),
+    ]);
+    expect(result.current.data?.at(-1)).toEqual(
+      expect.objectContaining({
+        id: `goal-${length - 1}`,
+        title: `Detail goal-${length - 1}`,
+        taskIds: ["open"],
+        workSeconds: length - 1,
+        taskBindings: [{ task_id: "open", mode: "include" }],
+        directionBindings: [{ direction_id: "parent", mode: "exclude" }],
+      }),
+    );
+    expect(result.current.data?.some(({ id }) => id === "goal-50")).toBe(false);
+  },
+);
 
 it.each([
   { code: "PT409", status: 409, refresh: true },
@@ -498,7 +512,148 @@ it.each([
         }),
       ).rejects.toMatchObject({ code });
     });
+    expect(
+      cache
+        .getMutationCache()
+        .findAll({ mutationKey: ["time-goals", "user", "workspace"], exact: true })
+        .map((m) => m.state.status),
+    ).toEqual(["error"]);
     expect(cache.getQueryState(key)?.isInvalidated).toBe(refresh);
     expect(cache.getQueryState(unrelated)?.isInvalidated).toBe(false);
   },
 );
+
+const suggestion = "All linked tasks are complete. Was the goal achieved?";
+
+it.each([
+  { ids: [], done: [], complete: false, closed: false, suggest: false },
+  { ids: ["done", "open"], done: ["done"], complete: false, closed: false, suggest: false },
+  { ids: ["done"], done: ["done"], complete: true, closed: false, suggest: false },
+  { ids: ["done"], done: ["done"], complete: false, closed: true, suggest: false },
+  { ids: ["done"], done: ["done"], complete: false, closed: false, suggest: true },
+])(
+  "suggests marking an open goal only when all linked tasks are complete ($ids, closed=$closed, achieved=$complete)",
+  ({ ids, done, complete, closed, suggest }) => {
+    show({
+      taskIds: ids,
+      completedTaskIds: done,
+      completed_at: complete ? week : null,
+      period_closed_at: closed ? week : null,
+      status: complete ? "achieved" : closed ? "missed" : "in_progress",
+    });
+    expect(screen.queryByText(suggestion) !== null).toBe(suggest);
+    if (!ids.length) {
+      expect(screen.getByText("No tasks")).toBeVisible();
+      expect(screen.queryByRole("progressbar")).toBeNull();
+    }
+    if (complete) {
+      expect(screen.getByText("Achieved")).toBeVisible();
+      expect(screen.queryByRole("button", { name: "Mark achieved" })).toBeNull();
+    } else {
+      expect(button(closed ? "Mark achieved late" : "Mark achieved")).toBeEnabled();
+    }
+  },
+);
+
+it("keeps historical task names and earlier periods available without offering edits to a reader", () => {
+  show(
+    { period_closed_at: week, continued_from_goal_id: "old", taskIds: ["done", "deleted"] },
+    false,
+    false,
+  );
+  expect(screen.getByText("Collect signatures")).toBeVisible();
+  expect(screen.getByText("Task in the saved review")).toBeVisible();
+  expect(screen.getAllByRole("button").map((el) => el.textContent)).toEqual(["Previous period"]);
+  expect(screen.queryByRole("textbox")).toBeNull();
+});
+
+it("rejects a whitespace-only title and sends trimmed live goal fields without changing the note", async () => {
+  const calls = backend();
+  show();
+  expect(screen.getByText("Two approvals")).toBeVisible();
+  fireEvent.click(button("Edit goal"));
+  expect(screen.queryByRole("button", { name: "Mark achieved" })).toBeNull();
+  const title = screen.getByRole("textbox", { name: "Goal title" });
+  fireEvent.change(title, { target: { value: "  " } });
+  fireEvent.click(button("Save"));
+  expect(title).toHaveValue("  ");
+  expect(calls).toEqual([]);
+  fireEvent.change(title, { target: { value: "  New budget " } });
+  fireEvent.change(screen.getByRole("textbox", { name: "Success criterion" }), {
+    target: { value: " Sign off " },
+  });
+  fireEvent.click(button("Save"));
+  await screen.findByRole("button", { name: "Edit goal" });
+  expect(calls.map(({ fields }) => fields)).toEqual([
+    {
+      ...scope,
+      p_patch: { title: "New budget", success_criterion: "Sign off", outcome_note: "First draft" },
+    },
+  ]);
+});
+
+it.each([
+  [false, "Mark achieved", "achieve"],
+  [false, "Close without carrying over", "close"],
+  [true, "Close without carrying over", "close"],
+  [true, "Achieve and close", "achieve_and_close"],
+] as const)(
+  "sends the outcome note and advances only in review mode (%s, %s)",
+  async (reviewing, label, action) => {
+    const calls = backend();
+    show({ continued_from_goal_id: "old" }, reviewing);
+    if (reviewing) {
+      const field = screen.getByRole("textbox", { name: "Outcome note" });
+      expect(field).toHaveValue("First draft");
+      fireEvent.change(field, { target: { value: "Ready" } });
+      expect(screen.queryByRole("button", { name: "Edit goal" })).toBeNull();
+      expect(screen.queryByRole("button", { name: "Mark achieved" })).toBeNull();
+      expect(screen.queryByRole("button", { name: "Previous period" })).toBeNull();
+    }
+    await act(async () => {
+      fireEvent.click(button(label));
+    });
+    if (reviewing) expect(await screen.findByRole("status")).toHaveTextContent("Review complete");
+    else expect(screen.queryByRole("status")).toBeNull();
+    expect(calls).toEqual([
+      {
+        name: "time_apply_goal_action",
+        fields: { ...scope, p_action: action, ...(reviewing ? { p_note: "Ready" } : {}) },
+      },
+    ]);
+  },
+);
+
+it("distinguishes direction-only selection from locked or canceled bindings", async () => {
+  const calls = backend();
+  show({
+    directionBindings: [...goal.directionBindings, { direction_id: "outside", mode: "include" }],
+  });
+  fireEvent.click(screen.getByText("Choose tasks and directions"));
+  const invoice = checked("Invoices");
+  expect(invoice.closest("li")).toHaveStyle({ paddingInlineStart: "10px" });
+  expect(invoice.parentElement?.querySelector("svg")).toHaveAttribute("aria-hidden", "true");
+  expect(checked("Prepare draft").parentElement?.querySelector("svg")).toBeNull();
+  expect(button("Remove exclusion · Former direction")).toHaveAttribute(
+    "title",
+    "Remove exclusion",
+  );
+  expect(button("Clear binding · Train staff")).toHaveAttribute("title", "Clear binding");
+  expect(button("Clear binding")).toBeDisabled();
+  fireEvent.click(checked("Other projectInclude"));
+  expect(button("Include")).toBeDisabled();
+  expect(button("Exclude")).toBeDisabled();
+  expect(button("Clear binding")).toBeEnabled();
+  fireEvent.click(checked("Schedule reviewExcluded"));
+  expect(button("Include")).toBeDisabled();
+  expect(button("Exclude")).toBeEnabled();
+  fireEvent.click(checked("Schedule reviewExcluded"));
+  expect(checked("Other projectInclude")).toBeChecked();
+  fireEvent.click(invoice);
+  expect(button("Include")).toBeEnabled();
+  fireEvent.click(button("Include"));
+  await waitFor(() => expect(invoice).not.toBeChecked());
+  expect(calls.map(({ fields }) => fields)).toEqual([
+    { ...scope, p_action: "include", p_task_ids: [], p_direction_ids: ["child"] },
+  ]);
+});

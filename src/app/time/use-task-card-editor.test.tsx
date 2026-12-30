@@ -21,7 +21,7 @@ const placement = {
   delegate_member_id: "",
 };
 
-function setup() {
+function setup(overrides: Partial<Parameters<typeof useTaskCardEditor>[0]> = {}) {
   const save = vi.fn<(action: TimeTaskAction) => Promise<boolean>>().mockResolvedValue(true);
   const props: Parameters<typeof useTaskCardEditor>[0] = {
     detail,
@@ -31,6 +31,8 @@ function setup() {
     resetError: vi.fn(),
     canSave: true,
     canFlush: true,
+    descriptionDrafts: new Map(),
+    ...overrides,
   };
   return { ...renderHook(useTaskCardEditor, { initialProps: props }), props, save };
 }
@@ -181,5 +183,221 @@ describe("task card editor", () => {
 
     expect(save).not.toHaveBeenCalled();
     expect(result.current.editor?.fields.description).toBe("Local draft");
+  });
+});
+
+describe("retained task descriptions", () => {
+  const submitted = (revision: number, description: string | null) => ({
+    type: "update",
+    id: detail.id,
+    revision,
+    patch: { description },
+  });
+  const flushTimers = () =>
+    act(async () => {
+      await vi.advanceTimersByTimeAsync(750);
+    });
+
+  it("holds a rejected edit across a remount until its owner chooses to retry", async () => {
+    const first = setup();
+    const drafts = first.props.descriptionDrafts!;
+    first.save.mockResolvedValueOnce(false);
+    act(() => first.result.current.start());
+    act(() => first.result.current.changeField("description", "Local budget"));
+    await flushTimers();
+    expect(drafts.get(detail.id)).toMatchObject({
+      paused: true,
+      revision: 7,
+      description: "",
+      value: "Local budget",
+    });
+    const oldOwner = drafts.get(detail.id)?.owner;
+    first.unmount();
+    const next = setup({ descriptionDrafts: drafts });
+    act(() => next.result.current.start());
+    expect(drafts.get(detail.id)?.owner).not.toBe(oldOwner);
+    expect(next.result.current.editor?.paused).toBe(true);
+    expect(next.result.current.editor?.fields.description).toBe("Local budget");
+    act(() => next.result.current.flush());
+    await flushTimers();
+    expect(next.save).not.toHaveBeenCalled();
+    await act(async () => {
+      expect(await next.result.current.submit()).toBe(true);
+    });
+    expect(next.save).toHaveBeenCalledExactlyOnceWith(submitted(7, "Local budget"));
+    expect(next.result.current.editor).toBeUndefined();
+    expect(drafts.size).toBe(0);
+  });
+
+  it("restores manual edits on rebase and pauses them until the user accepts the new baseline", async () => {
+    const { result, rerender, props, save } = setup();
+    act(() => result.current.rebase());
+    expect(result.current.editor).toBeUndefined();
+    act(() => result.current.start());
+    act(() => result.current.changeField("description", "Keep mine"));
+    act(() =>
+      result.current.changePlacement({
+        team_id: "other",
+        direction_id: "",
+        delegate_member_id: "new",
+      }),
+    );
+    rerender({ ...props, latestRevision: 8 });
+    act(() => result.current.rebase());
+    act(() => result.current.flush());
+    await flushTimers();
+    expect(result.current.stale).toBe(true);
+    expect(result.current.editor?.paused).toBe(false);
+    expect(save).not.toHaveBeenCalled();
+
+    const latest = { ...detail, revision: 8, description: "Updated remotely" };
+    const elsewhere = {
+      team_id: "their-team",
+      project_id: "new-project",
+      direction_id: "new-direction",
+      delegate_member_id: "peer",
+    };
+    rerender({ ...props, latestRevision: 8, detail: latest, placement: elsewhere });
+    act(() => result.current.rebase());
+    expect(result.current.editor).toMatchObject({
+      baseline: latest,
+      baselinePlacement: elsewhere,
+      paused: true,
+      placement: {
+        team_id: "other",
+        project_id: "new-project",
+        direction_id: "",
+        delegate_member_id: "new",
+      },
+      fields: { description: "Keep mine" },
+    });
+    expect(props.descriptionDrafts?.get(detail.id)).toMatchObject({
+      revision: 8,
+      description: "Updated remotely",
+      value: "Keep mine",
+      paused: true,
+    });
+    act(() => result.current.flush());
+    await flushTimers();
+    expect(save).not.toHaveBeenCalled();
+    await act(async () => {
+      expect(await result.current.submit()).toBe(true);
+    });
+    expect(save).toHaveBeenCalledExactlyOnceWith({
+      type: "update",
+      id: detail.id,
+      revision: 8,
+      patch: {
+        description: "Keep mine",
+        team_id: "other",
+        direction_id: null,
+        delegate_member_id: "new",
+      },
+    });
+    expect(result.current.stale).toBe(false);
+  });
+
+  it.each([
+    { canSave: true, canFlush: false },
+    { canSave: false, canFlush: true },
+  ])(
+    "prevents a draft flush when only one write condition is met ($canSave, $canFlush)",
+    async ({ canSave, canFlush }) => {
+      const { result, save } = setup({ canSave, canFlush });
+      act(() => result.current.start());
+      act(() => result.current.changeField("description", "Draft"));
+      await act(async () => result.current.flush());
+      expect(result.current.hasRetainedDraft).toBe(true);
+      expect(save).not.toHaveBeenCalled();
+      if (!canSave) {
+        await act(async () => {
+          expect(await result.current.submit()).toBe(false);
+        });
+        expect(result.current.editor?.fields.description).toBe("Draft");
+        await flushTimers();
+        expect(save).not.toHaveBeenCalled();
+      }
+      act(() => result.current.cancel());
+      expect(result.current.editor).toBeUndefined();
+      expect(result.current.hasRetainedDraft).toBe(false);
+    },
+  );
+
+  it("retains a newer edit when a clear finishes and sends null only for an empty value", async () => {
+    const { result, save, props } = setup({ detail: { ...detail, description: "Original" } });
+    const pending = Promise.withResolvers<boolean>();
+    save.mockReturnValueOnce(pending.promise);
+    act(() => result.current.start());
+    act(() => result.current.changeField("description", ""));
+    expect(result.current.dirtyDescription).toBe(true);
+    act(() => result.current.flush());
+    expect(save).toHaveBeenCalledExactlyOnceWith(submitted(7, null));
+    act(() => result.current.changeField("description", "Original"));
+    act(() => result.current.rebase());
+    await act(async () => {
+      expect(await result.current.submit()).toBe(false);
+    });
+    expect(result.current.saving).toBe("description");
+    expect(result.current.editor?.paused).toBe(false);
+    expect(props.descriptionDrafts?.get(detail.id)).toMatchObject({
+      value: "Original",
+      revision: 7,
+    });
+    await act(async () => pending.resolve(true));
+    expect(props.descriptionDrafts?.get(detail.id)).toMatchObject({
+      description: "",
+      value: "Original",
+      revision: 8,
+    });
+    await flushTimers();
+    expect(save.mock.calls.flat()).toEqual([submitted(7, null), submitted(8, "Original")]);
+    expect(result.current.hasRetainedDraft).toBe(false);
+    expect(result.current.dirtyDescription).toBe(false);
+  });
+
+  it("does not erase a replacement editor's draft when a previous save resolves", async () => {
+    const { result, save, props, unmount } = setup();
+    const pending = Promise.withResolvers<boolean>();
+    save.mockReturnValueOnce(pending.promise);
+    act(() => result.current.start());
+    act(() => result.current.changeField("description", "Initial"));
+    act(() => result.current.flush());
+    unmount();
+    const next = setup({ descriptionDrafts: props.descriptionDrafts });
+    act(() => next.result.current.start());
+    act(() => next.result.current.changeField("description", "Uncommitted"));
+    const draft = props.descriptionDrafts?.get(detail.id);
+    await act(async () => pending.resolve(true));
+    expect(props.descriptionDrafts?.get(detail.id)).toEqual(draft);
+    expect(draft).toMatchObject({ value: "Uncommitted", revision: 7 });
+    expect(next.result.current.editor?.fields.description).toBe("Uncommitted");
+    act(() => next.result.current.cancel());
+    expect(props.descriptionDrafts?.size).toBe(0);
+  });
+
+  it("submits a trimmed title once and keeps the editor paused after a rejected manual save", async () => {
+    const { result, save } = setup();
+    await act(async () => {
+      expect(await result.current.submit()).toBe(false);
+    });
+    act(() => result.current.start());
+    act(() => result.current.changeField("title", "  Approved  "));
+    save.mockResolvedValueOnce(false);
+    await act(async () => {
+      expect(await result.current.submit()).toBe(false);
+    });
+    expect(result.current.editor).toMatchObject({
+      paused: true,
+      fields: { title: "  Approved  " },
+    });
+    expect(save).toHaveBeenCalledExactlyOnceWith({
+      type: "update",
+      id: detail.id,
+      revision: 7,
+      patch: { title: "Approved" },
+    });
+    expect(result.current.hasRetainedDraft).toBe(false);
+    act(() => result.current.changeField("description", "Retry"));
+    expect(result.current.editor?.paused).toBe(false);
   });
 });

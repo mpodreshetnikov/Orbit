@@ -4,11 +4,13 @@ import userEvent from "@testing-library/user-event";
 import { NextIntlClientProvider } from "next-intl";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import messages from "@/messages/en.json";
+import { TimeCatalogError } from "@/hooks/use-time-catalog";
 import { TimeTaskError, type TimeTask, type TimeTaskDetail } from "@/hooks/use-time-tasks";
 import { TimeTasks } from "./tasks";
 import type { useTimeTaskBatch } from "@/hooks/use-time-task-batch";
 import type { TaskFeatureData, TaskFeatures } from "@/hooks/use-time-task-features";
 import type { TimeWorkspace } from "@/hooks/use-time-workspace";
+import type { TimeGoalPeriod } from "@/hooks/use-time-goals";
 
 const hooks = vi.hoisted(() => ({
   useTimeTasks: vi.fn(),
@@ -16,6 +18,8 @@ const hooks = vi.hoisted(() => ({
   useTimeTaskReference: vi.fn(),
   useTimeTaskMutation: vi.fn(),
   useTimeCatalog: vi.fn(),
+  useTimeGoalPeriods: vi.fn(),
+  useTimeGoalActions: vi.fn(),
 }));
 vi.mock("@/hooks/use-time-tasks", async (load) => {
   const actual = await load<typeof import("@/hooks/use-time-tasks")>();
@@ -43,7 +47,8 @@ vi.mock("@/hooks/use-time-recurrences", async (load) => ({
 }));
 vi.mock("@/hooks/use-time-goals", async (load) => ({
   ...(await load<typeof import("@/hooks/use-time-goals")>()),
-  useTimeGoalPeriods: () => ({ data: [] }),
+  useTimeGoalPeriods: hooks.useTimeGoalPeriods,
+  useTimeGoalActions: hooks.useTimeGoalActions,
 }));
 
 const member: TimeWorkspace["me"] = {
@@ -224,6 +229,8 @@ beforeEach(() => {
   hooks.useTimeTaskReference.mockReset();
   hooks.useTimeTaskMutation.mockReset();
   hooks.useTimeCatalog.mockReset();
+  hooks.useTimeGoalPeriods.mockReset().mockReturnValue({ data: [] });
+  hooks.useTimeGoalActions.mockReset().mockReturnValue({ applyGoalAction: { isPending: false } });
 });
 
 afterEach(() => vi.useRealTimers());
@@ -1052,4 +1059,1304 @@ it("filters by active labels and stops offering workflow changes when related da
   expect(screen.queryByLabelText("Filter by label")).not.toBeInTheDocument();
   expect(screen.getByLabelText("Complete Plan garden")).toBeDisabled();
   expect(screen.getByText("Could not load labels and task relations.")).toBeVisible();
+});
+
+describe("closing a task family", () => {
+  const child = {
+    ...task,
+    id: "child",
+    number: 2,
+    title: "Plant apple tree",
+    parent_task_id: task.id,
+  };
+  const closed = {
+    ...child,
+    id: "closed-child",
+    number: 3,
+    title: "Order stakes",
+    state_id: done.id,
+    completed_at: "2027-01-02",
+  };
+  const archived = {
+    ...child,
+    id: "archived-child",
+    number: 4,
+    title: "Buy spare pots",
+    archived_at: "2027-01-02",
+  };
+  const canceled = { ...done, id: "canceled", name: "Canceled", type: "canceled" };
+  const alternateDone = { ...done, id: "verified", name: "Verified", is_type_default: false };
+  const blocker = { ...task, id: "blocker", number: 5, title: "Get planning permission" };
+
+  function showFamily(policy?: "ask" | "cascade" | "none", blocked = false) {
+    const mutate = vi.fn<TaskFeatures["mutation"]["mutateAsync"]>().mockResolvedValue(null);
+    const features: TaskFeatures = {
+      query: featureQuery({
+        labels: [],
+        assignments: [],
+        relations: blocked
+          ? [task, child].map((item) => ({
+              id: `blocks-${item.id}`,
+              task_id: blocker.id,
+              related_task_id: item.id,
+              type: "blocks" as const,
+            }))
+          : [],
+      }),
+      mutation: featureMutation(mutate),
+    };
+    const screenView = show(undefined, [task, child, closed, archived, blocker], { features });
+    const query = hooks.useTimeTasks.mock.results.at(-1)?.value;
+    hooks.useTimeTasks.mockReturnValue({
+      ...query,
+      data: {
+        ...query.data,
+        states: [todo, done, canceled, alternateDone],
+        teams: [{ ...query.data.teams[0], subtask_close_policy: policy }],
+      },
+    });
+    screenView.refresh();
+    return { ...screenView, features, mutate };
+  }
+
+  it.each([
+    ["Only the parent", "parent"],
+    ["Complete all", "all"],
+  ])("completes using the family choice %s", async (label, mode) => {
+    const { features, mutate, mutateAsync } = showFamily(undefined, true);
+    expect(screen.getByText("1/2 subtasks closed")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Complete Plan garden" }));
+    const dialog = within(screen.getByRole("dialog", { name: "Complete parent task" }));
+    expect(dialog.getByText("This task has 1 open subtask.")).toBeVisible();
+    expect(dialog.getAllByRole("listitem").map((item) => item.textContent)).toEqual([
+      "HOME-5 · Get planning permission",
+    ]);
+    expect(features.mutation.reset).toHaveBeenCalledOnce();
+    expect(mutate).not.toHaveBeenCalled();
+    await act(async () => fireEvent.click(dialog.getByRole("button", { name: label })));
+    expect(mutate).toHaveBeenCalledExactlyOnceWith({
+      type: "complete",
+      taskId: task.id,
+      revision: 1,
+      stateId: done.id,
+      mode,
+    });
+    expect(mutateAsync).not.toHaveBeenCalled();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.getByText("Task closed. It remains in All tasks.")).toBeVisible();
+    expect(screen.queryByText("Task status saved.")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Undo" })).not.toBeInTheDocument();
+  });
+
+  it("warns about a blocker on a descendant under cascade policy", async () => {
+    const { features, mutate, refresh } = showFamily("cascade", true);
+    features.query = featureQuery({
+      ...features.query.data!,
+      relations: features.query.data!.relations.filter(
+        (relation) => relation.related_task_id === child.id,
+      ),
+    });
+    refresh();
+    fireEvent.click(screen.getByRole("button", { name: "Complete Plan garden" }));
+    const dialog = within(screen.getByRole("dialog", { name: "Task is blocked" }));
+    expect(dialog.getByRole("listitem")).toHaveTextContent("Get planning permission");
+    expect(dialog.queryByText("This task has 1 open subtask.")).not.toBeInTheDocument();
+    await act(async () => fireEvent.click(dialog.getByRole("button", { name: "Continue" })));
+    expect(mutate).toHaveBeenCalledExactlyOnceWith({
+      type: "complete",
+      taskId: task.id,
+      revision: 1,
+      stateId: done.id,
+      mode: undefined,
+    });
+  });
+
+  it("cancels the family using the latest detail revision", async () => {
+    const { mutate, mutateAsync, refresh } = showFamily("ask", true);
+    hooks.useTimeTaskDetail.mockReturnValue({ data: { ...detail, revision: 9 } });
+    refresh();
+    fireEvent.click(screen.getByText(task.title, { exact: true }));
+    fireEvent.change(within(screen.getByRole("dialog")).getByLabelText("Status"), {
+      target: { value: canceled.id },
+    });
+    const dialog = within(screen.getByRole("dialog", { name: "Cancel parent task" }));
+    expect(dialog.getByText("This task has 1 open subtask.")).toBeVisible();
+    expect(dialog.queryByText(/Get planning permission/)).not.toBeInTheDocument();
+    await act(async () =>
+      fireEvent.click(dialog.getByRole("button", { name: "Cancel all tasks" })),
+    );
+    expect(mutate).toHaveBeenCalledExactlyOnceWith({
+      type: "complete",
+      taskId: task.id,
+      revision: 9,
+      stateId: canceled.id,
+      mode: "all",
+    });
+    expect(mutateAsync).not.toHaveBeenCalled();
+  });
+
+  it("saves a move between completed statuses as a normal task update", async () => {
+    const { mutate, mutateAsync, refresh } = showFamily("ask", true);
+    hooks.useTimeTaskDetail.mockReturnValue({
+      data: { ...detail, revision: 9, state_id: done.id },
+    });
+    refresh();
+    fireEvent.click(screen.getByText(task.title, { exact: true }));
+    const status = within(screen.getByRole("dialog")).getByLabelText("Status");
+    expect(status).toHaveValue(done.id);
+    await act(async () => fireEvent.change(status, { target: { value: alternateDone.id } }));
+    expect(mutateAsync).toHaveBeenCalledExactlyOnceWith({
+      type: "update",
+      id: task.id,
+      revision: 9,
+      patch: { state_id: alternateDone.id },
+    });
+    expect(mutate).not.toHaveBeenCalled();
+    expect(screen.queryByRole("dialog", { name: "Complete parent task" })).not.toBeInTheDocument();
+  });
+
+  it("asks the user after the server requires a family decision", async () => {
+    const { mutate } = showFamily("none");
+    mutate.mockRejectedValueOnce(new TimeTaskError("PT422"));
+    fireEvent.click(screen.getByRole("button", { name: "Complete Plan garden" }));
+    const dialog = within(await screen.findByRole("dialog", { name: "Complete parent task" }));
+    expect(dialog.getByText("This task has 1 open subtask.")).toBeVisible();
+    expect(mutate).toHaveBeenNthCalledWith(1, {
+      type: "complete",
+      taskId: task.id,
+      revision: 1,
+      stateId: done.id,
+      mode: undefined,
+    });
+    await act(async () => fireEvent.click(dialog.getByRole("button", { name: "Only the parent" })));
+    expect(mutate).toHaveBeenNthCalledWith(2, {
+      type: "complete",
+      taskId: task.id,
+      revision: 1,
+      stateId: done.id,
+      mode: "parent",
+    });
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+});
+
+it("offers only eligible parents and sends the selected parent with the row revision", async () => {
+  const parent = { ...task, id: "parent", number: 2, title: "Current parent" };
+  const source = { ...task, parent_task_id: parent.id, revision: 6 };
+  const descendant = {
+    ...task,
+    id: "descendant",
+    number: 3,
+    title: "Existing child",
+    parent_task_id: source.id,
+  };
+  const target = { ...task, id: "target", number: 4, title: "Eligible parent" };
+  const tooDeep = {
+    ...task,
+    id: "too-deep",
+    number: 5,
+    title: "Too deep",
+    parent_task_id: target.id,
+  };
+  const obsolete = {
+    ...task,
+    id: "obsolete",
+    number: 6,
+    title: "Archived candidate",
+    archived_at: "2027-01-03",
+  };
+  const closedPlacement = {
+    ...task,
+    id: "closed-placement",
+    number: 7,
+    title: "Closed direction",
+    direction_id: "closed-direction",
+  };
+  const rows = [parent, source, descendant, target, tooDeep, obsolete, closedPlacement];
+  const { refresh, mutateAsync } = show(undefined, rows, {
+    features: {
+      query: featureQuery({ labels: [], assignments: [], relations: [] }),
+      mutation: featureMutation(),
+    },
+  });
+  const query = taskSnapshot(rows);
+  hooks.useTimeTasks.mockReturnValue({
+    ...query,
+    data: {
+      ...query.data,
+      teams: [{ ...query.data.teams[0], subtask_max_depth: 2 }],
+    },
+  });
+  const catalog = hooks.useTimeCatalog.mock.results.at(-1)?.value;
+  hooks.useTimeCatalog.mockReturnValue({
+    ...catalog,
+    data: {
+      ...catalog.data,
+      directions: [
+        ...catalog.data.directions,
+        {
+          ...catalog.data.directions[0],
+          id: closedPlacement.direction_id,
+          closed_at: "2027-01-02",
+        },
+      ],
+    },
+  });
+  refresh();
+  fireEvent.keyDown(screen.getByRole("button", { name: "Actions for Plan garden" }), {
+    key: "Enter",
+  });
+  fireEvent.click(screen.getByRole("menuitem", { name: "Make a subtask…" }));
+  const picker = within(screen.getByRole("dialog", { name: "Make a subtask…" }));
+  expect(picker.getAllByRole("listitem").map((option) => option.textContent)).toEqual([
+    "HOME-4Eligible parentHome · Orchard · Garden",
+  ]);
+  const confirm = picker.getByRole("button", { name: "Set parent" });
+  expect(confirm).toBeDisabled();
+  fireEvent.click(picker.getByRole("button", { name: /HOME-4.*Eligible parent/ }));
+  await act(async () => fireEvent.click(confirm));
+  expect(mutateAsync).toHaveBeenNthCalledWith(1, {
+    type: "update",
+    id: source.id,
+    revision: 6,
+    patch: { parent_task_id: target.id },
+  });
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+
+  fireEvent.keyDown(screen.getByRole("button", { name: "Actions for Plan garden" }), {
+    key: "Enter",
+  });
+  await act(async () => fireEvent.click(screen.getByRole("menuitem", { name: "Make top-level" })));
+  expect(mutateAsync).toHaveBeenNthCalledWith(2, {
+    type: "update",
+    id: source.id,
+    revision: 6,
+    patch: { parent_task_id: null },
+  });
+});
+
+it("assigns labels and links tasks with detail revisions, then makes both read-only offline", async () => {
+  const other = { ...task, id: "other", number: 2, title: "Check seed stock", revision: 3 };
+  const existing = {
+    id: "existing",
+    name: "Spring work",
+    team_id: null,
+    archived_at: null,
+    is_group: false,
+    parent_label_id: null,
+    color: "blue",
+    revision: 1,
+  };
+  const available = { ...existing, id: "available", name: "Team work", team_id: task.team_id };
+  const mutate = vi.fn<TaskFeatures["mutation"]["mutateAsync"]>().mockResolvedValue(null);
+  const { refresh, mutateAsync } = show(undefined, [task, other], {
+    features: {
+      query: featureQuery({
+        labels: [existing, available],
+        assignments: [
+          { task_id: task.id, label_id: existing.id },
+          { task_id: task.id, label_id: existing.id },
+          { task_id: task.id, label_id: "missing" },
+        ],
+        relations: [],
+      }),
+      mutation: featureMutation(mutate),
+    },
+  });
+  const latestDetail = { ...detail, revision: 8 };
+  hooks.useTimeTaskDetail.mockImplementation((_workspace, id) => ({
+    data: id === other.id ? { ...latestDetail, id: other.id, title: other.title } : latestDetail,
+  }));
+  refresh();
+  fireEvent.click(screen.getByText(task.title, { exact: true }));
+  const card = within(screen.getByRole("dialog"));
+  expect(card.getAllByRole("button", { name: "Remove label Spring work" })).toHaveLength(1);
+  const assign = card.getByLabelText("Assign label");
+  expect(within(assign).getByRole("option", { name: "Team work · Home" })).toBeVisible();
+  await act(async () => fireEvent.change(assign, { target: { value: available.id } }));
+  await act(async () =>
+    fireEvent.click(card.getByRole("button", { name: "Remove label Spring work" })),
+  );
+  expect(mutate).toHaveBeenNthCalledWith(1, {
+    type: "setLabel",
+    taskId: task.id,
+    revision: 8,
+    labelId: available.id,
+    assigned: true,
+  });
+  expect(mutate).toHaveBeenNthCalledWith(2, {
+    type: "setLabel",
+    taskId: task.id,
+    revision: 8,
+    labelId: existing.id,
+    assigned: false,
+  });
+
+  fireEvent.click(card.getByRole("button", { name: "Add relation" }));
+  const link = within(screen.getByRole("dialog", { name: "Add relation" }));
+  expect(link.queryByRole("button", { name: /Plan garden/ })).not.toBeInTheDocument();
+  fireEvent.click(
+    link.getByRole("button", { name: /HOME-2.*Check seed stock.*Home · Orchard · Garden/ }),
+  );
+  await act(async () => fireEvent.click(link.getByRole("button", { name: "Link" })));
+  expect(mutate).toHaveBeenNthCalledWith(3, {
+    type: "addRelation",
+    taskId: task.id,
+    revision: 8,
+    relatedId: other.id,
+    relation: "related",
+  });
+  expect(screen.queryByRole("dialog", { name: "Add relation" })).not.toBeInTheDocument();
+  const network = vi.spyOn(window.navigator, "onLine", "get").mockReturnValue(false);
+  try {
+    act(() => window.dispatchEvent(new Event("offline")));
+    expect(card.queryByLabelText("Assign label")).not.toBeInTheDocument();
+    expect(
+      card.queryByRole("button", { name: "Remove label Spring work" }),
+    ).not.toBeInTheDocument();
+    expect(card.getByRole("button", { name: "Add relation" })).toBeDisabled();
+    expect(mutate).toHaveBeenCalledTimes(3);
+    expect(mutateAsync).not.toHaveBeenCalled();
+  } finally {
+    network.mockRestore();
+    act(() => window.dispatchEvent(new Event("online")));
+  }
+});
+
+it.each([
+  ["owner", "team_admin", ["Workspace", "Home", "Work"]],
+  ["member", "team_admin", ["Home"]],
+  ["member", "member", []],
+] as const)("limits label management scopes for %s / %s", (role, teamRole, expected) => {
+  const agent = { ...member, id: "agent", kind: "agent" as const };
+  const features: TaskFeatures = {
+    query: featureQuery({ labels: [], assignments: [], relations: [] }),
+    mutation: featureMutation(),
+  };
+  show(undefined, [task], {
+    features,
+    initialWorkspace: {
+      ...workspace,
+      me: { ...member, role },
+      members: [...workspace.members, agent],
+      teams: [
+        ...workspace.teams,
+        { ...workspace.teams[0], id: "work", name: "Work" },
+        { ...workspace.teams[0], id: "archived", name: "Former team", archived_at: "2027-01-03" },
+        { ...workspace.teams[0], id: "external", name: "Another team" },
+      ],
+      links: [
+        { ...workspace.links[0], team_role: teamRole },
+        { ...workspace.links[0], team_id: "work", team_role: "member" },
+        { ...workspace.links[0], team_id: "work", member_id: agent.id },
+        { ...workspace.links[0], team_id: "archived" },
+      ],
+    },
+  });
+  const button = screen.queryByRole("button", { name: "Manage labels" });
+  if (!expected.length) {
+    expect(button).not.toBeInTheDocument();
+    return;
+  }
+  expect(button).toBeEnabled();
+  fireEvent.click(button!);
+  expect(features.mutation.reset).toHaveBeenCalledOnce();
+  const dialog = within(screen.getByRole("dialog", { name: "Labels" }));
+  expect(
+    within(dialog.getByLabelText("Label scope"))
+      .getAllByRole("option")
+      .map((option) => option.textContent),
+  ).toEqual(expected);
+});
+
+it("resets dependent filters and hands off deleted tasks without changing the current view", () => {
+  const otherState = { ...todo, id: "work-todo", name: "Work queue", team_id: "work" };
+  const other = {
+    ...task,
+    id: "other",
+    title: "Send report",
+    team_id: "work",
+    state_id: otherState.id,
+    project_id: null,
+    direction_id: null,
+  };
+  const rows = [task, other];
+  const onOpenTrash = vi.fn();
+  const { refresh } = show(undefined, rows, {
+    onOpenTrash,
+    initialWorkspace: {
+      ...workspace,
+      teams: [...workspace.teams, { ...workspace.teams[0], id: "work", key: "WORK", name: "Work" }],
+      links: [...workspace.links, { ...workspace.links[0], team_id: "work" }],
+    },
+  });
+  taskSnapshot(rows, { states: [todo, done, otherState] });
+  refresh();
+  const view = screen.getByLabelText("View");
+  expect(within(view).queryByRole("option", { name: "Blocked" })).not.toBeInTheDocument();
+  fireEvent.change(view, { target: { value: "all" } });
+  fireEvent.change(view, { target: { value: "deleted" } });
+  expect(onOpenTrash).toHaveBeenCalledOnce();
+  expect(view).toHaveValue("all");
+
+  fireEvent.click(screen.getByRole("button", { name: /More filters/ }));
+  const status = screen.getByLabelText("Filter by status");
+  expect(within(status).getByRole("option", { name: "Work queue · WORK" })).toBeVisible();
+  fireEvent.change(status, { target: { value: otherState.id } });
+  expect(screen.queryByText(task.title, { exact: true })).not.toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText("Filter by team"), { target: { value: task.team_id } });
+  expect(status).toHaveValue("");
+  expect(within(status).queryByRole("option", { name: /Work queue/ })).not.toBeInTheDocument();
+  expect(within(status).getByRole("option", { name: "Todo" })).toBeVisible();
+  expect(screen.getByText(task.title, { exact: true })).toBeVisible();
+
+  const project = screen.getByLabelText("Filter by project");
+  const direction = screen.getByLabelText("Filter by direction");
+  expect(direction).toBeDisabled();
+  fireEvent.change(project, { target: { value: task.project_id } });
+  expect(direction).toBeEnabled();
+  fireEvent.change(direction, { target: { value: task.direction_id } });
+  expect(direction).toHaveValue(task.direction_id);
+  fireEvent.click(screen.getByRole("button", { name: /Orchard.*Clear project filter/ }));
+  expect(project).toHaveValue("");
+  expect(direction).toHaveValue("");
+  expect(direction).toBeDisabled();
+  expect(screen.getByText(task.title, { exact: true })).toBeVisible();
+});
+
+it.each([
+  ["todo", false, ["todo", "done"]],
+  ["triage", false, ["todo", "done", "triage"]],
+  ["todo", true, ["todo", "done", "triage"]],
+  ["duplicate", true, ["todo", "done", "triage", "duplicate"]],
+] as const)(
+  "limits the status editor options for status %s and triage enabled %s",
+  (status, triageEnabled, expected) => {
+    const row = { ...task, state_id: status };
+    const { refresh } = show(undefined, [row]);
+    const query = taskSnapshot([row], {
+      states: [
+        todo,
+        done,
+        { ...todo, id: "triage", name: "Triage", type: "triage" },
+        { ...done, id: "duplicate", name: "Duplicate", is_duplicate_state: true } as typeof done,
+        { ...todo, id: "work-todo", name: "Work queue", team_id: "work" },
+      ],
+    });
+    hooks.useTimeTasks.mockReturnValue({
+      ...query,
+      data: { ...query.data, teams: [{ ...query.data.teams[0], triage_enabled: triageEnabled }] },
+    });
+    hooks.useTimeTaskDetail.mockReturnValue({ data: { ...detail, state_id: status } });
+    refresh();
+    if (status === "triage") {
+      fireEvent.change(screen.getByLabelText("Search by title or identifier"), {
+        target: { value: "HOME-1" },
+      });
+    }
+    if (status === "duplicate") {
+      fireEvent.change(screen.getByLabelText("View"), { target: { value: "all" } });
+      expect(screen.getByRole("button", { name: "Reopen Plan garden" })).toBeDisabled();
+    }
+    fireEvent.click(screen.getByText(task.title, { exact: true }));
+    const control = within(screen.getByRole("dialog")).getByLabelText("Status");
+    expect(control).toHaveValue(status);
+    expect(
+      within(control)
+        .getAllByRole<HTMLOptionElement>("option")
+        .map(({ value }) => value),
+    ).toEqual(expected);
+    if (status === "duplicate") expect(control).toBeDisabled();
+    else expect(control).toBeEnabled();
+  },
+);
+
+it.each([
+  ["nest", 120, { parent_task_id: "target" }],
+  ["promote", 103, { parent_task_id: null }],
+  ["move", 103, null],
+  ["cross-team", 120, null],
+] as const)("resolves a pointer drop that should %s", async (scenario, y, patch) => {
+  const parent = { ...task, id: "parent", number: 2, title: "Current parent" };
+  const source = {
+    ...task,
+    revision: 7,
+    parent_task_id: scenario === "promote" ? parent.id : null,
+  };
+  const target = {
+    ...task,
+    id: "target",
+    number: 3,
+    title: "Draft irrigation plan",
+    direction_id: scenario === "move" ? "direction-2" : task.direction_id,
+    team_id: scenario === "cross-team" ? "team-2" : task.team_id,
+    state_id: scenario === "cross-team" ? "work-todo" : task.state_id,
+  };
+  const rows = [source, parent, target];
+  const applyBatch = vi.fn().mockResolvedValue({
+    group_id: "move-1",
+    results: [{ index: 0, status: "applied" }],
+  });
+  const { refresh, mutateAsync } = show(
+    { mutateAsync: applyBatch, isPending: false } as never,
+    rows,
+    {
+      features: {
+        query: featureQuery({ labels: [], assignments: [], relations: [] }),
+        mutation: featureMutation(),
+      },
+      initialWorkspace: {
+        ...workspace,
+        teams: [...workspace.teams, { ...workspace.teams[0], id: "team-2", name: "Work" }],
+        links: [...workspace.links, { ...workspace.links[0], team_id: "team-2" }],
+      },
+    },
+  );
+  taskSnapshot(rows, { states: [todo, done, { ...todo, id: "work-todo", team_id: "team-2" }] });
+  const catalog = hooks.useTimeCatalog.mock.results.at(-1)?.value;
+  hooks.useTimeCatalog.mockReturnValue({
+    ...catalog,
+    data: {
+      ...catalog.data,
+      directions: [
+        ...catalog.data.directions,
+        { ...catalog.data.directions[0], id: "direction-2", name: "Irrigation" },
+      ],
+    },
+  });
+  refresh();
+  fireEvent.click(screen.getByRole("button", { name: "Reorder tasks" }));
+  const grip = screen.getByRole("button", { name: "Drag to move Plan garden" });
+  const targetRow = screen.getByText(target.title, { exact: true }).closest("li")!;
+  vi.spyOn(targetRow, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 100, 400, 40));
+  Object.defineProperty(document, "elementFromPoint", {
+    configurable: true,
+    value: () => targetRow,
+  });
+  try {
+    const pointer = { pointerId: 7, pointerType: "mouse", button: 0, clientX: 24 };
+    fireEvent.pointerDown(grip, { ...pointer, clientY: 40 });
+    fireEvent.pointerMove(grip, { ...pointer, clientY: y });
+    if (scenario === "cross-team") expect(targetRow).not.toHaveClass("ring-primary");
+    else expect(targetRow).toHaveClass("ring-primary");
+    await act(async () => fireEvent.pointerUp(grip, { ...pointer, clientY: y }));
+    expect(targetRow).not.toHaveClass("ring-primary");
+    expect(applyBatch).not.toHaveBeenCalled();
+    if (patch) {
+      expect(mutateAsync).toHaveBeenCalledExactlyOnceWith({
+        type: "update",
+        id: source.id,
+        revision: 7,
+        patch,
+      });
+    } else {
+      expect(mutateAsync).not.toHaveBeenCalled();
+      if (scenario === "move") {
+        const dialog = within(screen.getByRole("dialog", { name: "Move to Irrigation" }));
+        await act(async () => fireEvent.click(dialog.getByRole("button", { name: "Apply" })));
+        expect(applyBatch).toHaveBeenCalledExactlyOnceWith({
+          items: [{ task_id: source.id, revision: 7 }],
+          action: { type: "move", project_id: target.project_id, direction_id: "direction-2" },
+        });
+      } else {
+        expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+      }
+    }
+  } finally {
+    Reflect.deleteProperty(document, "elementFromPoint");
+  }
+});
+
+it("waits for the catalog, retries an initial catalog error and clears tasks on revoked access", () => {
+  const { refresh } = show();
+  const catalog = hooks.useTimeCatalog();
+  const taskQuery = hooks.useTimeTasks();
+  hooks.useTimeCatalog.mockReturnValue({ ...catalog, data: undefined });
+  refresh();
+  expect(screen.getByRole("status")).toHaveTextContent("Loading");
+  expect(screen.queryByText(task.title, { exact: true })).not.toBeInTheDocument();
+
+  hooks.useTimeCatalog.mockReturnValue({ ...catalog, data: undefined, isError: true });
+  refresh();
+  expect(screen.getByRole("alert")).toHaveTextContent("Could not load tasks.");
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  expect(catalog.refetch).toHaveBeenCalledOnce();
+  expect(taskQuery.refetch).toHaveBeenCalledOnce();
+
+  hooks.useTimeCatalog.mockReturnValue(catalog);
+  refresh();
+  expect(screen.getByText(task.title, { exact: true })).toBeVisible();
+  hooks.useTimeCatalog.mockReturnValue({
+    ...catalog,
+    isError: true,
+    error: new TimeCatalogError("42501"),
+  });
+  refresh();
+  expect(screen.getByRole("alert")).toHaveTextContent("Could not load tasks.");
+  expect(screen.queryByText(task.title, { exact: true })).not.toBeInTheDocument();
+
+  const network = vi.spyOn(window.navigator, "onLine", "get").mockReturnValue(false);
+  try {
+    act(() => window.dispatchEvent(new Event("offline")));
+    expect(screen.getByRole("button", { name: "Retry" })).toBeDisabled();
+    hooks.useTimeCatalog.mockReturnValue({ ...catalog, data: undefined });
+    refresh();
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "You are offline. Changes require a connection.",
+    );
+  } finally {
+    network.mockRestore();
+    act(() => window.dispatchEvent(new Event("online")));
+  }
+});
+
+it("uses the available project team for creation and remembers the team after a successful save", async () => {
+  const secondTeam = { ...workspace.teams[0], id: "work", key: "WORK", name: "Work" };
+  const { refresh, mutateAsync } = show(undefined, [task], {
+    initialWorkspace: {
+      ...workspace,
+      teams: [...workspace.teams, secondTeam],
+      links: [...workspace.links, { ...workspace.links[0], team_id: secondTeam.id }],
+    },
+  });
+  const catalog = hooks.useTimeCatalog();
+  hooks.useTimeCatalog.mockReturnValue({
+    ...catalog,
+    data: {
+      ...catalog.data,
+      projects: [
+        ...catalog.data.projects,
+        ...[
+          { id: "closed", status: "completed", name: "Complete project" },
+          { id: "unlinked", status: "started", name: "Unlinked project" },
+          { id: "deleted", status: "started", name: "Deleted project", deleted_at: "2027-01-03" },
+        ].map((project) => ({ ...catalog.data.projects[0], ...project })),
+      ],
+      teams: [
+        { project_id: task.project_id, team_id: secondTeam.id },
+        { project_id: "closed", team_id: secondTeam.id },
+        { project_id: "deleted", team_id: secondTeam.id },
+      ],
+    },
+  });
+  refresh();
+  fireEvent.click(screen.getByRole("button", { name: /More filters/ }));
+  fireEvent.change(screen.getByLabelText("Filter by project"), {
+    target: { value: task.project_id },
+  });
+  fireEvent.change(screen.getByLabelText("Filter by direction"), {
+    target: { value: task.direction_id },
+  });
+  fireEvent.click(screen.getByRole("button", { name: "New task" }));
+  const dialog = within(screen.getByRole("dialog", { name: "New task" }));
+  expect(dialog.getByLabelText("Team")).toHaveValue(secondTeam.id);
+  const projectControl = dialog.getByLabelText("Project");
+  expect(projectControl).toHaveValue(task.project_id);
+  expect(
+    within(projectControl)
+      .getAllByRole("option")
+      .map((option) => option.textContent),
+  ).toEqual(["No project", "Orchard"]);
+  expect(dialog.getByLabelText("Direction")).toHaveValue(task.direction_id);
+  fireEvent.change(dialog.getByLabelText("Task title"), { target: { value: "Prepare seedlings" } });
+  await act(async () => fireEvent.click(dialog.getByRole("button", { name: "Create" })));
+  expect(mutateAsync).toHaveBeenCalledExactlyOnceWith({
+    type: "create",
+    teamId: secondTeam.id,
+    title: "Prepare seedlings",
+    requestId: expect.any(String),
+    fields: { project_id: task.project_id, direction_id: task.direction_id },
+  });
+  expect(screen.getByRole("status")).toHaveTextContent("Task created.");
+  fireEvent.click(screen.getByRole("button", { name: /Orchard.*Clear project filter/ }));
+  fireEvent.click(screen.getByRole("button", { name: "New task" }));
+  const next = within(screen.getByRole("dialog", { name: "New task" }));
+  expect(next.getByLabelText("Team")).toHaveValue(secondTeam.id);
+  expect(next.getByLabelText("Project")).toHaveValue("");
+  expect(next.getByLabelText("Direction")).toHaveValue("");
+});
+
+it("keeps bulk completion open after a failed save and requires an explicit family choice", async () => {
+  const child = {
+    ...task,
+    id: "child",
+    title: "Check drainage",
+    number: 2,
+    parent_task_id: task.id,
+  };
+  const blocker = { ...task, id: "blocker", title: "Wait for dry weather", number: 3 };
+  const closed = {
+    ...task,
+    id: "closed",
+    title: "Stored tools",
+    number: 4,
+    completed_at: "2027-01-03",
+    state_id: done.id,
+  };
+  const applyBatch = vi
+    .fn()
+    .mockRejectedValueOnce(new TimeTaskError("PT409"))
+    .mockResolvedValueOnce({ group_id: "family", results: [{ index: 0, status: "applied" }] });
+  show({ mutateAsync: applyBatch, isPending: false } as never, [task, child, blocker, closed], {
+    features: {
+      query: featureQuery({
+        labels: [],
+        assignments: [],
+        relations: [task, child].map(({ id }) => ({
+          id,
+          task_id: blocker.id,
+          related_task_id: id,
+          type: "blocks" as const,
+        })),
+      }),
+      mutation: featureMutation(),
+    },
+  });
+  const selected = screen.getByRole("checkbox", { name: "Select Plan garden" });
+  fireEvent.click(selected);
+  fireEvent.click(screen.getByRole("button", { name: "Bulk edit" }));
+  const dialog = within(screen.getByRole("dialog", { name: "Bulk edit" }));
+  const action = dialog.getByLabelText("Action");
+  expect(within(action).queryByRole("option", { name: "Archive" })).not.toBeInTheDocument();
+  expect(within(action).queryByRole("option", { name: "Add label" })).not.toBeInTheDocument();
+  fireEvent.change(action, { target: { value: "trash" } });
+  expect(dialog.getByLabelText("Subtasks")).toHaveDisplayValue(
+    "Move subtasks to Trash with their parent",
+  );
+  fireEvent.change(action, { target: { value: "complete" } });
+  const apply = dialog.getByRole("button", { name: "Apply" });
+  expect(apply).toBeDisabled();
+  expect(dialog.getAllByRole("listitem").map((item) => item.textContent)).toEqual([
+    "HOME-3 · Wait for dry weather",
+  ]);
+  fireEvent.change(dialog.getByLabelText("Subtasks"), { target: { value: "all" } });
+  expect(apply).toBeEnabled();
+  await act(async () => fireEvent.click(apply));
+  expect(dialog.getByRole("alert")).toHaveTextContent(
+    "This task changed. Refresh your selection and try again.",
+  );
+  expect(apply).toBeEnabled();
+  await act(async () => fireEvent.click(apply));
+  const outgoing = {
+    items: [{ task_id: task.id, revision: 1 }],
+    action: { type: "complete", mode: "all" },
+  };
+  expect(applyBatch.mock.calls).toEqual([[outgoing], [outgoing]]);
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  expect(selected).not.toBeChecked();
+  expect(screen.getByRole("status")).toHaveTextContent("1 changed · 0 unchanged · 0 failed");
+});
+
+it("retries related data and reports a stale feature write in the open task", async () => {
+  const other = { ...task, id: "target", title: "Prune apple tree", number: 2 };
+  const mutate = vi
+    .fn<TaskFeatures["mutation"]["mutateAsync"]>()
+    .mockRejectedValue(new TimeTaskError("PT409"));
+  const blank = { labels: [], assignments: [], relations: [] };
+  const refetch = vi.fn();
+  const features: TaskFeatures = {
+    query: { ...featureQuery(blank, true), refetch: refetch as TaskFeatures["query"]["refetch"] },
+    mutation: featureMutation(mutate),
+  };
+  const { refresh } = show(undefined, [task, other], { features });
+  const alert = within(screen.getByRole("alert"));
+  expect(alert.getByText("Could not load labels and task relations.")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Complete Plan garden" })).toBeDisabled();
+  fireEvent.click(alert.getByRole("button", { name: "Retry" }));
+  expect(refetch).toHaveBeenCalledOnce();
+  features.query = featureQuery(blank);
+  refresh();
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Complete Plan garden" })).toBeEnabled();
+
+  fireEvent.click(screen.getByText(task.title, { exact: true }));
+  fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Add relation" }));
+  const link = within(screen.getByRole("dialog", { name: "Add relation" }));
+  fireEvent.click(link.getByRole("button", { name: /Prune apple tree/ }));
+  await act(async () => fireEvent.click(link.getByRole("button", { name: "Link" })));
+  expect(mutate).toHaveBeenCalledOnce();
+  expect(screen.getByRole("dialog", { name: "Add relation" })).toBeVisible();
+  features.mutation = {
+    ...features.mutation,
+    isError: true,
+    error: new TimeTaskError("PT409"),
+  } as TaskFeatures["mutation"];
+  refresh();
+  expect(link.getByRole("alert")).toHaveTextContent(
+    "This task or label changed. Review the current version and try again.",
+  );
+});
+
+it("renders task row metadata and finds closures at the seven-day boundary", () => {
+  vi.setSystemTime(new Date("2027-01-08T12:00:00Z"));
+  const buyer = { ...member, id: "buyer", display_name: "Mira" };
+  const open = { ...task, due_date: "2027-01-07", assignee_member_id: buyer.id };
+  const unknown = {
+    ...task,
+    id: "unknown",
+    number: 2,
+    title: "Check gallery",
+    project_id: "missing",
+    assignee_member_id: "missing",
+    priority: 0,
+  };
+  const exact = {
+    ...task,
+    id: "exact",
+    number: 3,
+    title: "Closed on boundary",
+    state_id: done.id,
+    completed_at: "2027-01-01T12:00:00Z",
+    due_date: open.due_date,
+  };
+  const old = {
+    ...exact,
+    id: "old",
+    number: 4,
+    title: "Older closure",
+    completed_at: "2027-01-01T11:59:59Z",
+  };
+  show(undefined, [open, unknown, exact, old], {
+    initialWorkspace: { ...workspace, members: [...workspace.members, buyer] },
+  });
+  const gardenRow = within(screen.getByText(task.title, { exact: true }).closest("li")!);
+  expect(gardenRow.getByRole("button", { name: "Complete Plan garden" })).toHaveAttribute(
+    "title",
+    "Todo",
+  );
+  expect(gardenRow.getByText("Orchard")).toBeVisible();
+  expect(gardenRow.getByText("High")).toBeVisible();
+  expect(gardenRow.getByText("Mira")).toBeVisible();
+  expect(gardenRow.getByText("Jan 7, 2027")).toHaveAttribute("datetime", open.due_date);
+  expect(gardenRow.getByText("Jan 7, 2027")).toHaveClass("text-destructive");
+  const unknownRow = within(screen.getByText(unknown.title, { exact: true }).closest("li")!);
+  expect(unknownRow.getByText("Unavailable project")).toBeVisible();
+  expect(unknownRow.getByText("Unavailable member")).toBeVisible();
+  expect(unknownRow.queryByText("None", { exact: true })).not.toBeInTheDocument();
+
+  fireEvent.change(screen.getByLabelText("View"), { target: { value: "recentlyClosed" } });
+  expect(screen.queryByText(task.title, { exact: true })).not.toBeInTheDocument();
+  expect(screen.queryByText(old.title, { exact: true })).not.toBeInTheDocument();
+  const closedRow = within(screen.getByText(exact.title, { exact: true }).closest("li")!);
+  expect(closedRow.getByText("Jan 7, 2027")).not.toHaveClass("text-destructive");
+  expect(closedRow.getByRole("button", { name: "Reopen Closed on boundary" })).toHaveAttribute(
+    "title",
+    "Done",
+  );
+});
+
+it("opens and adds the detail task to a goal for the workspace week", async () => {
+  vi.setSystemTime(new Date("2027-01-04T02:00:00Z"));
+  const openGoal = vi.fn();
+  const applyGoal = vi.fn().mockResolvedValue(undefined);
+  const goal: TimeGoalPeriod = {
+    id: "goal",
+    project_id: "project-1",
+    title: "Prepare orchard",
+    week_start: "2027-01-04",
+    success_criterion: null,
+    outcome_note: null,
+    completed_at: null,
+    period_closed_at: null,
+    continued_from_goal_id: null,
+    revision: 6,
+    sort_order: 0,
+    status: "in_progress",
+    taskIds: [task.id],
+    completedTaskIds: [],
+    workSeconds: 0,
+    taskBindings: [],
+    directionBindings: [],
+  };
+  hooks.useTimeGoalPeriods.mockReturnValue({
+    data: [
+      goal,
+      { ...goal, id: "past", week_start: "2026-12-28", title: "Last week's plan", taskIds: [] },
+      {
+        ...goal,
+        id: "another-project",
+        project_id: "different",
+        title: "Another team's plan",
+        taskIds: [],
+      },
+    ],
+  });
+  hooks.useTimeGoalActions.mockReturnValue({ applyGoalAction: { mutateAsync: applyGoal } });
+  show(undefined, [task], {
+    planning: true,
+    onOpenGoal: openGoal,
+    initialWorkspace: {
+      ...workspace,
+      settings: { ...workspace.settings, time_zone: "America/Los_Angeles" },
+    },
+  });
+  fireEvent.click(screen.getByText(task.title, { exact: true }));
+  const planning = within(screen.getByRole("region", { name: "Planning" }));
+  fireEvent.click(planning.getByRole("button", { name: goal.title }));
+  expect(openGoal).toHaveBeenCalledExactlyOnceWith(goal.id, "2027-01-04", "project-1");
+  fireEvent.click(planning.getByRole("button", { name: "Add to goal" }));
+  const dialog = within(screen.getByRole("dialog", { name: "Add to goal" }));
+  const choices = dialog.getByLabelText("Weekly goal");
+  expect(
+    within(choices)
+      .getAllByRole("option")
+      .map((option) => option.textContent),
+  ).toEqual(["Choose a weekly goal", goal.title]);
+  fireEvent.change(choices, { target: { value: goal.id } });
+  await act(async () => fireEvent.click(dialog.getByRole("button", { name: "Add to goal" })));
+  expect(applyGoal).toHaveBeenCalledExactlyOnceWith({
+    goalId: goal.id,
+    revision: goal.revision,
+    action: "include",
+    taskIds: [task.id],
+  });
+  expect(screen.queryByRole("dialog", { name: "Add to goal" })).not.toBeInTheDocument();
+  fireEvent.click(planning.getByRole("button", { name: "Schedule" }));
+  const schedule = within(screen.getByRole("dialog", { name: "Add slot" }));
+  expect(schedule.getByLabelText("Date", { exact: true })).toHaveValue("2027-01-03");
+  expect(schedule.getByText("HOME-1 · Plan garden")).toBeVisible();
+});
+
+it("builds bulk-edit choices from the selected team's workflow and available entities", () => {
+  const agent = { ...member, id: "agent", display_name: "Robot", kind: "agent" as const };
+  const inactive = {
+    ...member,
+    id: "inactive",
+    display_name: "Former colleague",
+    status: "deactivated" as const,
+  };
+  const active = { ...member, id: "active", display_name: "Active colleague" };
+  const label = {
+    id: "field",
+    name: "Field work",
+    team_id: null,
+    archived_at: null,
+    is_group: false,
+    parent_label_id: null,
+    color: "blue",
+    revision: 1,
+  };
+  const group = { ...label, id: "group", name: "Work type", is_group: true };
+  const { refresh } = show({ mutateAsync: vi.fn(), isPending: false } as never, [task], {
+    initialWorkspace: {
+      ...workspace,
+      members: [...workspace.members, active, inactive, agent],
+      teams: [
+        ...workspace.teams,
+        { ...workspace.teams[0], id: "archived", name: "Closed team", archived_at: "2027-01-03" },
+      ],
+      links: [...workspace.links, { ...workspace.links[0], team_id: "archived" }],
+    },
+    features: {
+      query: featureQuery({
+        labels: [
+          label,
+          group,
+          { ...label, id: "archived-label", name: "Old label", archived_at: "2027-01-03" },
+          { ...label, id: "in-group", name: "Planting", parent_label_id: group.id },
+        ],
+        assignments: [],
+        relations: [],
+      }),
+      mutation: featureMutation(),
+    },
+  });
+  const query = hooks.useTimeTasks();
+  hooks.useTimeTasks.mockReturnValue({
+    ...query,
+    data: {
+      ...query.data,
+      states: [
+        todo,
+        done,
+        { ...todo, id: "triage", name: "Triage", type: "triage" },
+        { ...done, id: "duplicate", name: "Duplicate", is_duplicate_state: true },
+        { ...todo, id: "archived-todo", name: "Another queue", team_id: "archived" },
+      ],
+    },
+  });
+  refresh();
+  fireEvent.click(screen.getByRole("checkbox", { name: "Select Plan garden" }));
+  fireEvent.click(screen.getByRole("button", { name: "Bulk edit" }));
+  const dialog = within(screen.getByRole("dialog", { name: "Bulk edit" }));
+  const action = dialog.getByLabelText("Action");
+  const choices = [
+    { type: "state", name: "Status", options: ["Choose a value", "HOME · Todo", "HOME · Done"] },
+    {
+      type: "assignee",
+      name: "Assignee",
+      options: ["Choose a value", "Unassigned", "Ana", "Active colleague"],
+    },
+    { type: "team", name: "Team", options: ["Choose a value", "Home"] },
+    { type: "project", name: "Project", options: ["Choose a value", "No project", "Orchard"] },
+    {
+      type: "direction",
+      name: "Direction",
+      options: ["Choose a value", "No direction", "Orchard · Garden"],
+    },
+    {
+      type: "addLabel",
+      name: "Label",
+      options: ["Choose a value", "Field work · Workspace", "Planting · Workspace"],
+    },
+  ];
+  for (const { type, name, options } of choices) {
+    fireEvent.change(action, { target: { value: type } });
+    expect(
+      within(dialog.getByLabelText(name))
+        .getAllByRole("option")
+        .map((option) => option.textContent),
+    ).toEqual(options);
+  }
+  fireEvent.click(dialog.getByRole("button", { name: "Cancel" }));
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  expect(screen.getByRole("checkbox", { name: "Select Plan garden" })).toBeChecked();
+});
+
+it("keeps schedule actions disabled when a task has already been closed by the server", () => {
+  const completed = {
+    ...task,
+    id: "complete",
+    title: "Cut stakes",
+    number: 2,
+    completed_at: "2027-01-03",
+  };
+  const canceled = {
+    ...task,
+    id: "canceled",
+    title: "Collect old pots",
+    number: 3,
+    canceled_at: "2027-01-03",
+  };
+  show(undefined, [completed, canceled], { planning: true });
+  for (const closed of [completed, canceled]) {
+    expect(screen.getByText(closed.title, { exact: true })).toBeVisible();
+    expect(
+      screen.queryByRole("button", { name: `Actions for ${closed.title}` }),
+    ).not.toBeInTheDocument();
+  }
+});
+
+it.each([
+  [task.project_id, task.direction_id, ["Schedule", "Repeat…", "Add to goal"]],
+  [null, null, ["Schedule", "Repeat…"]],
+] as const)(
+  "shows the applicable plan actions for project %s",
+  (project_id, direction_id, expected) => {
+    show(undefined, [{ ...task, project_id, direction_id }], { planning: true });
+    fireEvent.keyDown(screen.getByRole("button", { name: "Actions for Plan garden" }), {
+      key: "Enter",
+    });
+    expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual(expected);
+  },
+);
+
+it.each(["task", "feature", "batch"] as const)(
+  "disables editing and reordering while the %s request is pending",
+  (pending) => {
+    const features: TaskFeatures = {
+      query: featureQuery({ labels: [], assignments: [], relations: [] }),
+      mutation: {
+        ...featureMutation(),
+        isPending: pending === "feature",
+      } as TaskFeatures["mutation"],
+    };
+    const { refresh, mutateAsync } = show(
+      { mutateAsync: vi.fn(), isPending: pending === "batch" } as never,
+      [task],
+      { features },
+    );
+    const taskMutation = hooks.useTimeTaskMutation();
+    hooks.useTimeTaskMutation.mockReturnValue({ ...taskMutation, isPending: pending === "task" });
+    refresh();
+    expect(screen.getByRole("button", { name: "New task" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Manage labels" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Complete Plan garden" })).toBeDisabled();
+    expect(screen.getByRole("checkbox", { name: "Select Plan garden" })).toBeDisabled();
+    expect(
+      screen.queryByRole("button", { name: "Drag to move Plan garden", hidden: true }),
+    ).not.toBeInTheDocument();
+    expect(mutateAsync).not.toHaveBeenCalled();
+  },
+);
+
+it("warns before starting a blocked task, ignoring archived, unrelated and missing tasks", async () => {
+  const started = { ...todo, id: "started", name: "Working", type: "started" };
+  const blocker = { ...task, id: "blocker", number: 2, title: "Check soil pH" };
+  const archived = {
+    ...task,
+    id: "archived",
+    number: 3,
+    title: "Inspect old bags",
+    archived_at: "2027-01-03",
+  };
+  const related = { ...task, id: "related", number: 4, title: "Measure garden beds" };
+  const rows = [task, blocker, archived, related];
+  const features: TaskFeatures = {
+    query: featureQuery({
+      labels: [],
+      assignments: [],
+      relations: [
+        { id: "valid-blocker", task_id: blocker.id, related_task_id: task.id, type: "blocks" },
+        { id: "archived-blocker", task_id: archived.id, related_task_id: task.id, type: "blocks" },
+        { id: "related-relation", task_id: related.id, related_task_id: task.id, type: "related" },
+        { id: "missing-blocker", task_id: "missing", related_task_id: task.id, type: "blocks" },
+      ],
+    }),
+    mutation: featureMutation(),
+  };
+  const { refresh, mutateAsync } = show(undefined, rows, { features });
+  taskSnapshot(rows, { states: [todo, done, started] });
+  refresh();
+  fireEvent.change(screen.getByLabelText("View"), { target: { value: "blocked" } });
+  expect(screen.queryByText(blocker.title, { exact: true })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByText(task.title, { exact: true }));
+  const detailDialog = within(screen.getByRole("dialog"));
+  const status = detailDialog.getByLabelText("Status");
+  fireEvent.change(status, { target: { value: started.id } });
+  const blocked = within(screen.getByRole("dialog", { name: "Task is blocked" }));
+  expect(blocked.getAllByRole("listitem").map((item) => item.textContent)).toEqual([
+    "HOME-2 · Check soil pH",
+  ]);
+  expect(mutateAsync).not.toHaveBeenCalled();
+  await act(async () => fireEvent.click(blocked.getByRole("button", { name: "Continue" })));
+  expect(mutateAsync).toHaveBeenCalledExactlyOnceWith({
+    type: "update",
+    id: task.id,
+    revision: task.revision,
+    patch: { state_id: started.id },
+  });
+  expect(features.mutation.mutateAsync).not.toHaveBeenCalled();
+  expect(screen.queryByRole("dialog", { name: "Task is blocked" })).not.toBeInTheDocument();
+});
+
+it("switches between phone selection and reordering without leaving an invisible sort active", () => {
+  const second = { ...task, id: "second", number: 2, title: "Check rainfall", sort_order: 2 };
+  show({ mutateAsync: vi.fn(), isPending: false } as never, [task, second]);
+  const sortBy = screen.getByLabelText("Sort by");
+  const reorder = screen.getByRole("button", { name: "Reorder tasks" });
+  fireEvent.change(sortBy, { target: { value: "due" } });
+  expect(
+    screen.queryByRole("button", { name: "Drag to move Plan garden", hidden: true }),
+  ).not.toBeInTheDocument();
+
+  fireEvent.click(screen.getByRole("button", { name: "Select tasks" }));
+  expect(screen.getByRole("button", { name: "Done selecting" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  fireEvent.click(reorder);
+  expect(sortBy).toHaveValue("order");
+  expect(screen.getByRole("button", { name: "Done reordering" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  expect(screen.getByRole("button", { name: "Drag to move Plan garden" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Select tasks" })).toHaveAttribute(
+    "aria-pressed",
+    "false",
+  );
+
+  fireEvent.click(screen.getByRole("button", { name: "Select tasks" }));
+  expect(screen.getByRole("button", { name: "Reorder tasks" })).toHaveAttribute(
+    "aria-pressed",
+    "false",
+  );
+  expect(screen.getByRole("button", { name: "Done selecting" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  expect(screen.getByRole("checkbox", { name: "Select Plan garden" })).toBeEnabled();
+});
+
+it.each([
+  ["all", "Archive", "Apply", { type: "archive" }],
+  ["archive", "Restore from archive", "Apply", { type: "unarchive" }],
+  ["active", "Move to Trash", "Move to Trash", { type: "trash", keep_children: false }],
+] as const)(
+  "offers the correct row action in the %s view",
+  async (view, action, confirm, outgoing) => {
+    const row = {
+      ...task,
+      revision: 5,
+      state_id: view !== "active" ? done.id : todo.id,
+      completed_at: view !== "active" ? "2027-01-03" : null,
+      archived_at: view === "archive" ? "2027-01-04" : null,
+    };
+    const mutate = vi.fn().mockResolvedValue({ results: [{ index: 0, status: "applied" }] });
+    show({ mutateAsync: mutate, isPending: false } as never, [row]);
+    fireEvent.change(screen.getByLabelText("View"), { target: { value: view } });
+    fireEvent.keyDown(screen.getByRole("button", { name: "Actions for Plan garden" }), {
+      key: "Enter",
+    });
+    fireEvent.click(screen.getByRole("menuitem", { name: action }));
+    const dialog = within(screen.getByRole("dialog", { name: action }));
+    expect(dialog.getByText(task.title, { exact: true })).toBeVisible();
+    expect(dialog.queryByLabelText("Action")).not.toBeInTheDocument();
+    expect(mutate).not.toHaveBeenCalled();
+    await act(async () => fireEvent.click(dialog.getByRole("button", { name: confirm })));
+    expect(mutate).toHaveBeenCalledExactlyOnceWith({
+      items: [{ task_id: task.id, revision: 5 }],
+      action: outgoing,
+    });
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  },
+);
+
+it("offers active team members and agents in their respective task editor fields", async () => {
+  const agent = { ...member, id: "agent", display_name: "Allow-listed agent", kind: "agent" };
+  const away = { ...member, id: "away", display_name: "Another team member" };
+  const inactive = {
+    ...member,
+    id: "inactive",
+    display_name: "Former team member",
+    status: "deactivated",
+  };
+  const { refresh, mutateAsync } = show(undefined, [task], {
+    initialWorkspace: {
+      ...workspace,
+      members: [...workspace.members, agent, away, inactive],
+      teams: [...workspace.teams, { ...workspace.teams[0], id: "work", key: "WORK", name: "Work" }],
+      links: [
+        ...workspace.links,
+        { ...workspace.links[0], member_id: agent.id },
+        { ...workspace.links[0], member_id: inactive.id },
+        { ...workspace.links[0], team_id: "work" },
+        { ...workspace.links[0], team_id: "work", member_id: away.id },
+      ],
+    },
+  });
+  const state = hooks.useTimeTasks();
+  hooks.useTimeTasks.mockReturnValue({
+    ...state,
+    data: {
+      ...state.data,
+      teams: [...state.data.teams, { id: "work", estimate_unit: "minutes", triage_enabled: false }],
+    },
+  });
+  refresh();
+  fireEvent.click(screen.getByText(task.title, { exact: true }));
+  const card = within(screen.getByRole("dialog"));
+  fireEvent.click(card.getByRole("button", { name: "Edit" }));
+  const assignee = card.getByLabelText("Assignee");
+  const delegate = card.getByLabelText("Agent delegate");
+  expect(
+    within(assignee)
+      .getAllByRole("option")
+      .map((option) => option.textContent),
+  ).toEqual(["Unassigned", "Ana"]);
+  expect(
+    within(delegate)
+      .getAllByRole("option")
+      .map((option) => option.textContent),
+  ).toEqual(["None", agent.display_name]);
+  fireEvent.change(assignee, { target: { value: member.id } });
+  fireEvent.change(delegate, { target: { value: agent.id } });
+  await act(async () => fireEvent.click(card.getByRole("button", { name: "Save" })));
+  expect(mutateAsync).toHaveBeenCalledExactlyOnceWith({
+    type: "update",
+    id: task.id,
+    revision: task.revision,
+    patch: { assignee_member_id: member.id, delegate_member_id: agent.id },
+  });
 });

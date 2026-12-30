@@ -65,6 +65,8 @@ it.each([
     );
     const grid = within(screen.getByRole("region", { name: view }));
     expect(grid.getByText("09:00")).toBeVisible();
+    expect(grid.queryByRole("button", { name: /Add slot/ })).not.toBeInTheDocument();
+    expect(screen.getByRole("region", { name: view })).toHaveAttribute("tabindex", "0");
     const task = grid.getByRole("button", { name: taskTitle });
     expect(task).toBeVisible();
     expect(task).toHaveAccessibleDescription("09:10–09:25");
@@ -126,6 +128,12 @@ it("labels all-day and unscheduled slots separately in the grid header", () => {
     "All day · Google Calendar · Changes need review",
   );
   expect(screen.queryByRole("img", { name: /Google Calendar/ })).not.toBeInTheDocument();
+  expect(
+    screen.getByRole("button", { name: "Read launch notes" }).closest("[draggable]"),
+  ).toHaveAttribute("draggable", "true");
+  expect(
+    screen.getByRole("button", { name: "Out of office" }).closest("[draggable]"),
+  ).toHaveAttribute("draggable", "false");
 });
 
 it("snaps a click to a quarter-hour and clamps clicks at the day boundaries", () => {
@@ -214,13 +222,19 @@ it("fits timing and location into different card heights and marks an overnight 
   expect(longTitle).toHaveStyle({ WebkitLineClamp: "3" });
   const shortCard = shortTitle.closest<HTMLElement>("[draggable]")!;
   const longCard = longTitle.closest<HTMLElement>("[draggable]")!;
-  expect(shortCard.style.width).toContain("50%");
-  expect(longCard.style.left).toContain("50%");
+  expect(shortCard.style.top).toBe(`${(550 / 1440) * 100}%`);
+  expect(shortCard.style.height).toBe(`${(20 / 1440) * 100}%`);
+  expect(shortCard.style.left).toBe("calc(0% + 2px)");
+  expect(shortCard.style.width).toBe("calc(50% - 4px)");
+  expect(longCard.style.left).toBe("calc(50% + 2px)");
   expect(longCard).toHaveClass("border-l-amber-700");
   const overnightCard = screen
     .getByText("Overnight slot", { exact: true })
     .closest<HTMLElement>("[draggable]")!;
   expect(overnightCard).toHaveClass("line-through");
+  expect(overnightCard.style.height).toBe(`${(15 / 1440) * 100}%`);
+  expect(overnightCard.style.width).toBe("calc(100% - 4px)");
+  expect(within(overnightCard).getByText("23:45–00:45 · Canceled")).toBeInTheDocument();
   expect(
     within(overnightCard).getByRole("img", { name: messages.time.planner.continues }),
   ).toBeVisible();
@@ -290,15 +304,206 @@ it("scrolls to the earliest hour and centers the selected column only when the w
     const [day, next] = within(grid).getAllByRole("heading", { level: 3 });
     expect(day).toHaveAttribute("aria-current", "date");
     expect(next).not.toHaveAttribute("aria-current");
+    expect(day.parentElement?.parentElement).toHaveClass("bg-teal-50/60");
+    expect(next.parentElement?.parentElement).not.toHaveClass("bg-teal-50/60");
     const column = next.parentElement!.parentElement!;
     const gutter = column.parentElement!.firstElementChild!;
-    Object.defineProperties(grid, { clientWidth: { value: 300 }, scrollWidth: { value: 900 } });
+    Object.defineProperties(grid, {
+      clientWidth: { value: 300 },
+      scrollWidth: { value: 300, configurable: true },
+    });
     Object.defineProperties(column, { offsetLeft: { value: 450 }, clientWidth: { value: 150 } });
     Object.defineProperty(gutter, "clientWidth", { value: 50 });
+    resize();
+    expect(grid.scrollLeft).toBe(0);
+    Object.defineProperty(grid, "scrollWidth", { value: 900 });
     resize();
     expect(grid.scrollLeft).toBe(350);
     unmount();
     expect(disconnect).toHaveBeenCalledOnce();
+  } finally {
+    offset.mockRestore();
+    vi.unstubAllGlobals();
+  }
+});
+
+it("size-matches the date header and hour body to the visible day and overlap counts", () => {
+  const fullWeek = [
+    date,
+    "2028-02-29",
+    "2028-03-01",
+    "2028-03-02",
+    "2028-03-03",
+    "2028-03-04",
+    "2028-03-05",
+  ];
+  const slots = [
+    { plan: timed, title: "Short task", editable: true },
+    { plan: imported, title: "Overlapping meeting", editable: false },
+  ];
+  function grid(days: readonly string[], overlapping: boolean) {
+    return (
+      <NextIntlClientProvider locale="en" timeZone="UTC" messages={messages}>
+        <PlanWeekGrid
+          days={[...days]}
+          selected={date}
+          today={date}
+          slots={overlapping ? slots : slots.slice(0, 1)}
+          canAdd={false}
+          pending={false}
+          onOpen={vi.fn()}
+          onAction={vi.fn()}
+          onDrop={vi.fn()}
+          onDragStart={vi.fn()}
+        />
+      </NextIntlClientProvider>
+    );
+  }
+  const { rerender } = render(grid([date], true));
+  for (const [days, overlapping, template, minimum] of [
+    [[date], true, "3.25rem minmax(0,1fr)", ""],
+    [fullWeek.slice(0, 5), false, "3.5rem" + " minmax(6.5rem,1fr)".repeat(5), "42rem"],
+    [
+      fullWeek.slice(0, 5),
+      true,
+      "3.5rem minmax(14rem,1fr)" + " minmax(6.5rem,1fr)".repeat(4),
+      "43.5rem",
+    ],
+    [fullWeek, true, "3.5rem minmax(14rem,1fr)" + " minmax(6.5rem,1fr)".repeat(6), "57rem"],
+  ] as const) {
+    rerender(grid(days, overlapping));
+    const region = screen.getByRole("region", {
+      name: days.length === 1 ? "Day calendar" : "Week calendar",
+    });
+    const [header, timeline] = Array.from(region.children) as HTMLElement[];
+    const body = timeline.firstElementChild as HTMLElement;
+    expect([header, body].map(({ style }) => [style.gridTemplateColumns, style.minWidth])).toEqual([
+      [template, minimum],
+      [template, minimum],
+    ]);
+    expect(timeline.style.minWidth).toBe(minimum);
+    expect(within(header).getAllByRole("heading", { level: 3 })).toHaveLength(days.length);
+  }
+  const hourLabels = Array.from(screen.getByRole("region").querySelectorAll("[data-hour]"));
+  expect(hourLabels.map((hour) => [hour.getAttribute("data-hour"), hour.textContent])).toEqual(
+    Array.from({ length: 24 }, (_, hour) => [String(hour), `${String(hour).padStart(2, "0")}:00`]),
+  );
+});
+
+it("renders a spanning completed calendar slot across dates and preserves its original editor date", () => {
+  const completed = {
+    ...imported,
+    time_mode: "all_day",
+    span_days: 2,
+    starts_at: null,
+    duration_minutes: null,
+    location: "Conference room",
+    completed_at: `${date}T10:00:00Z`,
+  } satisfies TimePlan;
+  const onOpen = vi.fn();
+  const onDrop = vi.fn();
+  render(
+    <NextIntlClientProvider locale="en" timeZone="UTC" messages={messages}>
+      <PlanWeekGrid
+        days={[date, "2028-02-29", "2028-03-01"]}
+        selected="2028-02-29"
+        today={date}
+        slots={[{ plan: completed, title: "Conference", editable: false, color: 4 }]}
+        canAdd={false}
+        pending={false}
+        onOpen={onOpen}
+        onAction={vi.fn()}
+        onDrop={onDrop}
+        onDragStart={vi.fn()}
+      />
+    </NextIntlClientProvider>,
+  );
+  const region = screen.getByRole("region", { name: "Week calendar" });
+  const calendar = within(region);
+  const headers = calendar
+    .getAllByRole("heading", { level: 3 })
+    .map((node) => node.parentElement!.parentElement!);
+  expect(
+    headers.map(
+      (node) => within(node).queryAllByRole("button", { name: "Conference · Done" }).length,
+    ),
+  ).toEqual([1, 1, 0]);
+  const continuation = within(headers[1]).getByRole("button", { name: "Conference · Done" });
+  const card = continuation.closest("[draggable]")!;
+  expect(card).toHaveAttribute("draggable", "false");
+  expect(card).toHaveClass("border-l-indigo-700");
+  expect(card).not.toHaveClass("line-through");
+  expect(continuation).toHaveAccessibleDescription(
+    "All day · Google Calendar · Changes need review",
+  );
+  expect(
+    within(card as HTMLElement).getByTitle(
+      "Conference · All day · Google Calendar · Changes need review · Done",
+    ),
+  ).toBeVisible();
+  fireEvent.click(continuation);
+  expect(onOpen).toHaveBeenCalledExactlyOnceWith({ date, plan: completed });
+  const foreign = { types: ["text/plain"], dropEffect: "none" };
+  expect(fireEvent.dragOver(headers[1], { dataTransfer: foreign })).toBe(true);
+  expect(foreign.dropEffect).toBe("none");
+  const orbit = { types: ["application/x-orbit-plan"], dropEffect: "none" };
+  expect(fireEvent.dragOver(headers[1], { dataTransfer: orbit })).toBe(false);
+  fireEvent.drop(headers[1], { dataTransfer: orbit });
+  expect(onDrop).toHaveBeenCalledExactlyOnceWith(expect.anything(), "2028-02-29");
+});
+
+it("keeps the calendar at the default morning hour until an earlier appointment appears", () => {
+  const offset = vi.spyOn(HTMLElement.prototype, "offsetTop", "get").mockImplementation(function (
+    this: HTMLElement,
+  ) {
+    return Number(this.dataset.hour ?? 0) * 48;
+  });
+  const observe = vi.fn();
+  vi.stubGlobal(
+    "ResizeObserver",
+    class {
+      observe = observe;
+      disconnect() {}
+    },
+  );
+  function day(appointment?: TimePlan) {
+    return (
+      <NextIntlClientProvider locale="en" timeZone="UTC" messages={messages}>
+        <PlanWeekGrid
+          days={[date]}
+          selected={date}
+          today={date}
+          slots={appointment ? [{ plan: appointment, editable: false }] : []}
+          canAdd={false}
+          pending={false}
+          onOpen={vi.fn()}
+          onAction={vi.fn()}
+          onDrop={vi.fn()}
+          onDragStart={vi.fn()}
+        />
+      </NextIntlClientProvider>
+    );
+  }
+  try {
+    const { rerender } = render(day());
+    const grid = screen.getByRole("region", { name: "Day calendar" });
+    expect(grid.scrollTop).toBe(384);
+    expect(observe).not.toHaveBeenCalled();
+    rerender(day(timed));
+    expect(grid.scrollTop).toBe(384);
+    rerender(
+      day({
+        ...timed,
+        starts_at: `${date}T07:45:00Z`,
+        duration_minutes: 45,
+        location: "Courtroom",
+      }),
+    );
+    expect(grid.scrollTop).toBe(336);
+    expect(within(grid).getByText("Task slot")).toHaveStyle({ WebkitLineClamp: "2" });
+    expect(within(grid).getByText("Courtroom")).toBeVisible();
+    expect(within(grid).getByText("07:45–08:30")).toBeInTheDocument();
+    expect(within(grid).queryByRole("button", { name: "Task slot" })).not.toBeInTheDocument();
   } finally {
     offset.mockRestore();
     vi.unstubAllGlobals();

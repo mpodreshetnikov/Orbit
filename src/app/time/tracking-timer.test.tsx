@@ -64,7 +64,7 @@ const running = {
     },
   ],
 };
-function ParticipantEditButton({ sessionId }: { sessionId: string }) {
+function ParticipantEditButton({ sessionId }: { sessionId?: string }) {
   const timer = useTrackingTimer();
   return (
     <button
@@ -121,6 +121,18 @@ afterEach(() => {
 });
 
 describe("Work timer", () => {
+  it("never edits a different participant when the target is missing", async () => {
+    vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-01-02T10:00:00Z"));
+    mock.timer.mockReturnValue({ data: running });
+    show({ children: <ParticipantEditButton /> });
+    fireEvent.click(screen.getByRole("button", { name: "Edit participant" }));
+    const dialog = within(screen.getByRole("dialog", { name: "Edit start time" }));
+    expect(dialog.getByLabelText("Date and time")).toHaveValue("2026-01-02T10:00");
+    await act(async () => fireEvent.click(dialog.getByRole("button", { name: "Save" })));
+    expect(screen.getByRole("dialog", { name: "Edit start time" })).toBeVisible();
+    expect(mock.command).not.toHaveBeenCalled();
+  });
+
   it("uses the chosen slot and an explicit backdated start", async () => {
     const user = show();
     fireEvent.keyDown(document.body, { key: " ", code: "Space" });
@@ -514,6 +526,26 @@ describe("Away intervals", () => {
     expect(mock.command).not.toHaveBeenCalled();
   });
 
+  it("releases the away listener after the running timer is unmounted", () => {
+    const subscribe = vi.spyOn(document, "addEventListener");
+    const unsubscribe = vi.spyOn(document, "removeEventListener");
+    const setVisibility = visibilityClock();
+    mock.timer.mockReturnValue({ data: running });
+    const first = render(timerTree());
+    setVisibility(0, "hide");
+    const listener = subscribe.mock.calls.find(([event]) => event === "visibilitychange")?.[1];
+    first.unmount();
+    expect(typeof listener).toBe("function");
+    expect(unsubscribe).toHaveBeenCalledWith("visibilitychange", listener);
+    setVisibility(16, "show");
+    render(timerTree());
+    setVisibility(17, "show");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    setVisibility(20, "hide");
+    setVisibility(35, "show");
+    expect(screen.getByRole("dialog", { name: "You were away" })).toBeVisible();
+  });
+
   it("clears the old away timestamp when tracking is hidden or the timer pauses", () => {
     const setVisibility = visibilityClock();
     mock.timer.mockReturnValue({ data: running });
@@ -578,7 +610,9 @@ describe("Timer sessions and header", () => {
     });
     const user = show();
     expect(screen.getByText("Review snapshot")).toBeVisible();
-    expect(screen.getByLabelText("Running · 0:10:30")).toBeVisible();
+    expect(screen.getByLabelText("Running · 0:10:30")).toHaveTextContent(
+      "Running · 0:10:30 · A-1",
+    );
     expect(
       screen.queryByRole("button", { name: /Finish (Finished|Deleted) work/ }),
     ).not.toBeInTheDocument();
@@ -701,6 +735,10 @@ describe("Timer context actions and live display", () => {
       action: { type: "pause" },
     });
     expect(screen.getByLabelText("Timer command result")).toHaveTextContent("Saved");
+    mock.command.mockRejectedValueOnce(new Error("unavailable"));
+    await pause();
+    expect(screen.getByLabelText("Timer command result")).toHaveTextContent("Unchanged");
+    expect(screen.getByRole("alert")).toHaveTextContent("Could not save the tracking change.");
   });
 
   it("ticks the timer display and preserves the original tab title after details are hidden and unmounted", () => {
@@ -722,7 +760,7 @@ describe("Timer context actions and live display", () => {
     expect(document.title).toBe("Work overview");
   });
 
-  it("rejects a nonexistent local clock time without making a command and resets it on dismissal", () => {
+  it("clears local-time validation after correction and after dismissal", async () => {
     vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-03-08T12:00:00Z"));
     mock.timer.mockReturnValue({ data: running });
     const local = {
@@ -740,9 +778,125 @@ describe("Timer context actions and live display", () => {
     fireEvent.click(dialog.getByRole("button", { name: "Save" }));
     expect(dialog.getByRole("alert")).toHaveTextContent("Enter a valid local time up to now.");
     expect(mock.command).not.toHaveBeenCalled();
+    fireEvent.change(dialog.getByLabelText("Date and time"), {
+      target: { value: "2026-03-08T03:10" },
+    });
+    mock.command.mockRejectedValueOnce(new Error("unavailable"));
+    await act(async () => fireEvent.click(dialog.getByRole("button", { name: "Save" })));
+    expect(dialog.getByRole("alert")).toHaveTextContent("Could not save the tracking change.");
+    fireEvent.change(dialog.getByLabelText("Date and time"), {
+      target: { value: "2026-03-08T02:10" },
+    });
+    fireEvent.click(dialog.getByRole("button", { name: "Save" }));
+    expect(dialog.getByText("Enter a valid local time up to now.")).toBeVisible();
     fireEvent.keyDown(document, { key: "Escape" });
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     fireEvent.click(edit);
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+});
+
+describe("Timer lifecycle boundaries", () => {
+  it("supports an unmounted provider and hides the idle timer when tracking is disabled", () => {
+    document.title = "Work overview";
+    const view = render(
+      <NextIntlClientProvider locale="en" messages={messages} timeZone="UTC">
+        <TrackingTimerHeader />
+      </NextIntlClientProvider>,
+    );
+    expect(view.container).toBeEmptyDOMElement();
+    expect(document.title).toBe("Work overview");
+    view.rerender(timerTree({ tracking: false }));
+    expect(view.container).toBeEmptyDOMElement();
+    view.rerender(timerTree());
+    expect(screen.getByRole("button", { name: "Start timer" })).toBeEnabled();
+    view.unmount();
+    expect(document.title).toBe("Work overview");
+  });
+
+  it("stops ticking while paused, restarts on resume and leaves no scheduled ticker after unmount", () => {
+    vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
+    vi.setSystemTime(new Date("2026-01-02T09:00:15Z"));
+    document.title = "Work overview";
+    const initialTimers = vi.getTimerCount();
+    mock.timer.mockReturnValue({ data: running });
+    const view = render(timerTree());
+    expect(vi.getTimerCount()).toBe(initialTimers + 1);
+    mock.timer.mockReturnValue({
+      data: {
+        ...running,
+        state: { ...running.state, status: "paused" },
+        intervals: [{ ...running.intervals[0], end_at: "2026-01-02T09:00:15Z" }],
+      },
+    });
+    view.rerender(timerTree());
+    expect(screen.getByLabelText("Paused · 0:00:15")).toBeVisible();
+    expect(vi.getTimerCount()).toBe(initialTimers);
+    expect(document.title).toBe("Work overview");
+    document.title = "Changed while paused";
+    mock.timer.mockReturnValue({ data: running });
+    view.rerender(timerTree());
+    act(() => vi.advanceTimersByTime(2000));
+    expect(screen.getByLabelText("Running · 0:00:17")).toBeVisible();
+    view.unmount();
+    expect(vi.getTimerCount()).toBe(initialTimers);
+    expect(document.title).toBe("Changed while paused");
+  });
+
+  it("keeps the active timer operable when no participant is in the refreshed snapshot", () => {
+    mock.timer.mockReturnValue({
+      data: { ...running, sessions: [], intervals: [] },
+    });
+    show();
+    expect(screen.getByText("Without a task")).toBeVisible();
+    expect(screen.getByLabelText("Running · 0:00:00")).toBeVisible();
+    expect(screen.getByRole("button", { name: "Stop" })).toBeEnabled();
+    fireEvent.keyDown(screen.getByRole("button", { name: "Timer actions" }), { key: "Enter" });
+    expect(screen.getByRole("menuitem", { name: "Pause at…" })).toBeVisible();
+    expect(screen.queryByRole("menuitem", { name: "Continue without a task" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("menuitem", { name: "Edit start time" })).not.toBeInTheDocument();
+  });
+
+  it("keeps all commands disabled while saving and hides group controls when tracking is turned off", () => {
+    mock.timer.mockReturnValue({
+      data: {
+        ...running,
+        sessions: [...running.sessions, { id: "parallel", title: null, finished_at: null }],
+        intervals: [{ ...running.intervals[0], task_identifier_snapshot: null }],
+      },
+    });
+    mock.pending.mockReturnValue(true);
+    const view = render(timerTree());
+    expect(screen.getByRole("button", { name: "Timer actions" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Pause" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Stop" })).toBeDisabled();
+    expect(screen.getByLabelText(/^Running · /).textContent).toMatch(/^Running · \d+:\d\d:\d\d$/);
+    const participants = screen.getByRole("list");
+    expect(within(participants).getByText("Review")).toBeVisible();
+    expect(within(participants).getByText("Without a task")).toBeVisible();
+    for (const button of within(participants).getAllByRole("button")) {
+      expect(button).toBeDisabled();
+    }
+    view.rerender(timerTree({ tracking: false }));
+    expect(screen.queryByRole("list")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Timer actions" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Pause" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Stop" })).toBeDisabled();
+  });
+
+  it("keeps a moment editor open when the timer snapshot drops during a refetch", () => {
+    vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-01-02T10:00:00Z"));
+    mock.timer.mockReturnValue({ data: running });
+    const tree = () => timerTree({ children: <ParticipantEditButton sessionId="s" /> });
+    const view = render(tree());
+    fireEvent.click(screen.getByRole("button", { name: "Edit participant" }));
+    const dialog = within(screen.getByRole("dialog", { name: "Edit start time" }));
+    expect(dialog.getByLabelText("Date and time")).toHaveValue("2026-01-02T09:00");
+    mock.timer.mockReturnValue({ data: undefined });
+    view.rerender(tree());
+    expect(dialog.getByLabelText("Date and time")).toHaveValue("2026-01-02T09:00");
+    fireEvent.click(dialog.getByRole("button", { name: "Save" }));
+    expect(screen.getByRole("dialog", { name: "Edit start time" })).toBeVisible();
+    expect(mock.command).not.toHaveBeenCalled();
   });
 });
