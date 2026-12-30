@@ -1811,6 +1811,26 @@ CREATE TABLE "public"."time_audit_events" (
 
 
 --
+-- Name: time_calendar_channels; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE "public"."time_calendar_channels" (
+    "channel_id" "uuid" NOT NULL,
+    "account_id" "uuid" NOT NULL,
+    "calendar_id" "uuid",
+    "resource_id" "text" NOT NULL,
+    "registered_at" timestamp with time zone NOT NULL,
+    "expires_at" timestamp with time zone NOT NULL,
+    "retired_at" timestamp with time zone,
+    "last_message_number" numeric(20,0) DEFAULT 0 NOT NULL,
+    "last_notification_at" timestamp with time zone,
+    CONSTRAINT "time_calendar_channels_check" CHECK (("isfinite"("expires_at") AND ("expires_at" > "registered_at"))),
+    CONSTRAINT "time_calendar_channels_last_message_number_check" CHECK (("last_message_number" >= (0)::numeric)),
+    CONSTRAINT "time_calendar_channels_resource_id_check" CHECK ((("char_length"("resource_id") >= 1) AND ("char_length"("resource_id") <= 1024)))
+);
+
+
+--
 -- Name: time_calendar_credentials; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -3439,6 +3459,14 @@ ALTER TABLE ONLY "public"."time_calendar_calendars"
 
 ALTER TABLE ONLY "public"."time_calendar_calendars"
     ADD CONSTRAINT "time_calendar_calendars_workspace_id_member_id_id_key" UNIQUE ("workspace_id", "member_id", "id");
+
+
+--
+-- Name: time_calendar_channels time_calendar_channels_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_calendar_channels"
+    ADD CONSTRAINT "time_calendar_channels_pkey" PRIMARY KEY ("channel_id");
 
 
 --
@@ -5381,6 +5409,20 @@ CREATE INDEX "time_calendar_accounts_due" ON "public"."time_calendar_accounts" U
 
 
 --
+-- Name: time_calendar_channels_by_account; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX "time_calendar_channels_by_account" ON "public"."time_calendar_channels" USING "btree" ("account_id", "expires_at");
+
+
+--
+-- Name: time_calendar_channels_current; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX "time_calendar_channels_current" ON "public"."time_calendar_channels" USING "btree" ("account_id", "calendar_id") NULLS NOT DISTINCT WHERE ("retired_at" IS NULL);
+
+
+--
 -- Name: time_calendar_log_recent; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -7078,6 +7120,22 @@ ALTER TABLE ONLY "public"."time_calendar_calendars"
 
 ALTER TABLE ONLY "public"."time_calendar_calendars"
     ADD CONSTRAINT "time_calendar_calendars_workspace_id_team_id_fkey" FOREIGN KEY ("workspace_id", "team_id") REFERENCES "public"."time_teams"("workspace_id", "id");
+
+
+--
+-- Name: time_calendar_channels time_calendar_channels_account_id_calendar_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_calendar_channels"
+    ADD CONSTRAINT "time_calendar_channels_account_id_calendar_id_fkey" FOREIGN KEY ("account_id", "calendar_id") REFERENCES "public"."time_calendar_calendars"("account_id", "id") ON DELETE CASCADE;
+
+
+--
+-- Name: time_calendar_channels time_calendar_channels_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_calendar_channels"
+    ADD CONSTRAINT "time_calendar_channels_account_id_fkey" FOREIGN KEY ("account_id") REFERENCES "public"."time_calendar_accounts"("id") ON DELETE CASCADE;
 
 
 --

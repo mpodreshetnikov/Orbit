@@ -221,6 +221,9 @@
       "supabase/tests/functions/time_report_exports_test.sql"
     ],
     "supabase/db/functions/time_tracking.sql": ["supabase/tests/functions/time_tracking_test.sql"],
+    "supabase/db/functions/time_calendar_watch.sql": [
+      "supabase/tests/functions/time_calendar_watch_test.sql"
+    ],
     "supabase/db/functions/time_calendar_outbox.sql": [
       "supabase/tests/functions/time_calendar_outbox_test.sql"
     ],

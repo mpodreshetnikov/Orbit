@@ -3162,6 +3162,57 @@ export type Database = {
           },
         ]
       }
+      time_calendar_channels: {
+        Row: {
+          account_id: string
+          calendar_id: string | null
+          channel_id: string
+          expires_at: string
+          last_message_number: number
+          last_notification_at: string | null
+          registered_at: string
+          resource_id: string
+          retired_at: string | null
+        }
+        Insert: {
+          account_id: string
+          calendar_id?: string | null
+          channel_id: string
+          expires_at: string
+          last_message_number?: number
+          last_notification_at?: string | null
+          registered_at: string
+          resource_id: string
+          retired_at?: string | null
+        }
+        Update: {
+          account_id?: string
+          calendar_id?: string | null
+          channel_id?: string
+          expires_at?: string
+          last_message_number?: number
+          last_notification_at?: string | null
+          registered_at?: string
+          resource_id?: string
+          retired_at?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "time_calendar_channels_account_id_calendar_id_fkey"
+            columns: ["account_id", "calendar_id"]
+            isOneToOne: false
+            referencedRelation: "time_calendar_calendars"
+            referencedColumns: ["account_id", "id"]
+          },
+          {
+            foreignKeyName: "time_calendar_channels_account_id_fkey"
+            columns: ["account_id"]
+            isOneToOne: false
+            referencedRelation: "time_calendar_accounts"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       time_calendar_credentials: {
         Row: {
           account_id: string
@@ -8002,6 +8053,14 @@ export type Database = {
         }
         Returns: Json
       }
+      time_calendar_accept_webhook: {
+        Args: {
+          p_channel_id: string
+          p_message_number: string
+          p_resource_id: string
+        }
+        Returns: boolean
+      }
       time_calendar_attach_plan: {
         Args: {
           p_calendar: Database["public"]["Tables"]["time_calendar_calendars"]["Row"]
@@ -8297,6 +8356,10 @@ export type Database = {
         }
         Returns: undefined
       }
+      time_calendar_worker_channels: {
+        Args: { p_account_id: string; p_worker_id: string }
+        Returns: Json
+      }
       time_calendar_worker_claim: {
         Args: { p_limit?: number; p_worker_id: string }
         Returns: Json
@@ -8354,6 +8417,17 @@ export type Database = {
       time_calendar_worker_series: {
         Args: { p_calendar_id: string; p_worker_id: string }
         Returns: Json
+      }
+      time_calendar_worker_set_channel: {
+        Args: {
+          p_account_id: string
+          p_calendar_id: string
+          p_channel_id: string
+          p_expires_at: string
+          p_resource_id: string
+          p_worker_id: string
+        }
+        Returns: undefined
       }
       time_calendar_worker_update_calendars: {
         Args: { p_account_id: string; p_calendars: Json; p_worker_id: string }

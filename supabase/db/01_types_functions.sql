@@ -153,6 +153,7 @@ BEGIN;
 \i functions/time_calendar_accounts.sql
 \i functions/time_calendar_sync.sql
 \i functions/time_calendar_outbox.sql
+\i functions/time_calendar_watch.sql
 
 -- Cron entry point functions
 \i functions/run_med_event_generation_for_all_users.sql
