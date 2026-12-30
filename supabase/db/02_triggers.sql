@@ -72,6 +72,7 @@ BEGIN;
 \i triggers/time_work_entries.sql
 \i triggers/time_timer.sql
 \i triggers/time_drafts.sql
+\i triggers/time_live_updates.sql
 
 -- ============================================================================
 -- Checkup triggers

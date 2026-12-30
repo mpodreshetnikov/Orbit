@@ -3691,6 +3691,38 @@ export type Database = {
           },
         ]
       }
+      time_live_updates: {
+        Row: {
+          changed_at: string
+          feature: string
+          id: string
+          scope_id: string
+          workspace_id: string
+        }
+        Insert: {
+          changed_at: string
+          feature: string
+          id?: string
+          scope_id: string
+          workspace_id: string
+        }
+        Update: {
+          changed_at?: string
+          feature?: string
+          id?: string
+          scope_id?: string
+          workspace_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "time_live_updates_workspace_id_fkey"
+            columns: ["workspace_id"]
+            isOneToOne: false
+            referencedRelation: "time_workspaces"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       time_member_settings: {
         Row: {
           closed_on_top: boolean
@@ -9379,6 +9411,10 @@ export type Database = {
       time_timer_snapshot: {
         Args: { p_actor: string; p_workspace_id: string }
         Returns: Json
+      }
+      time_touch_live_update: {
+        Args: { p_feature: string; p_scope_id: string; p_workspace_id: string }
+        Returns: undefined
       }
       time_transfer_series_plans: {
         Args: {

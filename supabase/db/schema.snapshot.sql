@@ -1827,6 +1827,20 @@ CREATE TABLE "public"."time_goal_work_snapshots" (
 
 
 --
+-- Name: time_live_updates; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE "public"."time_live_updates" (
+    "id" "uuid" DEFAULT "gen_random_uuid"() NOT NULL,
+    "workspace_id" "uuid" NOT NULL,
+    "scope_id" "uuid" NOT NULL,
+    "feature" "text" NOT NULL,
+    "changed_at" timestamp with time zone NOT NULL,
+    CONSTRAINT "time_live_updates_feature_check" CHECK (("feature" = ANY (ARRAY['timer'::"text", 'inbox'::"text", 'drafts'::"text", 'plans'::"text", 'tasks'::"text", 'goals'::"text", 'preferences'::"text"])))
+);
+
+
+--
 -- Name: time_member_settings; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -3295,6 +3309,22 @@ ALTER TABLE ONLY "public"."time_labels"
 
 ALTER TABLE ONLY "public"."time_labels"
     ADD CONSTRAINT "time_labels_workspace_id_id_key" UNIQUE ("workspace_id", "id");
+
+
+--
+-- Name: time_live_updates time_live_updates_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_live_updates"
+    ADD CONSTRAINT "time_live_updates_pkey" PRIMARY KEY ("id");
+
+
+--
+-- Name: time_live_updates time_live_updates_workspace_id_scope_id_feature_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_live_updates"
+    ADD CONSTRAINT "time_live_updates_workspace_id_scope_id_feature_key" UNIQUE ("workspace_id", "scope_id", "feature");
 
 
 --
@@ -5421,6 +5451,33 @@ CREATE INDEX "time_workspace_feed" ON "public"."time_activity" USING "btree" ("w
 -- Name: time_labels time_label_remove_assignments; Type: TRIGGER; Schema: public; Owner: -
 --
 --
+-- Name: time_drafts time_live_drafts; Type: TRIGGER; Schema: public; Owner: -
+--
+--
+-- Name: time_weekly_goals time_live_goals; Type: TRIGGER; Schema: public; Owner: -
+--
+--
+-- Name: time_notifications time_live_inbox; Type: TRIGGER; Schema: public; Owner: -
+--
+--
+-- Name: time_member_settings time_live_member_preferences; Type: TRIGGER; Schema: public; Owner: -
+--
+--
+-- Name: time_notification_prefs time_live_notification_preferences; Type: TRIGGER; Schema: public; Owner: -
+--
+--
+-- Name: time_planner_preferences time_live_planner_preferences; Type: TRIGGER; Schema: public; Owner: -
+--
+--
+-- Name: time_plans time_live_plans; Type: TRIGGER; Schema: public; Owner: -
+--
+--
+-- Name: time_tasks time_live_tasks; Type: TRIGGER; Schema: public; Owner: -
+--
+--
+-- Name: time_timer_state time_live_timer; Type: TRIGGER; Schema: public; Owner: -
+--
+--
 -- Name: time_members time_member_recheck_project_leads; Type: TRIGGER; Schema: public; Owner: -
 --
 --
@@ -6787,6 +6844,14 @@ ALTER TABLE ONLY "public"."time_labels"
 
 ALTER TABLE ONLY "public"."time_labels"
     ADD CONSTRAINT "time_labels_workspace_id_updated_by_fkey" FOREIGN KEY ("workspace_id", "updated_by") REFERENCES "public"."time_members"("workspace_id", "id");
+
+
+--
+-- Name: time_live_updates time_live_updates_workspace_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_live_updates"
+    ADD CONSTRAINT "time_live_updates_workspace_id_fkey" FOREIGN KEY ("workspace_id") REFERENCES "public"."time_workspaces"("id") ON DELETE CASCADE;
 
 
 --

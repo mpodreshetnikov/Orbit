@@ -32,15 +32,27 @@ VALUES (pg_temp.wtm('ws'),pg_temp.wtm('team'),pg_temp.wtm('owner'),'team_admin')
 INSERT INTO public.time_tasks(id,workspace_id,team_id,title)
 VALUES (pg_temp.wtm('task'),pg_temp.wtm('ws'),pg_temp.wtm('team'),'Primary task'),
   (pg_temp.wtm('other'),pg_temp.wtm('ws'),pg_temp.wtm('team'),'Parallel task');
+INSERT INTO public.time_teams(id,workspace_id,key,name,is_private)
+VALUES (pg_temp.wtm('secret'),pg_temp.wtm('ws'),'SEC','Private',true);
+INSERT INTO public.time_team_members(workspace_id,team_id,member_id,team_role)
+VALUES (pg_temp.wtm('ws'),pg_temp.wtm('secret'),pg_temp.wtm('owner'),'team_admin');
+INSERT INTO public.time_tasks(id,workspace_id,team_id,title)
+VALUES (pg_temp.wtm('secret-task'),pg_temp.wtm('ws'),pg_temp.wtm('secret'),'Private task');
 
 SET LOCAL ROLE authenticated;
 SELECT pg_temp.wtm_login('owner');
 CREATE TEMP TABLE wtm_ids(group_id uuid,revision integer,started timestamptz,pause_at timestamptz,stop_at timestamptz,participant uuid,discarded jsonb)
   ON COMMIT DROP;
+CREATE TEMP TABLE wtm_timer_signal ON COMMIT DROP AS SELECT * FROM public.time_live_updates WITH NO DATA;
 INSERT INTO wtm_ids (pause_at,stop_at) VALUES (pg_temp.wtm_before(90),pg_temp.wtm_before(60));
 SELECT ok((public.time_read_timer(pg_temp.wtm('ws'))->'state') = 'null','timer initially has no state row');
 SELECT public.time_apply_timer_command(pg_temp.wtm('ws'),pg_temp.wtm('start'),0,
   jsonb_build_object('type','start','task_id',pg_temp.wtm('task'),'started_ago',120,'device_id','phone'));
+SELECT is((SELECT count(*) FROM public.time_live_updates WHERE workspace_id = pg_temp.wtm('ws') AND feature = 'timer'),
+  1::bigint,'starting a timer creates an owner-scoped Realtime signal');
+SELECT public.time_send_test_notification(pg_temp.wtm('ws'));
+SELECT is((SELECT count(*) FROM public.time_live_updates WHERE workspace_id = pg_temp.wtm('ws') AND feature = 'inbox'),
+  1::bigint,'an Inbox insert creates a Realtime signal');
 UPDATE wtm_ids SET group_id = (SELECT parallel_group_id FROM public.time_timer_state),revision = pg_temp.wtm_revision(),
   started = (SELECT start_at FROM public.time_work_intervals WHERE end_at IS NULL);
 SELECT ok((SELECT t.status = 'running' AND t.last_device_id = 'phone' AND i.tz = 'UTC' AND i.start_at < now() - interval '119 minutes'
@@ -80,9 +92,20 @@ SELECT is(jsonb_array_length(public.time_read_timer(pg_temp.wtm('ws'))->'session
   'the timer snapshot retains the elapsed sessions after switching');
 SELECT pg_temp.wtm_login('peer');
 SELECT is((SELECT count(*) FROM public.time_timer_state),0::bigint,'teammates cannot see live timer state');
+SELECT is((SELECT count(*) FROM public.time_live_updates WHERE scope_id = pg_temp.wtm('owner')),0::bigint,
+  'teammates cannot read another member’s timer, inbox and preference signals');
+SELECT results_eq($$SELECT scope_id FROM public.time_live_updates WHERE feature = 'tasks'$$,
+  $$SELECT pg_temp.wtm('team')$$,'a team member sees only task signals from their team');
 SELECT pg_temp.wtm_login('owner');
+INSERT INTO wtm_timer_signal SELECT * FROM public.time_live_updates
+WHERE workspace_id = pg_temp.wtm('ws') AND feature = 'timer';
 SELECT public.time_apply_timer_command(pg_temp.wtm('ws'),pg_temp.wtm('stop'),pg_temp.wtm_revision(),'{"type":"stop"}');
 SELECT is(pg_temp.wtm_revision(),0,'stopping clears the one live timer row');
+SELECT ok((SELECT signal.changed_at > previous.changed_at FROM public.time_live_updates signal
+  JOIN wtm_timer_signal previous USING (id)),'deleting timer state updates the same Realtime signal');
+SELECT set_config('request.jwt.claims',(current_setting('request.jwt.claims')::jsonb || '{"time_actor":null}'::jsonb)::text,true);
+SELECT is((SELECT count(*) FROM public.time_live_updates),0::bigint,'a JWT with an agent claim cannot subscribe to human signals');
+SELECT pg_temp.wtm_login('owner');
 SELECT public.time_apply_timer_command(pg_temp.wtm('ws'),pg_temp.wtm('restart'),0,'{"type":"start"}');
 SELECT ok(pg_temp.wtm_revision() > (SELECT revision FROM wtm_ids),'restart never reuses a prior revision');
 SELECT public.time_apply_timer_command(pg_temp.wtm('ws'),pg_temp.wtm('extra-stop'),pg_temp.wtm_revision(),'{"type":"stop"}');

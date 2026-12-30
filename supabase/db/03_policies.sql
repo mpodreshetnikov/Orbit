@@ -246,6 +246,7 @@ BEGIN;
 \i policies/time_tracking.sql
 \i policies/time_report_exports.sql
 \i policies/time_drafts.sql
+\i policies/time_live_updates.sql
 COMMIT;
 
 -- ============================================================================
