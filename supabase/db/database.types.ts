@@ -3476,6 +3476,7 @@ export type Database = {
           account_id: string
           attempts: number
           created_at: string
+          delete_etag: string | null
           done_at: string | null
           id: string
           last_error_code: string | null
@@ -3492,6 +3493,7 @@ export type Database = {
           account_id: string
           attempts?: number
           created_at?: string
+          delete_etag?: string | null
           done_at?: string | null
           id?: string
           last_error_code?: string | null
@@ -3508,6 +3510,7 @@ export type Database = {
           account_id?: string
           attempts?: number
           created_at?: string
+          delete_etag?: string | null
           done_at?: string | null
           id?: string
           last_error_code?: string | null

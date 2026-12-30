@@ -31,10 +31,11 @@ BEGIN
     DELETE FROM public.time_calendar_outbox WHERE link_id = p_link.id AND op = 'patch' AND status IN ('pending','failed');
     RETURN;
   END IF;
-  INSERT INTO public.time_calendar_outbox AS q (account_id,link_id,op,payload,local_revision,send_updates)
-  VALUES (v_account,p_link.id,p_op,p_payload,p_revision,p_send_updates)
+  INSERT INTO public.time_calendar_outbox AS q (account_id,link_id,op,payload,local_revision,send_updates,delete_etag)
+  VALUES (v_account,p_link.id,p_op,p_payload,p_revision,p_send_updates,
+    CASE WHEN p_op = 'delete' THEN p_link.remote_etag END)
   ON CONFLICT (link_id) WHERE status IN ('pending','failed') DO UPDATE SET
-    op = EXCLUDED.op,payload = EXCLUDED.payload,local_revision = EXCLUDED.local_revision,
+    op = EXCLUDED.op,payload = EXCLUDED.payload,local_revision = EXCLUDED.local_revision,delete_etag = EXCLUDED.delete_etag,
     send_updates = EXCLUDED.send_updates,status = 'pending',next_attempt_at = now(),last_error_code = NULL,
     attempts = CASE WHEN q.op = EXCLUDED.op THEN q.attempts ELSE 0 END
   WHERE q.op <> 'delete' OR EXCLUDED.op = 'delete';
@@ -188,8 +189,9 @@ RETURNS jsonb LANGUAGE sql STABLE SET search_path = '' AS $$
   SELECT jsonb_build_object('id',q.id,'op',q.op,'payload',q.payload,'send_updates',q.send_updates,
     'attempts',q.attempts,'created_at',q.created_at,'local_revision',q.local_revision,
     'calendar_id',c.id,'provider_calendar_id',c.provider_calendar_id,'provider_event_id',l.provider_event_id,
-    'time_zone',c.time_zone,'access_role',c.access_role,'baseline',l.baseline,'remote_etag',l.remote_etag,
-    'plan_id',l.plan_id,'series_id',p.series_id)
+    'time_zone',c.time_zone,'access_role',c.access_role,'baseline',l.baseline,
+    'remote_etag',CASE WHEN q.op = 'delete' THEN q.delete_etag ELSE l.remote_etag END,
+    'plan_id',l.plan_id,'plan_date',p.plan_date,'series_id',p.series_id)
   FROM public.time_calendar_outbox q JOIN public.time_calendar_links l ON l.id = q.link_id
   JOIN public.time_calendar_calendars c ON c.id = l.calendar_id
   LEFT JOIN public.time_plans p ON p.id = l.plan_id WHERE q.id = p_outbox_id;

@@ -104,10 +104,15 @@ SELECT is((SELECT starts_at FROM public.time_plans WHERE id = current_setting('t
   '2030-07-12T12:00:00Z'::timestamptz,'choosing Google resolves the time conflict and applies its time');
 SELECT public.time_calendar_delete_event(pg_temp.s6o('workspace'),current_setting('test.s6o.link')::uuid);
 
+RESET ROLE;
+UPDATE public.time_calendar_links SET remote_etag = 'changed-after-confirmation'
+WHERE id = current_setting('test.s6o.link')::uuid;
 SET LOCAL ROLE service_role;
 SELECT set_config('test.s6o.delete',public.time_calendar_worker_claim_outbox(
   pg_temp.s6o('worker'),pg_temp.s6o('account'))::text,true);
 SELECT is(current_setting('test.s6o.delete')::jsonb->>'op','delete','only the explicit calendar delete queues a Google deletion');
+SELECT is(current_setting('test.s6o.delete')::jsonb->>'remote_etag','remote-time',
+  'deletion never silently adopts a version fetched after confirmation');
 SELECT public.time_calendar_worker_complete_outbox(pg_temp.s6o('worker'),(current_setting('test.s6o.delete')::jsonb->>'id')::uuid);
 RESET ROLE;
 SELECT ok((SELECT state = 'detached' AND plan_id IS NULL AND detached_at IS NOT NULL

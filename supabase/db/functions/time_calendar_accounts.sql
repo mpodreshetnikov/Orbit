@@ -174,7 +174,7 @@ BEGIN
     OR (v_settings->>'export_default' IN ('none','meetings','all_timed')
       AND v_settings->>'export_title_mode' IN ('generic','full')
       AND v_settings->>'agent_read' IN ('off','busy','details')
-      AND (v_settings->>'backfill_days')::integer BETWEEN 0 AND 90
+      AND (NOT p_patch ? 'backfill_days' OR p_patch->'backfill_days' IN ('0'::jsonb,'30'::jsonb,'90'::jsonb,'365'::jsonb))
       AND (v_settings->>'export_horizon_days')::integer BETWEEN 1 AND 90
       AND jsonb_typeof(v_settings->'import_declined') = 'boolean') IS NOT TRUE THEN
     RAISE invalid_parameter_value USING MESSAGE = 'Invalid calendar settings';
