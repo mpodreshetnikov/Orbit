@@ -29,6 +29,16 @@ SELECT cron.schedule(
   $$SELECT public.time_generate_recurrences()$$
 );
 
+-- A failure in Time must not block existing notifications.
+SELECT cron.unschedule('time-plan-reminders')
+WHERE EXISTS (SELECT 1 FROM cron.job WHERE jobname = 'time-plan-reminders');
+
+SELECT cron.schedule(
+  'time-plan-reminders',
+  '* * * * *',
+  $$SELECT public.time_dispatch_plan_reminders()$$
+);
+
 -- ============================================================================
 -- Job: notifications
 -- Call notifications-cron Edge Function via pg_net

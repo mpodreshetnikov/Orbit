@@ -242,6 +242,7 @@ BEGIN;
 \i policies/time_goal_periods.sql
 \i policies/time_plans.sql
 \i policies/time_recurrences.sql
+\i policies/time_notifications.sql
 COMMIT;
 
 -- ============================================================================

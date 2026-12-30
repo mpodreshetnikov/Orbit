@@ -12,6 +12,7 @@ import {
   type RoutedPersonRow,
 } from "./digest.ts";
 import { buildPushPayload } from "./push.ts";
+import { deliverTimePushes } from "./time.ts";
 import { isNotificationWindowForUser } from "./window.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL");
@@ -233,6 +234,7 @@ export function createNotificationsCronHandler(deps: NotificationsCronDeps = {})
         .from("notification_digests")
         .select("id, type, scheduled_at, payload_json, person_id")
         .eq("auth_user_id", authUserId)
+        .neq("type", "time")
         .is("sent_at", null)
         .order("scheduled_at", { ascending: true })
         .limit(1000);
@@ -523,6 +525,19 @@ export function createNotificationsCronHandler(deps: NotificationsCronDeps = {})
           processed,
         },
       });
+    }
+
+    if (resolvedVapidPublic && resolvedVapidPrivate) {
+      try {
+        webpushClient.setVapidDetails(
+          "mailto:support@example.com",
+          resolvedVapidPublic,
+          resolvedVapidPrivate,
+        );
+        await deliverTimePushes(supabase, webpushClient, now, deps.now);
+      } catch {
+        emit("error", "notifications_cron_time_delivery_failed");
+      }
     }
 
     await requestSpan.end({
