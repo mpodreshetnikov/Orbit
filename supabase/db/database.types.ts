@@ -3218,6 +3218,38 @@ export type Database = {
           },
         ]
       }
+      time_goal_work_snapshots: {
+        Row: {
+          goal_id: string
+          member_id: string
+          task_id: string
+          team_id: string | null
+          work: unknown
+        }
+        Insert: {
+          goal_id: string
+          member_id: string
+          task_id: string
+          team_id?: string | null
+          work: unknown
+        }
+        Update: {
+          goal_id?: string
+          member_id?: string
+          task_id?: string
+          team_id?: string | null
+          work?: unknown
+        }
+        Relationships: [
+          {
+            foreignKeyName: "time_goal_work_snapshots_goal_id_fkey"
+            columns: ["goal_id"]
+            isOneToOne: false
+            referencedRelation: "time_weekly_goals"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       time_labels: {
         Row: {
           archived_at: string | null
@@ -6857,6 +6889,25 @@ export type Database = {
         }
         Returns: undefined
       }
+      time_apply_work_action: {
+        Args: {
+          p_action: Json
+          p_expected_revision: number
+          p_target_id: string
+          p_workspace_id: string
+        }
+        Returns: Json
+      }
+      time_apply_work_session_action: {
+        Args: {
+          p_action: Json
+          p_actor: string
+          p_expected_revision: number
+          p_target_id: string
+          p_workspace_id: string
+        }
+        Returns: Json
+      }
       time_attach_task_project: {
         Args: {
           p_actor: string
@@ -7208,6 +7259,37 @@ export type Database = {
         }
         Returns: string
       }
+      time_create_work_entry: {
+        Args: { p_fields: Json; p_request_id: string; p_workspace_id: string }
+        Returns: {
+          created_at: string
+          created_by: string | null
+          deleted_at: string | null
+          finished_at: string | null
+          id: string
+          is_unplanned: boolean
+          member_id: string
+          note: string | null
+          origin_draft_id: string | null
+          parallel_group_id: string | null
+          plan_id: string | null
+          plan_snapshot: Json | null
+          revision: number
+          source: string
+          started_at: string
+          task_id: string | null
+          title: string | null
+          updated_at: string
+          updated_by: string | null
+          workspace_id: string
+        }
+        SetofOptions: {
+          from: "*"
+          to: "time_work_sessions"
+          isOneToOne: true
+          isSetofReturn: false
+        }
+      }
       time_current_member: { Args: { p_workspace_id: string }; Returns: string }
       time_delete_label: {
         Args: {
@@ -7354,6 +7436,17 @@ export type Database = {
           team_id: string
         }[]
       }
+      time_goal_work_seconds: {
+        Args: {
+          p_closed: boolean
+          p_from: string
+          p_goal_id: string
+          p_task_ids: string[]
+          p_to: string
+          p_workspace_id: string
+        }
+        Returns: number
+      }
       time_has_role: {
         Args: { p_min_role: string; p_workspace_id: string }
         Returns: boolean
@@ -7421,6 +7514,46 @@ export type Database = {
           isOneToOne: true
           isSetofReturn: false
         }
+      }
+      time_interval_slices: {
+        Args: {
+          p_filter?: Json
+          p_from: string
+          p_member_ids: string[]
+          p_to: string
+        }
+        Returns: {
+          day: string
+          direction_id_snapshot: string
+          direction_name_snapshot: string
+          duration_seconds: number
+          end_at: string
+          interval_id: string
+          is_edited: boolean
+          is_parallel: boolean
+          is_running: boolean
+          is_time_approximate: boolean
+          is_unplanned: boolean
+          member_id: string
+          needs_review: boolean
+          note: string
+          plan_id: string
+          project_id_snapshot: string
+          project_name_snapshot: string
+          revision: number
+          session_id: string
+          session_revision: number
+          source: string
+          start_at: string
+          task_id: string
+          task_id_snapshot: string
+          task_identifier_snapshot: string
+          task_title_snapshot: string
+          team_id_snapshot: string
+          team_name_snapshot: string
+          title: string
+          tz: string
+        }[]
       }
       time_is_human_actor: { Args: never; Returns: boolean }
       time_is_member: { Args: { p_workspace_id: string }; Returns: boolean }
@@ -7698,6 +7831,15 @@ export type Database = {
         }
         Returns: boolean
       }
+      time_overlap_seconds: {
+        Args: {
+          p_filter?: Json
+          p_from: string
+          p_member_ids: string[]
+          p_to: string
+        }
+        Returns: number
+      }
       time_plan_append_order: {
         Args: { p_member_id: string; p_plan_date: string }
         Returns: number
@@ -7779,6 +7921,15 @@ export type Database = {
           p_occurrence_date: string
           p_reset_exceptions?: boolean
           p_series_id: string
+          p_workspace_id: string
+        }
+        Returns: Json
+      }
+      time_preview_work_overlap: {
+        Args: {
+          p_end_at: string
+          p_exclude_interval?: string
+          p_start_at: string
           p_workspace_id: string
         }
         Returns: Json
@@ -8005,6 +8156,16 @@ export type Database = {
         }
         Returns: undefined
       }
+      time_report: {
+        Args: {
+          p_filter?: Json
+          p_from: string
+          p_group_by?: string
+          p_member_ids: string[]
+          p_to: string
+        }
+        Returns: Json
+      }
       time_require_label_scope: {
         Args: { p_team_id: string; p_workspace_id: string }
         Returns: undefined
@@ -8020,6 +8181,10 @@ export type Database = {
       }
       time_require_task_team: {
         Args: { p_team_id: string; p_workspace_id: string }
+        Returns: undefined
+      }
+      time_require_work_bounds: {
+        Args: { p_end: string; p_start: string }
         Returns: undefined
       }
       time_resolve_plan_schedule: {
@@ -8147,6 +8312,57 @@ export type Database = {
       time_seed_workflow_states: {
         Args: { p_team_id: string }
         Returns: undefined
+      }
+      time_select_work_plan: {
+        Args: {
+          p_actor: string
+          p_plan_id: string
+          p_task_id: string
+          p_workspace_id: string
+        }
+        Returns: {
+          canceled_at: string | null
+          closed_by_event_id: string | null
+          completed_at: string | null
+          created_at: string
+          created_by: string | null
+          deleted_at: string | null
+          duration_minutes: number | null
+          estimate_minutes: number | null
+          hidden_by_series: boolean
+          id: string
+          is_exception: boolean
+          is_read_only: boolean
+          kind: string
+          location: string | null
+          member_id: string
+          notes: string | null
+          occurrence_date: string | null
+          plan_date: string
+          priority_override: number | null
+          reminder_schedule_changed_at: string
+          revision: number
+          series_id: string | null
+          sort_order: number
+          source: string
+          span_days: number
+          starts_at: string | null
+          task_id: string | null
+          team_id: string
+          time_mode: string
+          time_zone: string
+          title: string | null
+          updated_at: string
+          updated_by: string | null
+          visibility: string
+          workspace_id: string
+        }
+        SetofOptions: {
+          from: "*"
+          to: "time_plans"
+          isOneToOne: true
+          isSetofReturn: false
+        }
       }
       time_send_test_notification: {
         Args: { p_workspace_id: string }
@@ -8337,6 +8553,14 @@ export type Database = {
           id: string
         }[]
       }
+      time_task_fact: {
+        Args: { p_include_subtasks?: boolean; p_task_ids: string[] }
+        Returns: {
+          own_seconds: number
+          task_id: string
+          work_seconds: number
+        }[]
+      }
       time_task_member_is_eligible: {
         Args: {
           p_kind: string
@@ -8461,6 +8685,15 @@ export type Database = {
       time_undo_task_completion: {
         Args: { p_completion_id: string; p_workspace_id: string }
         Returns: undefined
+      }
+      time_union_seconds: {
+        Args: {
+          p_filter?: Json
+          p_from: string
+          p_member_ids: string[]
+          p_to: string
+        }
+        Returns: number
       }
       time_update_direction: {
         Args: {
@@ -8607,6 +8840,54 @@ export type Database = {
           isSetofReturn: false
         }
       }
+      time_work_mark_unplanned: {
+        Args: {
+          p_actor: string
+          p_session: Database["public"]["Tables"]["time_work_sessions"]["Row"]
+          p_zone: string
+        }
+        Returns: undefined
+      }
+      time_work_ranges: {
+        Args: {
+          p_filter: Json
+          p_from: string
+          p_member_ids: string[]
+          p_to: string
+        }
+        Returns: {
+          direction_id_snapshot: string
+          direction_name_snapshot: string
+          end_at: string
+          interval_id: string
+          is_edited: boolean
+          is_parallel: boolean
+          is_running: boolean
+          is_time_approximate: boolean
+          is_unplanned: boolean
+          member_id: string
+          needs_review: boolean
+          note: string
+          plan_id: string
+          project_id_snapshot: string
+          project_name_snapshot: string
+          revision: number
+          session_id: string
+          session_revision: number
+          source: string
+          start_at: string
+          task_id: string
+          task_id_snapshot: string
+          task_identifier_snapshot: string
+          task_title_snapshot: string
+          team_id_snapshot: string
+          team_name_snapshot: string
+          title: string
+          tz: string
+          workspace_id: string
+        }[]
+      }
+      time_work_seconds: { Args: { p_work: unknown }; Returns: number }
       undo_dose_intake: {
         Args: { p_dose_event_id: string }
         Returns: undefined

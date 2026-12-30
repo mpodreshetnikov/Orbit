@@ -305,6 +305,45 @@ CREATE TABLE "public"."time_weekly_goals" (
 
 
 --
+-- Name: time_work_sessions; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE "public"."time_work_sessions" (
+    "id" "uuid" DEFAULT "gen_random_uuid"() NOT NULL,
+    "workspace_id" "uuid" NOT NULL,
+    "member_id" "uuid" NOT NULL,
+    "task_id" "uuid",
+    "plan_id" "uuid",
+    "plan_snapshot" "jsonb",
+    "title" "text",
+    "note" "text",
+    "source" "text" NOT NULL,
+    "parallel_group_id" "uuid",
+    "is_unplanned" boolean NOT NULL,
+    "started_at" timestamp with time zone NOT NULL,
+    "finished_at" timestamp with time zone,
+    "origin_draft_id" "uuid",
+    "deleted_at" timestamp with time zone,
+    "revision" integer DEFAULT 1 NOT NULL,
+    "created_at" timestamp with time zone DEFAULT "now"() NOT NULL,
+    "updated_at" timestamp with time zone DEFAULT "now"() NOT NULL,
+    "created_by" "uuid",
+    "updated_by" "uuid",
+    CONSTRAINT "time_work_sessions_check" CHECK (("isfinite"("finished_at") AND ("finished_at" >= "started_at"))),
+    CONSTRAINT "time_work_sessions_check1" CHECK ((("source" = 'timer'::"text") OR ("finished_at" IS NOT NULL))),
+    CONSTRAINT "time_work_sessions_check2" CHECK ((("source" <> 'timer'::"text") OR ("parallel_group_id" IS NOT NULL))),
+    CONSTRAINT "time_work_sessions_check3" CHECK ((("deleted_at" IS NULL) OR ("finished_at" IS NOT NULL))),
+    CONSTRAINT "time_work_sessions_check4" CHECK ((("plan_id" IS NULL) OR ("plan_snapshot" IS NOT NULL))),
+    CONSTRAINT "time_work_sessions_note_check" CHECK (("char_length"("note") <= 1000)),
+    CONSTRAINT "time_work_sessions_plan_snapshot_check" CHECK (("jsonb_typeof"("plan_snapshot") = 'object'::"text")),
+    CONSTRAINT "time_work_sessions_revision_check" CHECK (("revision" > 0)),
+    CONSTRAINT "time_work_sessions_source_check" CHECK (("source" = ANY (ARRAY['timer'::"text", 'manual'::"text", 'from_plan'::"text"]))),
+    CONSTRAINT "time_work_sessions_started_at_check" CHECK ("isfinite"("started_at")),
+    CONSTRAINT "time_work_sessions_title_check" CHECK (("char_length"("title") <= 500))
+);
+
+
+--
 -- Name: time_activity; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -505,45 +544,6 @@ CREATE TABLE "public"."time_work_intervals" (
     CONSTRAINT "time_work_intervals_revision_check" CHECK (("revision" > 0)),
     CONSTRAINT "time_work_intervals_source_check" CHECK (("source" = ANY (ARRAY['timer'::"text", 'manual'::"text", 'from_plan'::"text"]))),
     CONSTRAINT "time_work_intervals_start_at_check" CHECK (("isfinite"("start_at") AND ("start_at" = "date_trunc"('second'::"text", "start_at"))))
-);
-
-
---
--- Name: time_work_sessions; Type: TABLE; Schema: public; Owner: -
---
-
-CREATE TABLE "public"."time_work_sessions" (
-    "id" "uuid" DEFAULT "gen_random_uuid"() NOT NULL,
-    "workspace_id" "uuid" NOT NULL,
-    "member_id" "uuid" NOT NULL,
-    "task_id" "uuid",
-    "plan_id" "uuid",
-    "plan_snapshot" "jsonb",
-    "title" "text",
-    "note" "text",
-    "source" "text" NOT NULL,
-    "parallel_group_id" "uuid",
-    "is_unplanned" boolean NOT NULL,
-    "started_at" timestamp with time zone NOT NULL,
-    "finished_at" timestamp with time zone,
-    "origin_draft_id" "uuid",
-    "deleted_at" timestamp with time zone,
-    "revision" integer DEFAULT 1 NOT NULL,
-    "created_at" timestamp with time zone DEFAULT "now"() NOT NULL,
-    "updated_at" timestamp with time zone DEFAULT "now"() NOT NULL,
-    "created_by" "uuid",
-    "updated_by" "uuid",
-    CONSTRAINT "time_work_sessions_check" CHECK (("isfinite"("finished_at") AND ("finished_at" >= "started_at"))),
-    CONSTRAINT "time_work_sessions_check1" CHECK ((("source" = 'timer'::"text") OR ("finished_at" IS NOT NULL))),
-    CONSTRAINT "time_work_sessions_check2" CHECK ((("source" <> 'timer'::"text") OR ("parallel_group_id" IS NOT NULL))),
-    CONSTRAINT "time_work_sessions_check3" CHECK ((("deleted_at" IS NULL) OR ("finished_at" IS NOT NULL))),
-    CONSTRAINT "time_work_sessions_check4" CHECK ((("plan_id" IS NULL) OR ("plan_snapshot" IS NOT NULL))),
-    CONSTRAINT "time_work_sessions_note_check" CHECK (("char_length"("note") <= 1000)),
-    CONSTRAINT "time_work_sessions_plan_snapshot_check" CHECK (("jsonb_typeof"("plan_snapshot") = 'object'::"text")),
-    CONSTRAINT "time_work_sessions_revision_check" CHECK (("revision" > 0)),
-    CONSTRAINT "time_work_sessions_source_check" CHECK (("source" = ANY (ARRAY['timer'::"text", 'manual'::"text", 'from_plan'::"text"]))),
-    CONSTRAINT "time_work_sessions_started_at_check" CHECK ("isfinite"("started_at")),
-    CONSTRAINT "time_work_sessions_title_check" CHECK (("char_length"("title") <= 500))
 );
 
 
@@ -1660,6 +1660,19 @@ CREATE TABLE "public"."time_goal_tasks" (
     "mode" "text" NOT NULL,
     "bound_at" timestamp with time zone DEFAULT "clock_timestamp"() NOT NULL,
     CONSTRAINT "time_goal_tasks_mode_check" CHECK (("mode" = ANY (ARRAY['include'::"text", 'exclude'::"text"])))
+);
+
+
+--
+-- Name: time_goal_work_snapshots; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE "public"."time_goal_work_snapshots" (
+    "goal_id" "uuid" NOT NULL,
+    "member_id" "uuid" NOT NULL,
+    "team_id" "uuid",
+    "task_id" "uuid" NOT NULL,
+    "work" "tstzmultirange" NOT NULL
 );
 
 
@@ -3035,6 +3048,14 @@ ALTER TABLE ONLY "public"."time_goal_directions"
 
 ALTER TABLE ONLY "public"."time_goal_tasks"
     ADD CONSTRAINT "time_goal_tasks_pkey" PRIMARY KEY ("goal_id", "task_id");
+
+
+--
+-- Name: time_goal_work_snapshots time_goal_work_snapshots_goal_id_member_id_team_id_task_id_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_goal_work_snapshots"
+    ADD CONSTRAINT "time_goal_work_snapshots_goal_id_member_id_team_id_task_id_key" UNIQUE NULLS NOT DISTINCT ("goal_id", "member_id", "team_id", "task_id");
 
 
 --
@@ -5119,6 +5140,9 @@ CREATE INDEX "time_workspace_feed" ON "public"."time_activity" USING "btree" ("w
 -- Name: time_directions time_direction_check_ancestry; Type: TRIGGER; Schema: public; Owner: -
 --
 --
+-- Name: time_weekly_goals time_goal_capture_work; Type: TRIGGER; Schema: public; Owner: -
+--
+--
 -- Name: time_goal_directions time_goal_direction_guard_binding; Type: TRIGGER; Schema: public; Owner: -
 --
 --
@@ -5228,6 +5252,9 @@ CREATE INDEX "time_workspace_feed" ON "public"."time_activity" USING "btree" ("w
 --
 --
 -- Name: time_tasks time_task_sync_plans; Type: TRIGGER; Schema: public; Owner: -
+--
+--
+-- Name: time_tasks time_task_tracking_actual; Type: TRIGGER; Schema: public; Owner: -
 --
 --
 -- Name: time_tasks time_task_tree_insert; Type: TRIGGER; Schema: public; Owner: -
@@ -6307,6 +6334,14 @@ ALTER TABLE ONLY "public"."time_goal_tasks"
 
 ALTER TABLE ONLY "public"."time_goal_tasks"
     ADD CONSTRAINT "time_goal_tasks_task_id_fkey" FOREIGN KEY ("task_id") REFERENCES "public"."time_tasks"("id") ON DELETE CASCADE;
+
+
+--
+-- Name: time_goal_work_snapshots time_goal_work_snapshots_goal_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_goal_work_snapshots"
+    ADD CONSTRAINT "time_goal_work_snapshots_goal_id_fkey" FOREIGN KEY ("goal_id") REFERENCES "public"."time_weekly_goals"("id") ON DELETE CASCADE;
 
 
 --

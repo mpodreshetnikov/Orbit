@@ -68,6 +68,8 @@ BEGIN;
 \i triggers/time_recurrences.sql
 \i triggers/time_notifications.sql
 \i triggers/time_tracking.sql
+\i triggers/time_tracking_reports.sql
+\i triggers/time_work_entries.sql
 
 -- ============================================================================
 -- Checkup triggers

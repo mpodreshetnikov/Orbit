@@ -38,11 +38,14 @@ CREATE OR REPLACE FUNCTION public.time_read_goal_periods(
     CASE WHEN g.completed_at IS NOT NULL THEN
       CASE WHEN g.completed_at < boundary.week_end THEN 'achieved' ELSE 'achieved_late' END
       WHEN statement_timestamp() >= boundary.week_end THEN 'missed' ELSE 'in_progress' END,
-    progress.task_ids, progress.completed_task_ids, 0::bigint, g.period_closed_at
+    progress.task_ids, progress.completed_task_ids,
+    public.time_goal_work_seconds(g.workspace_id,g.id,progress.task_ids,boundary.week_start,boundary.week_end,g.period_closed_at IS NOT NULL),
+    g.period_closed_at
   FROM public.time_weekly_goals g
   JOIN public.time_workspaces w ON w.id = g.workspace_id
   CROSS JOIN LATERAL (
-    SELECT (g.week_start + 7)::timestamp AT TIME ZONE w.time_zone AS week_end
+    SELECT g.week_start::timestamp AT TIME ZONE w.time_zone AS week_start,
+      (g.week_start + 7)::timestamp AT TIME ZONE w.time_zone AS week_end
   ) boundary
   CROSS JOIN LATERAL (
     SELECT coalesce(array_agg(m.task_id ORDER BY m.task_id), '{}') AS task_ids,
