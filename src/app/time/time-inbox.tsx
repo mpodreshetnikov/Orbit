@@ -85,7 +85,7 @@ export function TimeInbox({
       </SheetTrigger>
       <SheetContent
         side="right"
-        className="grid h-dvh w-full auto-rows-max content-start gap-4 overflow-y-auto p-4 sm:max-w-xl sm:p-6"
+        className="grid h-dvh w-full min-w-0 auto-rows-max grid-cols-1 content-start gap-4 overflow-y-auto p-4 sm:max-w-xl sm:p-6"
       >
         <SheetHeader className="mr-7 text-left">
           <SheetTitle>{t(settings ? "settings" : "heading")}</SheetTitle>

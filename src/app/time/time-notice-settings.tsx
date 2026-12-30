@@ -76,7 +76,7 @@ export function TimeNoticeSettings({
 
   return (
     <form
-      className="grid gap-3"
+      className="grid min-w-0 grid-cols-1 gap-3"
       onSubmit={(event) => {
         event.preventDefault();
         setSuccess(undefined);
@@ -216,7 +216,7 @@ export function TimeNoticeSettings({
           <option value="off">{t("badgeOff")}</option>
         </TaskSelect>
       </fieldset>
-      <section className="grid gap-2 rounded-xl border p-3">
+      <section className="grid min-w-0 grid-cols-1 gap-2 rounded-xl border p-3">
         <h3 className="text-sm font-semibold">{t("devices")}</h3>
         {devices.isError ? (
           <p role="alert" className="text-sm text-destructive">
@@ -236,16 +236,23 @@ export function TimeNoticeSettings({
             <p className="text-sm text-muted-foreground">{t("noDevices")}</p>
           ))
         )}
-        <div className="flex flex-wrap gap-2">
+        <div className="flex min-w-0 flex-wrap gap-2">
           <Button
             type="button"
             variant="outline"
+            className="h-auto min-h-10 max-w-full whitespace-normal"
             disabled={registering}
             onClick={() => void enableBrowser()}
           >
             {t("enableBrowser")}
           </Button>
-          <Button type="button" variant="outline" disabled={mutation.isPending} onClick={sendTest}>
+          <Button
+            type="button"
+            variant="outline"
+            className="h-auto min-h-10 max-w-full whitespace-normal"
+            disabled={mutation.isPending}
+            onClick={sendTest}
+          >
             {t("sendTest")}
           </Button>
         </div>
