@@ -38,12 +38,35 @@ const reminder: TimeNotice = {
 
 it("opens an unread plan reminder on its scheduled day and marks it as read", async () => {
   hooks.list.mockReturnValue({ data: { pages: [[reminder]] } });
-  const data = {
-    workspace: { id: "family", time_zone: "UTC" },
-    me: { id: "member" },
+  const data: TimeWorkspace = {
+    workspace: {
+      id: "family",
+      time_zone: "UTC",
+      name: "Family",
+      mode: "family",
+      team_creation_policy: "admins",
+    },
+    me: {
+      id: "member",
+      display_name: "Ana",
+      handle: "ana",
+      role: "member",
+      kind: "human",
+      status: "active",
+      email: null,
+    },
+    settings: {
+      time_zone: "Europe/Berlin",
+      member_id: "member",
+      closed_on_top: false,
+      show_time_tracking: true,
+      default_team_id: null,
+    },
     members: [],
-    settings: { time_zone: "Europe/Berlin" },
-  } as TimeWorkspace;
+    teams: [],
+    links: [],
+    candidates: [],
+  };
   const navigate = vi.fn();
   const opened = vi.fn();
   render(

@@ -19,13 +19,45 @@ vi.mock("@/hooks/use-time-tasks", () => ({
 vi.mock("@/hooks/use-time-catalog", () => ({
   useTimeCatalog: () => ({ data: { projects: [], directions: [] } }),
 }));
-const data = {
-  workspace: { id: "family", time_zone: "UTC" },
-  me: { id: "member" },
-  settings: { time_zone: "UTC" },
-  members: [{ id: "helper", display_name: "Orbit helper" }],
+const data: TimeWorkspace = {
+  workspace: {
+    id: "family",
+    time_zone: "UTC",
+    name: "Family",
+    mode: "family",
+    team_creation_policy: "admins",
+  },
+  me: {
+    id: "member",
+    display_name: "Ana",
+    handle: "ana",
+    role: "member",
+    kind: "human",
+    status: "active",
+    email: null,
+  },
+  settings: {
+    time_zone: "UTC",
+    member_id: "member",
+    closed_on_top: false,
+    show_time_tracking: true,
+    default_team_id: null,
+  },
+  members: [
+    {
+      id: "helper",
+      display_name: "Orbit helper",
+      handle: "helper",
+      role: "agent",
+      kind: "agent",
+      status: "active",
+      email: null,
+    },
+  ],
   teams: [],
-} as TimeWorkspace;
+  links: [],
+  candidates: [],
+};
 const draft = {
   id: "draft",
   status: "proposed",
