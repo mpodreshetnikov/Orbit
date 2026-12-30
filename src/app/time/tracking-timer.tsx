@@ -3,6 +3,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { useTranslations } from "next-intl";
 import { Ellipsis, Pause, Play, Square, Timer, X } from "lucide-react";
+import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -27,6 +28,7 @@ import {
   type TrackingTimerAction,
 } from "@/hooks/use-time-tracking";
 import type { TimeWorkspace } from "@/hooks/use-time-workspace";
+import { useTimeWorkMutation } from "@/hooks/use-time-tracking-entries";
 import {
   trackingElapsed,
   trackingInstant,
@@ -41,6 +43,7 @@ type TimerDialog =
   | { kind: "away"; at: number };
 
 type TimerControls = {
+  workspaceData: TimeWorkspace;
   memberId: string;
   query: ReturnType<typeof useTimeTimer>;
   show: boolean;
@@ -70,11 +73,13 @@ export function TrackingTimerProvider({
 }) {
   const t = useTranslations("time.tracking");
   const common = useTranslations("common");
+  const catalogLabels = useTranslations("time.catalog");
   const { workspace, me, settings } = data;
   const canUse = me.kind === "human" && me.role !== "guest";
   const show = settings.show_time_tracking;
   const query = useTimeTimer(workspace.id, canUse ? me.id : "");
   const mutation = useTimeTimerCommand(workspace.id);
+  const { mutateAsync: restoreWork } = useTimeWorkMutation(workspace.id);
   const [dialog, open] = useState<TimerDialog>();
   const [error, setError] = useState("");
   const [invalidMoment, setInvalidMoment] = useState(false);
@@ -92,7 +97,24 @@ export function TrackingTimerProvider({
       if (!query.data || !canUse || pending) return false;
       setError("");
       try {
-        await momentCommand({ revision: query.data.state?.revision ?? 0, action });
+        const snapshot = await momentCommand({ revision: query.data.state?.revision ?? 0, action });
+        if (snapshot.discarded?.length) {
+          const discarded = snapshot.discarded;
+          toast.success(t("shortIntervalRemoved"), {
+            action: {
+              label: catalogLabels("undo"),
+              onClick: () =>
+                void Promise.all(
+                  discarded.map((entry) =>
+                    restoreWork({
+                      ...entry,
+                      action: { type: "restore_interval" },
+                    }),
+                  ),
+                ).catch(() => toast.error(t("saveError"))),
+            },
+          });
+        }
         open(undefined);
         return true;
       } catch (error) {
@@ -106,7 +128,7 @@ export function TrackingTimerProvider({
         return false;
       }
     },
-    [canUse, momentCommand, pending, query.data, t],
+    [canUse, catalogLabels, momentCommand, pending, query.data, restoreWork, t],
   );
 
   const openStart = useCallback(
@@ -188,6 +210,7 @@ export function TrackingTimerProvider({
   return (
     <TimerContext.Provider
       value={{
+        workspaceData: data,
         memberId: me.id,
         query,
         show,

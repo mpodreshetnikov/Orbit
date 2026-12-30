@@ -17,6 +17,9 @@ vi.mock("@/hooks/use-time-tracking", () => ({
 vi.mock("@/hooks/use-time-catalog", () => ({
   useTimeCatalog: () => ({ data: { projects: [], teams: [] } }),
 }));
+vi.mock("@/hooks/use-time-tracking-entries", () => ({
+  useTimeWorkMutation: () => ({ mutateAsync: vi.fn() }),
+}));
 vi.mock("@/hooks/use-time-plans", () => ({
   useTimePlans: () => ({
     data: [{ id: "p", title: "Morning review", team_id: "a", task_id: null }],

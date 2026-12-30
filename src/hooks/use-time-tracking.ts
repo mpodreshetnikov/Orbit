@@ -6,6 +6,7 @@ import { createClient } from "@/lib/supabase";
 import type { Json } from "@/types/database";
 import { catalogKey, goalsKey, plansKey, tasksKey, timeWorkspaceQueries } from "./time-query-keys";
 import { authorization, useTimeUserId } from "./use-time-workspace";
+import { timeReportsKey } from "./use-time-reports";
 
 export const trackingKey = "time-tracking";
 
@@ -59,6 +60,7 @@ export type TrackingTimerSnapshot = {
   sessions: TrackingSession[];
   intervals: TrackingInterval[];
   server_time: string;
+  discarded?: { id: string; revision: number }[];
 };
 type TimerData = TrackingTimerSnapshot & { clockOffset: number };
 export type TrackingTarget = { taskId?: string; planId?: string; title?: string };
@@ -73,6 +75,7 @@ export type TrackingTimerAction =
   | ({ type: "start" | "switch" | "add_parallel"; session_id?: string } & WorkChoice)
   | { type: "pause" | "stop"; at?: string }
   | { type: "resume" }
+  | { type: "continue" }
   | { type: "finish_participant"; session_id: string }
   | { type: "edit_start"; session_id: string; at: string };
 
@@ -199,6 +202,7 @@ export function useTimeTimerCommand(workspaceId: string) {
           userId,
           workspaceId,
           trackingKey,
+          timeReportsKey,
           tasksKey,
           plansKey,
           catalogKey,

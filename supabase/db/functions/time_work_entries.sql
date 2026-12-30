@@ -191,7 +191,9 @@ BEGIN
     deleted_at = CASE WHEN v_type = 'trash_interval' THEN statement_timestamp() WHEN v_type = 'restore_interval' THEN NULL ELSE deleted_at END,
     updated_by = v_actor WHERE id = v_interval.id RETURNING * INTO v_interval;
   IF v_type = 'edit_interval' AND v_interval.source <> 'timer' THEN
-    UPDATE public.time_work_sessions SET started_at = v_start,finished_at = v_end,updated_by = v_actor WHERE id = v_interval.session_id;
+    UPDATE public.time_work_sessions s SET started_at = timing.first_start,finished_at = timing.last_end,updated_by = v_actor
+    FROM (SELECT min(start_at) AS first_start,max(end_at) AS last_end FROM public.time_work_intervals
+      WHERE session_id = v_interval.session_id AND deleted_at IS NULL) timing WHERE s.id = v_interval.session_id;
   END IF;
   RETURN to_jsonb(v_interval);
 END;

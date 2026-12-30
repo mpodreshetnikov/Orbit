@@ -89,6 +89,12 @@ BEGIN
   IF NEW.source <> 'from_plan' AND (NEW.start_at > statement_timestamp() OR NEW.end_at > statement_timestamp()) THEN
     RAISE check_violation USING MESSAGE = 'Recorded work cannot be in the future';
   END IF;
+  IF NEW.deleted_at IS NULL AND (NEW.end_at IS NULL OR NEW.end_at > NEW.start_at)
+    AND EXISTS (SELECT FROM public.time_work_intervals i WHERE i.session_id = NEW.session_id
+      AND i.id <> NEW.id AND i.deleted_at IS NULL AND (NEW.end_at IS NULL OR i.start_at < NEW.end_at)
+      AND (i.end_at IS NULL OR i.end_at > NEW.start_at)) THEN
+    RAISE exclusion_violation USING MESSAGE = 'Intervals of the same session cannot overlap';
+  END IF;
   IF TG_OP = 'UPDATE' AND NEW IS DISTINCT FROM OLD THEN
     NEW.revision := OLD.revision + 1;
     NEW.updated_at := statement_timestamp();

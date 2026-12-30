@@ -35,7 +35,7 @@ VALUES (pg_temp.wtm('task'),pg_temp.wtm('ws'),pg_temp.wtm('team'),'Primary task'
 
 SET LOCAL ROLE authenticated;
 SELECT pg_temp.wtm_login('owner');
-CREATE TEMP TABLE wtm_ids(group_id uuid,revision integer,started timestamptz,pause_at timestamptz,stop_at timestamptz,participant uuid)
+CREATE TEMP TABLE wtm_ids(group_id uuid,revision integer,started timestamptz,pause_at timestamptz,stop_at timestamptz,participant uuid,discarded jsonb)
   ON COMMIT DROP;
 INSERT INTO wtm_ids (pause_at,stop_at) VALUES (pg_temp.wtm_before(90),pg_temp.wtm_before(60));
 SELECT ok((public.time_read_timer(pg_temp.wtm('ws'))->'state') = 'null','timer initially has no state row');
@@ -96,6 +96,19 @@ SELECT is((SELECT extract(epoch FROM end_at - start_at)::integer FROM public.tim
 SELECT is((SELECT count(*) FROM public.time_notifications WHERE type = 'timer.auto_stopped'
   AND recipient_member_id = pg_temp.wtm('peer')),1::bigint,'auto-stop sends one inbox notice');
 SELECT is(public.time_dispatch_timer_maintenance(),0,'repeating maintenance does not stop or notify twice');
+SET LOCAL ROLE authenticated;
+SELECT pg_temp.wtm_login('peer');
+UPDATE wtm_ids SET started = date_trunc('second',statement_timestamp()) - interval '8 seconds';
+SELECT public.time_apply_timer_command(pg_temp.wtm('ws'),pg_temp.wtm('quick-start'),0,
+  jsonb_build_object('type','start','client_at',(SELECT started FROM wtm_ids)));
+UPDATE wtm_ids SET discarded = public.time_apply_timer_command(pg_temp.wtm('ws'),pg_temp.wtm('quick-stop'),pg_temp.wtm_revision(),
+  jsonb_build_object('type','stop','at',started + interval '3 seconds'))->'discarded';
+SELECT is(jsonb_array_length((SELECT discarded FROM wtm_ids)),1,'a dropped interval returns its undo identity');
+SELECT public.time_apply_work_action(pg_temp.wtm('ws'),(SELECT (discarded->0->>'id')::uuid FROM wtm_ids),
+  (SELECT (discarded->0->>'revision')::integer FROM wtm_ids),'{"type":"restore_interval"}');
+SELECT ok((SELECT i.deleted_at IS NULL AND i.end_at - i.start_at = interval '3 seconds' FROM public.time_work_intervals i
+  JOIN wtm_ids w ON i.id = (w.discarded->0->>'id')::uuid),'undo restores the exact time without extending the interval');
+RESET ROLE;
 SET CONSTRAINTS ALL IMMEDIATE;
 SELECT * FROM finish();
 ROLLBACK;

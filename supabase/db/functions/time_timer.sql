@@ -131,6 +131,7 @@ DECLARE
   v_status text;
   v_event text;
   v_existing boolean;
+  v_discarded jsonb;
 BEGIN
   IF p_request_id IS NULL OR jsonb_typeof(p_action) IS DISTINCT FROM 'object' OR v_type IS NULL
     OR v_type NOT IN ('start','switch','add_parallel','pause','resume','stop','finish_participant','edit_start','continue')
@@ -159,6 +160,11 @@ BEGIN
   END IF;
   IF v_existing AND v_started_ago > 0 OR NOT v_existing AND v_type NOT IN ('start','switch','add_parallel') THEN
     RAISE check_violation USING MESSAGE = 'Timer is not in the requested state';
+  END IF;
+  IF v_existing AND v_type <> 'edit_start' AND (v_at < v_timer.status_changed_at OR EXISTS (
+    SELECT FROM public.time_work_sessions s WHERE s.member_id = v_actor AND s.parallel_group_id = v_timer.parallel_group_id
+      AND s.finished_at IS NULL AND s.started_at > v_at)) THEN
+    RAISE check_violation USING MESSAGE = 'Timer moment precedes the last state change';
   END IF;
   IF NOT v_existing THEN
     v_timer.workspace_id := p_workspace_id;
@@ -229,7 +235,10 @@ BEGIN
   END IF;
   INSERT INTO public.time_tracking_requests (workspace_id,member_id,domain,request_id,payload_digest,entity_id)
   VALUES (p_workspace_id,v_actor,'timer',p_request_id,v_digest,v_timer.parallel_group_id);
-  RETURN public.time_timer_snapshot(p_workspace_id,v_actor);
+  SELECT coalesce(jsonb_agg(jsonb_build_object('id',i.id,'revision',i.revision) ORDER BY i.start_at,i.id),'[]')
+  INTO v_discarded FROM public.time_work_intervals i WHERE i.member_id = v_actor AND i.parallel_group_id = v_timer.parallel_group_id
+    AND i.deleted_at = statement_timestamp() AND i.end_at - i.start_at < interval '5 seconds';
+  RETURN public.time_timer_snapshot(p_workspace_id,v_actor) || jsonb_build_object('discarded',v_discarded);
 END;
 $$;
 
