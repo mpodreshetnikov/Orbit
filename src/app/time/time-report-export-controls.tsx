@@ -43,6 +43,20 @@ type ExportProps = {
   filterLabels: string[];
 };
 
+const printReportStyles = `@media print {
+  @page { size: A4; margin: 12mm; }
+  body:has(> .time-report-print) > :not(.time-report-print) { display:none !important; }
+  body > .time-report-print { display:block !important; color:#141414; background:#fff;
+    --foreground:0 0% 8%; --muted-foreground:0 0% 26%; --muted:0 0% 94%; --card:0 0% 100%; --border:0 0% 82%;
+    color-scheme:light; print-color-adjust:exact; -webkit-print-color-adjust:exact; }
+  .time-report-print [data-report-bars] { display:grid; grid-template-columns:repeat(12,minmax(0,1fr)); }
+  .time-report-print [data-report-bars] > span { min-width:0; }
+  .time-report-print h2, .time-report-print h3 { break-after:avoid; }
+  .time-report-print table { width:100%; table-layout:fixed; }
+  .time-report-print tr { break-inside:avoid; }
+  .time-report-print th, .time-report-print td { overflow-wrap:anywhere; }
+}`;
+
 export function TimeReportExport(props: ExportProps) {
   const t = useTranslations("time.reports.export");
   const { data, input, period, report } = props;
@@ -158,19 +172,7 @@ function PrintReport({
     .join(" · ");
   return (
     <article className="time-report-print hidden space-y-4">
-      <style>{`@media print {
-        @page { size: A4; margin: 12mm; }
-        body:has(> .time-report-print) > :not(.time-report-print) { display:none !important; }
-        body > .time-report-print { display:block !important; color:#141414; background:#fff;
-          --foreground:0 0% 8%; --muted-foreground:0 0% 26%; --muted:0 0% 94%; --card:0 0% 100%; --border:0 0% 82%;
-          color-scheme:light; print-color-adjust:exact; -webkit-print-color-adjust:exact; }
-        .time-report-print [data-report-bars] { display:grid; grid-template-columns:repeat(12,minmax(0,1fr)); }
-        .time-report-print [data-report-bars] > span { min-width:0; }
-        .time-report-print h2, .time-report-print h3 { break-after:avoid; }
-        .time-report-print table { width:100%; table-layout:fixed; }
-        .time-report-print tr { break-inside:avoid; }
-        .time-report-print th, .time-report-print td { overflow-wrap:anywhere; }
-      }`}</style>
+      <style>{printReportStyles}</style>
       <header>
         <h2 className="text-xl font-semibold">{t("heading")}</h2>
         <p>

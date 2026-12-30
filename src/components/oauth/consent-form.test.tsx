@@ -1,10 +1,13 @@
 import React from "react";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { NextIntlClientProvider } from "next-intl";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
+import en from "@/messages/en.json";
+import ru from "@/messages/ru.json";
 import { ConsentForm, type ConsentFormProps } from "./consent-form";
 
-function renderForm(overrides: Partial<ConsentFormProps> = {}) {
+function renderForm(overrides: Partial<ConsentFormProps> = {}, locale: "en" | "ru" = "en") {
   const props: ConsentFormProps = {
     clientName: "Claude",
     redirectHost: "claude.ai",
@@ -23,7 +26,12 @@ function renderForm(overrides: Partial<ConsentFormProps> = {}) {
     ...overrides,
   };
 
-  const result = render(<ConsentForm {...props} />);
+  const messages = locale === "ru" ? ru : en;
+  const result = render(
+    <NextIntlClientProvider locale={locale} messages={messages} timeZone="UTC">
+      <ConsentForm {...props} />
+    </NextIntlClientProvider>,
+  );
   const form = result.container.querySelector("form");
   if (!form) {
     throw new Error("consent form did not render a form element");
@@ -90,6 +98,27 @@ describe("ConsentForm", () => {
     });
     expect(screen.getByRole("button", { name: /deny/i })).toHaveAttribute("formnovalidate");
     expect(screen.getByRole("combobox", { name: "Time team" })).toBeRequired();
+  });
+
+  it("renders the Russian Time prompt with the account, redirect destination and team intact", () => {
+    renderForm(
+      {
+        scopeValue: "time:read",
+        scopes: [{ scope: "time:read", description: ru.oauthConsent.scopes.timeRead }],
+        timeTeams: [{ team_id: "team-1", team_name: "Работа", workspace_name: "Семья" }],
+      },
+      "ru",
+    );
+
+    expect(screen.getByText("Подключить Claude?")).toBeVisible();
+    expect(screen.getByText("someone@example.com")).toBeVisible();
+    expect(screen.getByText("claude.ai")).toBeVisible();
+    expect(
+      screen.getByText("Читать данные раздела «Время», доступные выбранной команде."),
+    ).toBeVisible();
+    expect(screen.getByRole("combobox", { name: "Команда «Времени»" })).toBeRequired();
+    expect(screen.getByRole("option", { name: "Семья · Работа" })).toHaveValue("team-1");
+    expect(screen.getByRole("button", { name: "Разрешить" })).toHaveValue("approve");
   });
 
   // Regression: the buttons used to set `disabled` from their own onClick. React

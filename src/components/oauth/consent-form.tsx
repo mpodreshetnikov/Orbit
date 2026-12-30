@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useRef, useState } from "react";
+import { useTranslations } from "next-intl";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Check, Loader2, ShieldCheck } from "lucide-react";
@@ -23,6 +24,10 @@ export interface ConsentFormProps {
   resource: string | null;
   consentToken: string;
   timeTeams?: { team_id: string; team_name: string; workspace_name: string }[];
+}
+
+function highlight(chunks: React.ReactNode) {
+  return <span className="font-medium text-foreground">{chunks}</span>;
 }
 
 /**
@@ -48,6 +53,7 @@ export function ConsentForm({
   consentToken,
   timeTeams,
 }: ConsentFormProps) {
+  const t = useTranslations("oauthConsent");
   const [submitting, setSubmitting] = useState<"approve" | "deny" | null>(null);
   const submittedRef = useRef(false);
 
@@ -71,21 +77,17 @@ export function ConsentForm({
         <CardHeader className="space-y-3">
           <div className="flex items-center gap-2 text-primary">
             <ShieldCheck className="h-5 w-5" aria-hidden="true" />
-            <span className="text-sm font-medium">Connection request</span>
+            <span className="text-sm font-medium">{t("request")}</span>
           </div>
-          <CardTitle className="break-words text-2xl">Connect {clientName}?</CardTitle>
+          <CardTitle className="break-words text-2xl">{t("connect", { clientName })}</CardTitle>
           <CardDescription className="break-words">
-            <span className="font-medium text-foreground">{clientName}</span>{" "}
-            {timeTeams
-              ? "requests the permissions shown below."
-              : "wants to access your health data."}{" "}
-            You are signed in as <span className="font-medium text-foreground">{userEmail}</span>.
+            {t.rich("summary", { clientName, userEmail, highlight })}
           </CardDescription>
         </CardHeader>
 
         <CardContent className="space-y-6">
           <div className="space-y-3">
-            <p className="text-sm font-medium">This will allow it to:</p>
+            <p className="text-sm font-medium">{t("permissions")}</p>
             <ul className="space-y-2">
               {scopes.map(({ scope, description }) => (
                 <li key={scope} className="flex gap-2 text-sm text-muted-foreground">
@@ -97,9 +99,7 @@ export function ConsentForm({
           </div>
 
           <p className="rounded-md bg-muted p-3 text-xs text-muted-foreground">
-            After approving you will be returned to{" "}
-            <span className="font-medium text-foreground">{redirectHost}</span>. You can disconnect
-            at any time from Settings.
+            {t.rich("returnToClient", { redirectHost, highlight })}
           </p>
 
           <form
@@ -116,7 +116,7 @@ export function ConsentForm({
             <input type="hidden" name="consent_token" value={consentToken} />
             {timeTeams && (
               <label className="grid min-w-0 gap-1.5 text-sm font-medium">
-                Time team
+                {t("timeTeam")}
                 <input
                   type="hidden"
                   name="time_team_options"
@@ -129,7 +129,7 @@ export function ConsentForm({
                   defaultValue=""
                 >
                   <option value="" disabled>
-                    Choose a team
+                    {t("chooseTeam")}
                   </option>
                   {timeTeams.map(({ team_id, team_name, workspace_name }) => (
                     <option key={team_id} value={team_id}>
@@ -150,7 +150,7 @@ export function ConsentForm({
               aria-disabled={submitting !== null}
             >
               {submitting === "approve" && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-              Approve
+              {t("approve")}
             </Button>
             <Button
               type="submit"
@@ -162,7 +162,7 @@ export function ConsentForm({
               aria-disabled={submitting !== null}
             >
               {submitting === "deny" && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-              Deny
+              {t("deny")}
             </Button>
           </form>
         </CardContent>

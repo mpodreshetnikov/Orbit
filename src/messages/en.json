@@ -2623,6 +2623,33 @@
       "loggedInAs": "Logged in as"
     }
   },
+  "oauthConsent": {
+    "request": "Connection request",
+    "connect": "Connect {clientName}?",
+    "unknownClient": "An MCP client",
+    "summary": "<highlight>{clientName}</highlight> requests the permissions below. You are signed in as <highlight>{userEmail}</highlight>.",
+    "permissions": "This will allow it to:",
+    "returnToClient": "After you approve, you will return to <highlight>{redirectHost}</highlight>. You can disconnect at any time in Settings.",
+    "timeTeam": "Time team",
+    "chooseTeam": "Choose a team",
+    "approve": "Approve",
+    "deny": "Deny",
+    "errors": {
+      "invalidRequest": "This connection request is not valid",
+      "notSignedIn": "You are not signed in",
+      "signInToConnect": "Sign in to the app and then retry the connection from your MCP client.",
+      "timeUnavailable": "Time access is unavailable",
+      "signInToTimeTeam": "Sign in as an active member of an eligible Time team."
+    },
+    "scopes": {
+      "healthRead": "View your health data: measurements, medical records, lab results, findings, diagnoses, checkups and medications.",
+      "healthWrite": "Add and update health data: record measurements, edit catalog entries, and create or change medications.",
+      "moneyRead": "View your money: bank and manual transactions with their counterparties and receipt lines, accounts and categories.",
+      "moneyWrite": "Change money data you confirm on an Orbit card: manual spends and category create/rename/delete or line recategorize, only after you approve the draft.",
+      "timeRead": "Read Time data visible in the selected team.",
+      "timeDraft": "Propose Time changes for you to review and confirm in Orbit."
+    }
+  },
   "processing": {
     "title": "Processing Records",
     "noJobs": "No records being processed",
