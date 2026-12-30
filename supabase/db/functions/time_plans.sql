@@ -462,7 +462,12 @@ RETURNS trigger LANGUAGE plpgsql SET search_path = '' AS $$
 DECLARE
   v_closed boolean := NEW.completed_at IS NOT NULL OR NEW.canceled_at IS NOT NULL;
   v_state_changed boolean := NEW.completed_at IS DISTINCT FROM OLD.completed_at OR NEW.canceled_at IS DISTINCT FROM OLD.canceled_at;
+  v_title_changed boolean := NEW.title IS DISTINCT FROM OLD.title;
   v_event_id uuid;
+  v_export record;
+  v_link public.time_calendar_links;
+  v_snapshot jsonb;
+  v_patch jsonb;
 BEGIN
   IF v_state_changed AND v_closed AND EXISTS (SELECT FROM public.time_plans p WHERE p.task_id = NEW.id
     AND (p.closed_by_event_id IS NOT NULL OR (p.completed_at IS NULL AND p.canceled_at IS NULL))) THEN
@@ -490,6 +495,41 @@ BEGIN
     closed_by_event_id = CASE WHEN a.sync_state THEN v_event_id ELSE p.closed_by_event_id END,
     updated_by = public.time_current_member(NEW.workspace_id)
   FROM affected a WHERE p.id = a.id AND (p.team_id <> NEW.team_id OR a.sync_state);
+
+  -- Task title is inherited only when the slot has no user override. Queue the
+  -- effective title directly so a rename does not change plan revisions.
+  IF v_title_changed THEN
+    FOR v_export IN
+      SELECT l AS link,p AS plan,ac.settings FROM public.time_calendar_links l
+      JOIN public.time_plans p ON p.id = l.plan_id
+      JOIN public.time_calendar_calendars c ON c.id = l.calendar_id
+      JOIN public.time_calendar_accounts ac ON ac.id = c.account_id
+      JOIN public.time_members m ON m.id = p.member_id AND m.status = 'active'
+      WHERE p.task_id = NEW.id AND p.title IS NULL AND p.deleted_at IS NULL AND p.time_mode <> 'date_only'
+        AND p.team_id = NEW.team_id AND l.member_id = p.member_id AND c.member_id = p.member_id
+        AND l.origin = 'orbit' AND l.can_write AND l.state NOT IN ('paused','detached','remote_deleted')
+        AND ac.status = 'active' AND ac.access_mode = 'read_write'
+        AND ac.settings->>'export_title_mode' = 'full'
+        AND c.state = 'active' AND c.read_enabled AND c.access_role IN ('writer','owner')
+        AND EXISTS (SELECT FROM public.time_team_members tm JOIN public.time_teams t ON t.id = tm.team_id
+          WHERE tm.team_id = c.team_id AND tm.member_id = c.member_id AND t.archived_at IS NULL)
+        AND EXISTS (SELECT FROM public.time_team_members tm JOIN public.time_teams t ON t.id = tm.team_id
+          WHERE tm.team_id = NEW.team_id AND tm.member_id = p.member_id AND t.archived_at IS NULL)
+      ORDER BY p.id FOR UPDATE OF p,l
+    LOOP
+      v_link := v_export.link;
+      v_snapshot := public.time_calendar_plan_snapshot(v_export.plan,v_export.settings);
+      IF v_link.state = 'pending_export' THEN
+        PERFORM public.time_calendar_queue(v_link,'insert',v_snapshot,(v_export.plan).revision);
+      ELSE
+        v_patch := public.time_calendar_patch(v_link.baseline,v_snapshot,
+          ARRAY(SELECT jsonb_array_elements_text(v_link.conflict->'groups')));
+        PERFORM public.time_calendar_queue(v_link,'patch',v_patch,(v_export.plan).revision);
+        UPDATE public.time_calendar_links SET state = CASE WHEN v_patch = '{}' THEN 'synced' ELSE 'pending_push' END,
+          error_code = NULL WHERE id = v_link.id AND conflict IS NULL AND state <> 'error';
+      END IF;
+    END LOOP;
+  END IF;
   RETURN NULL;
 END;
 $$;
