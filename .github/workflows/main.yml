@@ -333,6 +333,8 @@ jobs:
         run: npx playwright install --with-deps chromium
       - name: End-to-end tests
         if: steps.impact.outputs.webImpact == 'true' || steps.impact.outputs.dbImpact == 'true' || steps.impact.outputs.functionsImpact == 'true'
+        env:
+          E2E_SEED_TIME_OWNER: "1"
         run: just test-e2e
       # Failure media only (playwright.config: retain/screenshot on failure → test-results/).
       # Placed immediately after e2e so later unit/mutation failures do not upload an empty blob.

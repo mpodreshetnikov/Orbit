@@ -3,6 +3,7 @@
 const { spawnSync } = require("child_process");
 const fs = require("fs");
 const path = require("path");
+const { seedTimeOwner, shouldSeedTimeOwner } = require("./e2e-time-owner.cjs");
 
 const REQUIRED_PARSER_MODE = "e2e_stub";
 const NPX_BIN = resolveNpxBin();
@@ -267,16 +268,18 @@ function stopSupabaseIfNeeded(shouldStop) {
   return typeof stop.status === "number" ? stop.status : 1;
 }
 
-function main() {
+async function main() {
   let shouldStop = false;
   let exitCode = 1;
 
   try {
+    const seedOwner = shouldSeedTimeOwner(process.env);
     applyE2EDefaultEnv();
     const { vars, shouldStop: shouldStopLocalStack } = loadSupabaseEnv();
     shouldStop = shouldStopLocalStack;
     applyE2EEnv(vars);
     ensureLocalDbReady();
+    if (seedOwner) await seedTimeOwner(vars, readSupabaseProjectId());
     exitCode = runPlaywright();
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
