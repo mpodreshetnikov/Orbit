@@ -9,6 +9,9 @@ import TimePage from "./page";
 
 const hooks = vi.hoisted(() => ({ useTimeWorkspace: vi.fn(), useTimeMutation: vi.fn() }));
 vi.mock("@/hooks/use-time-workspace", () => hooks);
+vi.mock("./time-inbox", () => ({
+  TimeInbox: ({ open }: { open: boolean }) => (open ? <h2>Inbox opened</h2> : null),
+}));
 vi.mock("./today", () => ({ TimeToday: () => <h2>Day plan</h2> }));
 vi.mock("@/components/layout", () => ({
   LanguageSync: () => null,

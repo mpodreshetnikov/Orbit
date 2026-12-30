@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { useTranslations } from "next-intl";
 import { ChevronDown, Layers, LockKeyhole, Plus, UserPlus } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -25,6 +25,8 @@ import { TimeCatalog } from "./catalog";
 import { TimeTasksWithFeatures } from "./tasks";
 import { TeamProcessEntry } from "./team-process";
 import { TimeTrash } from "./trash";
+import { TimeInbox } from "./time-inbox";
+import { parseTimeRoute } from "./time-notice-model";
 import { TimeNavigation, type TimeSection } from "./time-navigation";
 import { TimeToday } from "./today";
 import { WeekGoals } from "./week-goals";
@@ -70,25 +72,43 @@ export default function TimePage() {
 
 function WorkspaceTabs({ data }: Context) {
   const t = useTranslations("time");
-  const [tab, setTab] = useState<TimeSection>(() => {
-    const membership = new Set(
-      data.links.filter((link) => link.member_id === data.me.id).map((link) => link.team_id),
-    );
-    return data.me.role !== "guest" &&
-      data.teams.some((team) => !team.archived_at && membership.has(team.id))
+  const memberTeams = new Set(
+    data.links.filter((link) => link.member_id === data.me.id).map((link) => link.team_id),
+  );
+  const defaultTab =
+    data.me.role !== "guest" &&
+    data.teams.some((team) => !team.archived_at && memberTeams.has(team.id))
       ? "today"
       : "teams";
-  });
+  const [route, setRoute] = useState(() =>
+    typeof window === "undefined" ? undefined : parseTimeRoute(window.location.search),
+  );
+  const [tab, setTab] = useState<TimeSection>(
+    route && route.section !== "inbox" ? route.section : defaultTab,
+  );
+  const [inboxOpen, setInboxOpen] = useState(route?.section === "inbox");
+  useEffect(() => {
+    function restoreRoute() {
+      const restored = parseTimeRoute(window.location.search);
+      setRoute(restored);
+      setTab(restored && restored.section !== "inbox" ? restored.section : defaultTab);
+      setInboxOpen(restored?.section === "inbox");
+    }
+    window.addEventListener("popstate", restoreRoute);
+    return () => window.removeEventListener("popstate", restoreRoute);
+  }, [defaultTab]);
   const [trashEntry, setTrashEntry] = useState<
     | { origin: "projects" | "goals"; week: string; kind?: "goal" }
     | { origin: "tasks"; kind: "task" }
   >();
   const [goalEntry, setGoalEntry] = useState<{ id: string; week: string; projectId: string }>();
   function openTrash(entry: NonNullable<typeof trashEntry>) {
+    clearRoute();
     setTrashEntry(entry);
     setTab("trash");
   }
   function openGoal(id: string, week: string, projectId: string) {
+    clearRoute();
     setGoalEntry({ id, week, projectId });
     setTrashEntry(undefined);
     setTab("goals");
@@ -109,9 +129,24 @@ function WorkspaceTabs({ data }: Context) {
     "trash",
     "profile",
   ];
+  function clearRoute() {
+    if (!route) return;
+    const url = new URL(window.location.href);
+    for (const key of ["section", "plan", "date"]) url.searchParams.delete(key);
+    window.history.replaceState(null, "", url);
+    setRoute(undefined);
+  }
+  function openNoticeRoute(href: string) {
+    const next = parseTimeRoute(new URL(href, window.location.origin).search);
+    if (!next || next.section === "inbox") return;
+    window.history.pushState(null, "", href);
+    setTab(next.section);
+    setRoute(next);
+  }
   function changeSection(value: string) {
     const section = sections.find((key) => key === value);
     if (!section) return;
+    clearRoute();
     setTab(section);
     setTrashEntry(undefined);
     setGoalEntry(undefined);
@@ -125,7 +160,24 @@ function WorkspaceTabs({ data }: Context) {
       className="grid min-w-0 items-start gap-4 lg:grid-cols-[10.75rem_minmax(0,1fr)] lg:gap-8 xl:grid-cols-[11.5rem_minmax(0,1fr)] xl:gap-10"
     >
       <h1 className="sr-only">{t("title")}</h1>
-      <TimeNavigation section={tab} available={sections} onChange={changeSection} />
+      <TimeNavigation
+        section={tab}
+        available={sections}
+        onChange={changeSection}
+        inbox={
+          data.me.kind === "human" && (
+            <TimeInbox
+              data={data}
+              open={inboxOpen}
+              onOpenChange={(open) => {
+                if (!open && route?.section === "inbox") clearRoute();
+                setInboxOpen(open);
+              }}
+              onNavigate={openNoticeRoute}
+            />
+          )
+        }
+      />
       <div className="min-w-0 [&>[role=tabpanel]]:mt-0">
         <TabsContent value="today">
           <TimeToday data={data} />
@@ -150,6 +202,7 @@ function WorkspaceTabs({ data }: Context) {
             onOpenTrash={(week, kind) => openTrash({ origin: "projects", week, kind })}
             onOpenGoal={openGoal}
             onShowTasks={(id, create, directionId) => {
+              clearRoute();
               setProjectContext({ id, create, directionId });
               setTab("tasks");
             }}
@@ -164,7 +217,16 @@ function WorkspaceTabs({ data }: Context) {
           />
         </TabsContent>
         <TabsContent value="planner">
-          <WeekPlanner data={data} />
+          <WeekPlanner
+            data={data}
+            key={
+              route?.section === "planner"
+                ? `${route.date ?? "current"}:${route.id ?? "week"}`
+                : "planner"
+            }
+            initialDate={route?.section === "planner" ? route.date : undefined}
+            initialPlanId={route?.section === "planner" ? route.id : undefined}
+          />
         </TabsContent>
         <TabsContent value="trash">
           <TimeTrash

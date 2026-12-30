@@ -36,61 +36,42 @@ async function ensureNotificationPermission(): Promise<NotificationPermission> {
   return Notification.requestPermission();
 }
 
-/**
- * On every app run (when mounted):
- * - Checks notification permission; if not granted, asks the user for it.
- * - If permission granted, ensures an active push subscription and syncs to API.
- */
+export async function registerPushSubscription(isCancelled = () => false) {
+  if (
+    typeof window === "undefined" ||
+    !("Notification" in window) ||
+    !("serviceWorker" in navigator) ||
+    !("PushManager" in window) ||
+    !VAPID_KEY
+  )
+    return "unsupported";
+  try {
+    const permission = await ensureNotificationPermission();
+    if (isCancelled() || permission !== "granted") return "denied";
+    const registration =
+      (await navigator.serviceWorker.getRegistration()) ?? (await registerServiceWorker());
+    if (!registration || isCancelled()) return "failed";
+    const subscription =
+      (await registration.pushManager.getSubscription()) ??
+      (await registration.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: VAPID_KEY,
+      }));
+    if (isCancelled() || !subscription) return "failed";
+    const { endpoint, keys } = subscription.toJSON();
+    if (!endpoint || !keys?.p256dh || !keys.auth) return "failed";
+    await sendSubscriptionToApi({ endpoint, keys: { p256dh: keys.p256dh, auth: keys.auth } });
+    return "registered";
+  } catch {
+    return "failed";
+  }
+}
+
+/** Keeps the current browser's subscription synced when the app mounts. */
 export function useEnsurePushSubscription(): void {
   useEffect(() => {
-    if (
-      typeof window === "undefined" ||
-      !("Notification" in window) ||
-      !("serviceWorker" in navigator) ||
-      !("PushManager" in window)
-    ) {
-      return;
-    }
-    if (!VAPID_KEY) return;
-
     let cancelled = false;
-
-    const run = async () => {
-      const permission = await ensureNotificationPermission();
-      if (cancelled || permission !== "granted") return;
-
-      let reg: ServiceWorkerRegistration | null | undefined =
-        await navigator.serviceWorker.getRegistration();
-      if (!reg) reg = await registerServiceWorker();
-      if (!reg || cancelled) return;
-
-      let sub = await reg.pushManager.getSubscription();
-      if (!sub) {
-        try {
-          sub = await reg.pushManager.subscribe({
-            userVisibleOnly: true,
-            applicationServerKey: VAPID_KEY,
-          });
-        } catch {
-          return;
-        }
-      }
-      if (cancelled || !sub) return;
-
-      const subscription = sub.toJSON();
-      if (!subscription.endpoint || !subscription.keys?.p256dh || !subscription.keys?.auth) return;
-
-      try {
-        await sendSubscriptionToApi({
-          endpoint: subscription.endpoint,
-          keys: { p256dh: subscription.keys.p256dh, auth: subscription.keys.auth },
-        });
-      } catch {
-        // e.g. 401 when not logged in; ignore
-      }
-    };
-
-    run();
+    void registerPushSubscription(() => cancelled);
     return () => {
       cancelled = true;
     };

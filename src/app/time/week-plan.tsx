@@ -67,16 +67,25 @@ function watchCompact(update: () => void) {
 
 const sorts = ["manual", "project", "priority", "time"] as const;
 
-export function WeekPlanner({ data }: { data: TimeWorkspace }) {
+export function WeekPlanner({
+  data,
+  initialDate,
+  initialPlanId,
+}: {
+  data: TimeWorkspace;
+  initialDate?: string;
+  initialPlanId?: string;
+}) {
   const t = useTranslations("time.planner");
   const repeatText = useTranslations("time.repeat");
   const common = useTranslations("common");
   const locale = useLocale();
   const narrow = useSyncExternalStore(watchCompact, compact, notCompact);
   const myZone = data.settings.time_zone ?? data.workspace.time_zone;
-  const [selected, setSelected] = useState(() => localDay(new Date(), myZone));
+  const [selected, setSelected] = useState(() => initialDate ?? localDay(new Date(), myZone));
   const [memberId, setMemberId] = useState(data.me.id);
   const [editor, setEditor] = useState<PlanEditorTarget>();
+  const [dismissedLink, setDismissedLink] = useState(false);
   const [settings, setSettings] = useState(false);
   const [repeats, setRepeats] = useState(false);
   const [repeat, setRepeat] = useState<RepeatTarget>();
@@ -111,6 +120,12 @@ export function WeekPlanner({ data }: { data: TimeWorkspace }) {
     preferences.planner_sort,
     locale,
   );
+  const linkedSlot =
+    !dismissedLink && initialPlanId
+      ? sorted.find((slot) => slot.plan.id === initialPlanId && slot.editable)
+      : undefined;
+  const editorTarget: PlanEditorTarget | undefined =
+    editor ?? (linkedSlot && { date: linkedSlot.plan.plan_date, plan: linkedSlot.plan });
   const slots = sorted.filter(
     ({ plan, task }) =>
       (source === "all" || plan.source === source) &&
@@ -490,12 +505,15 @@ export function WeekPlanner({ data }: { data: TimeWorkspace }) {
             </div>
           </div>
         ))}
-      {editor && (
+      {editorTarget && (
         <WeekPlanEditor
-          key={`${editor.plan?.id ?? editor.taskId ?? "new"}:${editor.date}:${editor.intent ?? "edit"}`}
+          key={`${editorTarget.plan?.id ?? editorTarget.taskId ?? "new"}:${editorTarget.date}:${editorTarget.intent ?? "edit"}`}
           data={data}
-          target={editor}
-          onClose={() => setEditor(undefined)}
+          target={editorTarget}
+          onClose={() => {
+            setEditor(undefined);
+            setDismissedLink(true);
+          }}
           onSaved={setSelected}
         />
       )}

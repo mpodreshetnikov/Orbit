@@ -45,10 +45,14 @@ export function TimeNavigation({
   section,
   available,
   onChange,
+  inbox,
+  tracking,
 }: {
   section: TimeSection;
   available: TimeSection[];
   onChange: (value: string) => void;
+  inbox?: React.ReactNode;
+  tracking?: React.ReactNode;
 }) {
   const t = useTranslations("time");
   const firstGroup = work.filter((entry) => available.includes(entry));
@@ -83,45 +87,49 @@ export function TimeNavigation({
       );
     });
   return (
-    <>
+    <div className="min-w-0 self-start lg:sticky lg:top-24 lg:border-e lg:pe-3">
+      <div className="flex min-w-0 items-center gap-1 border-b pb-2 lg:mb-2 lg:grid lg:border-0 lg:pb-0">
+        <div className="min-w-0 flex-1 lg:hidden">
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button
+                variant="ghost"
+                className="h-10 w-full min-w-0 justify-start gap-2.5 px-2 text-start font-semibold"
+                aria-label={t("currentSectionMenu", { section: t(current.label) })}
+              >
+                <CurrentIcon
+                  className="size-4 shrink-0 text-teal-700 dark:text-teal-300"
+                  aria-hidden
+                />
+                <span className="min-w-0 flex-1 truncate">{t(current.label)}</span>
+                <Menu className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent
+              align="start"
+              sideOffset={7}
+              collisionPadding={16}
+              className="w-[var(--radix-dropdown-menu-trigger-width)] max-w-[calc(100vw-2rem)] motion-reduce:animate-none"
+            >
+              <DropdownMenuRadioGroup value={section} onValueChange={onChange}>
+                {menuEntries(firstGroup)}
+                <DropdownMenuSeparator />
+                {menuEntries(settings)}
+              </DropdownMenuRadioGroup>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
+        {tracking}
+        {inbox}
+      </div>
       <TabsList
         aria-label={t("sectionMenu")}
-        className="sticky top-24 hidden h-auto min-w-0 flex-col items-stretch justify-start gap-0.5 self-start rounded-none border-e bg-transparent py-0 ps-0 pe-3 lg:flex"
+        className="hidden h-auto min-w-0 flex-col items-stretch justify-start gap-0.5 rounded-none bg-transparent p-0 lg:flex"
       >
         {entries(firstGroup)}
         <div role="presentation" className="my-2.5 border-t" />
         {entries(settings)}
       </TabsList>
-      <div className="min-w-0 border-b pb-2 lg:hidden">
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button
-              variant="ghost"
-              className="h-10 w-full min-w-0 justify-start gap-2.5 px-2 text-start font-semibold"
-              aria-label={t("currentSectionMenu", { section: t(current.label) })}
-            >
-              <CurrentIcon
-                className="size-4 shrink-0 text-teal-700 dark:text-teal-300"
-                aria-hidden
-              />
-              <span className="min-w-0 flex-1 truncate">{t(current.label)}</span>
-              <Menu className="size-4 shrink-0 text-muted-foreground" aria-hidden />
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent
-            align="start"
-            sideOffset={7}
-            collisionPadding={16}
-            className="w-[var(--radix-dropdown-menu-trigger-width)] max-w-[calc(100vw-2rem)] motion-reduce:animate-none"
-          >
-            <DropdownMenuRadioGroup value={section} onValueChange={onChange}>
-              {menuEntries(firstGroup)}
-              <DropdownMenuSeparator />
-              {menuEntries(settings)}
-            </DropdownMenuRadioGroup>
-          </DropdownMenuContent>
-        </DropdownMenu>
-      </div>
-    </>
+    </div>
   );
 }
