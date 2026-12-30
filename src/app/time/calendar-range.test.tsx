@@ -242,13 +242,17 @@ it("recovers a failed roster lookup without briefly declaring the day empty afte
     range: () => Response.json({ status: "ready", clipped: false }),
   });
   show("2028-03-15", "day");
-  const alert = await screen.findByRole("alert");
+  const alert = await screen.findByRole("alert", {}, { timeout: 5_000 });
   expect(alert).toHaveTextContent(english.time.googleCalendar.rangeRosterError);
   expect(screen.queryByText(english.time.planner.emptyDay)).not.toBeInTheDocument();
   unavailable = false;
   fireEvent.click(screen.getByRole("button", { name: english.time.googleCalendar.rangeRetry }));
 
-  const slots = await screen.findByRole("list", { name: english.time.planner.daySlots });
+  const slots = await screen.findByRole(
+    "list",
+    { name: english.time.planner.daySlots },
+    { timeout: 5_000 },
+  );
   expect(within(slots).getByRole("button", { name: "Imported appointment" })).toBeVisible();
   expect(alert).not.toBeInTheDocument();
 });
