@@ -2,6 +2,7 @@ import type { TimeNotice } from "@/hooks/use-time-notices";
 
 export type TimeRoute =
   | { section: "planner"; id?: string; date?: string }
+  | { section: "drafts"; id?: string }
   | { section: "today" | "inbox" | "reports" };
 const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 
@@ -15,6 +16,10 @@ export function parseTimeRoute(search: string): TimeRoute | undefined {
   const params = new URLSearchParams(search);
   const section = params.get("section");
   if (section === "today" || section === "inbox" || section === "reports") return { section };
+  if (section === "drafts") {
+    const id = params.get("draft");
+    return { section, ...(id && uuid.test(id) ? { id } : {}) };
+  }
   if (section !== "planner") return undefined;
   const date = params.get("date");
   const id = params.get("plan");
@@ -32,6 +37,8 @@ export function notificationHref({
   payload,
 }: Pick<TimeNotice, "type" | "entity_id" | "payload">) {
   if (type === "plan.morning_digest" || timerNoticeTitle(type)) return "/time?section=today";
+  if (type.startsWith("draft.") && uuid.test(entity_id))
+    return `/time?section=drafts&draft=${entity_id}`;
   const { plan_date } = noticePayload(payload);
   if (type === "plan.reminder" && uuid.test(entity_id) && isDate(plan_date)) {
     return `/time?${new URLSearchParams({ section: "planner", plan: entity_id, date: plan_date })}`;

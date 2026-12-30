@@ -41,6 +41,7 @@ it("opens an unread plan reminder on its scheduled day and marks it as read", as
   const data = {
     workspace: { id: "family", time_zone: "UTC" },
     me: { id: "member" },
+    members: [],
     settings: { time_zone: "Europe/Berlin" },
   } as TimeWorkspace;
   const navigate = vi.fn();

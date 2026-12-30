@@ -86,15 +86,21 @@ function WorkspaceTabs({ data }: Context) {
     typeof window === "undefined" ? undefined : parseTimeRoute(window.location.search),
   );
   const [tab, setTab] = useState<TimeSection>(
-    route && route.section !== "inbox" ? route.section : defaultTab,
+    route && route.section !== "inbox" && route.section !== "drafts" ? route.section : defaultTab,
   );
-  const [inboxOpen, setInboxOpen] = useState(route?.section === "inbox");
+  const [inboxOpen, setInboxOpen] = useState(
+    route?.section === "inbox" || route?.section === "drafts",
+  );
   useEffect(() => {
     function restoreRoute() {
       const restored = parseTimeRoute(window.location.search);
       setRoute(restored);
-      setTab(restored && restored.section !== "inbox" ? restored.section : defaultTab);
-      setInboxOpen(restored?.section === "inbox");
+      setTab(
+        restored && restored.section !== "inbox" && restored.section !== "drafts"
+          ? restored.section
+          : defaultTab,
+      );
+      setInboxOpen(restored?.section === "inbox" || restored?.section === "drafts");
     }
     window.addEventListener("popstate", restoreRoute);
     return () => window.removeEventListener("popstate", restoreRoute);
@@ -135,15 +141,16 @@ function WorkspaceTabs({ data }: Context) {
   function clearRoute() {
     if (!route) return;
     const url = new URL(window.location.href);
-    for (const key of ["section", "plan", "date"]) url.searchParams.delete(key);
+    for (const key of ["section", "plan", "date", "draft"]) url.searchParams.delete(key);
     window.history.replaceState(null, "", url);
     setRoute(undefined);
   }
   function openNoticeRoute(href: string) {
     const next = parseTimeRoute(new URL(href, window.location.origin).search);
-    if (!next || next.section === "inbox") return;
+    if (!next) return;
     window.history.pushState(null, "", href);
-    setTab(next.section);
+    if (next.section === "inbox" || next.section === "drafts") setInboxOpen(true);
+    else setTab(next.section);
     setRoute(next);
   }
   function changeSection(value: string) {
@@ -171,10 +178,14 @@ function WorkspaceTabs({ data }: Context) {
         inbox={
           data.me.kind === "human" && (
             <TimeInbox
+              key={route?.section === "drafts" ? `drafts:${route.id ?? "all"}` : "inbox"}
               data={data}
+              initialDrafts={route?.section === "drafts"}
+              initialDraftId={route?.section === "drafts" ? route.id : undefined}
               open={inboxOpen}
               onOpenChange={(open) => {
-                if (!open && route?.section === "inbox") clearRoute();
+                if (!open && (route?.section === "inbox" || route?.section === "drafts"))
+                  clearRoute();
                 setInboxOpen(open);
               }}
               onNavigate={openNoticeRoute}

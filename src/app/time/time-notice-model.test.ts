@@ -29,3 +29,12 @@ it("does not offer a snooze that reaches the reminder expiration boundary", () =
     snoozeAt({ ...notification, resolved_at: "2028-02-29T09:00:00Z" }, 5, now),
   ).toBeUndefined();
 });
+
+it("routes a draft notification to review without requesting a decision", () => {
+  const href = notificationHref({ type: "draft.awaiting", entity_id: planId, payload: {} });
+  expect(href).toBe(`/time?section=drafts&draft=${planId}`);
+  expect(parseTimeRoute(new URL(href!, "https://orbit.test").search)).toEqual({
+    section: "drafts",
+    id: planId,
+  });
+});

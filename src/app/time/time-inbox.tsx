@@ -31,26 +31,33 @@ import type { TimeWorkspace } from "@/hooks/use-time-workspace";
 import { cn } from "@/lib/utils";
 import { notificationHref, noticePayload, snoozeAt, timerNoticeTitle } from "./time-notice-model";
 import { TimeNoticeSettings } from "./time-notice-settings";
+import { DraftInboxEntry, TimeDrafts } from "./time-drafts";
 
 export function TimeInbox({
   data,
   open,
   onOpenChange,
   onNavigate,
+  initialDrafts = false,
+  initialDraftId,
 }: {
   data: TimeWorkspace;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onNavigate: (href: string) => void;
+  initialDrafts?: boolean;
+  initialDraftId?: string;
 }) {
   const t = useTranslations("time.inbox");
   const common = useTranslations("common");
+  const draftText = useTranslations("time.drafts");
   const scope = { workspaceId: data.workspace.id, memberId: data.me.id };
   const preferences = useTimeNoticeSettings(scope);
   const badge = preferences.data?.badge ?? "important";
   const countQuery = useTimeNoticeCount(scope, badge);
   const count = badge === "off" ? 0 : (countQuery.data ?? 0);
   const [settings, setSettings] = useState(false);
+  const [drafts, setDrafts] = useState(initialDrafts);
   useEffect(() => {
     if (!preferences.data || (badge !== "off" && countQuery.data === undefined)) return;
     const update = count > 0 ? navigator.setAppBadge?.(count) : navigator.clearAppBadge?.();
@@ -60,7 +67,10 @@ export function TimeInbox({
     <Sheet
       open={open}
       onOpenChange={(value) => {
-        if (!value) setSettings(false);
+        if (!value) {
+          setSettings(false);
+          setDrafts(false);
+        }
         onOpenChange(value);
       }}
     >
@@ -88,10 +98,22 @@ export function TimeInbox({
         className="grid h-dvh w-full min-w-0 auto-rows-max grid-cols-1 content-start gap-4 overflow-y-auto p-4 sm:max-w-xl sm:p-6"
       >
         <SheetHeader className="mr-7 text-left">
-          <SheetTitle>{t(settings ? "settings" : "heading")}</SheetTitle>
-          <SheetDescription>{t(settings ? "settingsHint" : "inboxHint")}</SheetDescription>
+          <SheetTitle>
+            {drafts ? draftText("heading") : t(settings ? "settings" : "heading")}
+          </SheetTitle>
+          <SheetDescription>
+            {drafts ? draftText("hint") : t(settings ? "settingsHint" : "inboxHint")}
+          </SheetDescription>
         </SheetHeader>
-        {settings ? (
+        {drafts ? (
+          <>
+            <Button className="w-fit" variant="ghost" onClick={() => setDrafts(false)}>
+              <ArrowLeft aria-hidden />
+              {t("back")}
+            </Button>
+            <TimeDrafts data={data} initialId={initialDraftId} />
+          </>
+        ) : settings ? (
           <>
             <Button className="w-fit" variant="ghost" onClick={() => setSettings(false)}>
               <ArrowLeft aria-hidden />
@@ -114,15 +136,20 @@ export function TimeInbox({
           </>
         ) : (
           open && (
-            <NoticeList
-              scope={scope}
-              zone={data.settings.time_zone ?? data.workspace.time_zone}
-              onSettings={() => setSettings(true)}
-              onNavigate={(href) => {
-                onOpenChange(false);
-                onNavigate(href);
-              }}
-            />
+            <>
+              {data.members.some((member) => member.kind === "agent") && (
+                <DraftInboxEntry data={data} onOpen={() => setDrafts(true)} />
+              )}
+              <NoticeList
+                scope={scope}
+                zone={data.settings.time_zone ?? data.workspace.time_zone}
+                onSettings={() => setSettings(true)}
+                onNavigate={(href) => {
+                  onOpenChange(false);
+                  onNavigate(href);
+                }}
+              />
+            </>
           )
         )}
       </SheetContent>
