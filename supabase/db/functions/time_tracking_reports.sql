@@ -112,8 +112,19 @@ BEGIN
       CASE p_group_by WHEN 'task' THEN task_title_snapshot WHEN 'direction' THEN direction_name_snapshot
         WHEN 'project' THEN project_name_snapshot WHEN 'team' THEN team_name_snapshot END AS group_name
     FROM public.time_interval_slices(p_member_ids,p_from,p_to,p_filter) d
+  ), member_workspaces AS MATERIALIZED (
+    SELECT DISTINCT i.workspace_id FROM public.time_work_intervals i JOIN slices s ON s.interval_id = i.id
+    WHERE p_group_by = 'member'
+  ), visible_members AS MATERIALIZED (
+    -- Use the same redacted directory as the UI, never raw identity-table access.
+    -- Only workspaces already represented by readable intervals are considered.
+    SELECT m.id,m.display_name FROM member_workspaces w
+    CROSS JOIN LATERAL public.time_list_members(w.workspace_id) m
   ), named AS (
-    SELECT group_id,(array_agg(group_name ORDER BY end_at DESC,interval_id))[1] AS title FROM slices GROUP BY group_id
+    SELECT group_id,CASE WHEN p_group_by = 'member' THEN
+      (SELECT m.display_name FROM visible_members m WHERE m.id = s.group_id)
+      ELSE (array_agg(group_name ORDER BY end_at DESC,interval_id))[1] END AS title
+    FROM slices s GROUP BY group_id
   ), grouped AS (
     SELECT group_id,day,source,member_id,grouping(group_id,day,source,member_id) AS level,
       public.time_work_seconds(range_agg(tstzrange(start_at,end_at,'[)'))) AS seconds FROM slices
