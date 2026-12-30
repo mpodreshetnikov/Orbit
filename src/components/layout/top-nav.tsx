@@ -50,9 +50,15 @@ export function TopNav() {
         <div className="w-full max-w-full md:container md:mx-auto flex h-full min-h-[4rem] items-center justify-between px-4">
           {/* Left: App name + Mini-app switcher */}
           <div className="flex items-center gap-2 sm:gap-4 min-w-0">
-            <Link href="/" className="flex items-center gap-2 font-semibold shrink-0">
-              <Heart className="h-5 w-5 text-primary" />
-              <span className="hidden sm:inline">{t("app.name")}</span>
+            <Link href="/" className="flex shrink-0 items-center gap-2 text-lg font-bold">
+              <svg
+                viewBox="-23 -23 46 46"
+                className="size-7 fill-teal-700 dark:fill-teal-300"
+                aria-hidden="true"
+              >
+                <use href="/icons/orbit.svg#satellite" />
+              </svg>
+              <span className="sr-only sm:not-sr-only">{t("app.name")}</span>
             </Link>
 
             {/* Mini-app switcher - always visible */}
