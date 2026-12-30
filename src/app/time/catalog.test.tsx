@@ -7,6 +7,7 @@ import messages from "@/messages/en.json";
 import {
   TimeCatalogError,
   type CatalogDirection,
+  type CatalogGoal,
   type CatalogProject,
 } from "@/hooks/use-time-catalog";
 import { mondayFor } from "./catalog-dialog";
@@ -64,7 +65,7 @@ const child = {
   deleted_at: null,
   revision: 1,
 };
-const goal = {
+const goal: CatalogGoal = {
   id: "g1",
   project_id: "p1",
   title: "Finish list",
@@ -98,6 +99,7 @@ const defaultData = {
 function show(
   options: {
     data?: Partial<typeof defaultData>;
+    initialWeek?: string;
     catalog?: Partial<{
       projects: (typeof project)[];
       directions: (typeof root)[];
@@ -136,7 +138,11 @@ function show(
   const user = userEvent.setup();
   const rendered = render(
     <NextIntlClientProvider locale="en" messages={messages} timeZone="UTC">
-      <TimeCatalog data={data as never} onOpenTrash={onOpenTrash} />
+      <TimeCatalog
+        data={data as never}
+        initialWeek={options.initialWeek}
+        onOpenTrash={onOpenTrash}
+      />
     </NextIntlClientProvider>,
   );
   return { user, mutateAsync, reset, onOpenTrash, ...rendered };
@@ -451,11 +457,32 @@ describe("Time catalog screen", () => {
 
   it("opens the shared trash from projects and the weekly goals section", async () => {
     const { user, onOpenTrash } = show();
-    await user.click(screen.getByRole("button", { name: "Trash", exact: true }));
-    expect(onOpenTrash).toHaveBeenLastCalledWith();
+    expect(screen.queryByRole("button", { name: "Deleted weekly goals" })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /^Trash$/ }));
+    expect(onOpenTrash).toHaveBeenLastCalledWith(weekStart);
     await user.click(screen.getByRole("button", { name: /AtlasPRJ-1/ }));
+    expect(screen.getByRole("heading", { name: "Weekly goals" })).toBeVisible();
     await user.click(screen.getByRole("button", { name: "Deleted weekly goals" }));
-    expect(onOpenTrash).toHaveBeenLastCalledWith("goal");
+    expect(onOpenTrash).toHaveBeenLastCalledWith(weekStart, "goal");
+  });
+
+  it("carries the selected goal week through Trash and back to the catalog", async () => {
+    const selectedWeek = "2026-01-05";
+    const catalog = {
+      goals: [{ ...goal, week_start: selectedWeek, completed_at: "2026-01-06T12:00:00Z" }],
+    };
+    const { user, onOpenTrash, unmount } = show({ catalog });
+    await user.click(screen.getByRole("button", { name: /AtlasPRJ-1/ }));
+    fireEvent.change(screen.getByLabelText("Week starts on"), { target: { value: selectedWeek } });
+    expect(screen.getByRole("checkbox", { name: "Finish list" })).toBeChecked();
+    await user.click(screen.getByRole("button", { name: /^Trash$/ }));
+    expect(onOpenTrash).toHaveBeenLastCalledWith(selectedWeek);
+    unmount();
+
+    const returned = show({ catalog, initialWeek: onOpenTrash.mock.lastCall?.[0] });
+    await returned.user.click(screen.getByRole("button", { name: /AtlasPRJ-1/ }));
+    expect(screen.getByLabelText("Week starts on")).toHaveValue(selectedWeek);
+    expect(screen.getByRole("checkbox", { name: "Finish list" })).toBeChecked();
   });
 
   it("previews the section consequences, keeps tasks by choice and offers Undo", async () => {

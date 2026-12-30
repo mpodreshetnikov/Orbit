@@ -122,12 +122,14 @@ function RowMenu({ name, actions, busy }: { name: string; actions: MenuAction[];
 
 export function TimeCatalog({
   data,
+  initialWeek,
   onShowTasks,
   onOpenTrash,
 }: {
   data: TimeWorkspace;
+  initialWeek?: string;
   onShowTasks?: (projectId: string, create: boolean, directionId?: string) => void;
-  onOpenTrash?: (kind?: "goal") => void;
+  onOpenTrash?: (week: string, kind?: "goal") => void;
 }) {
   const t = useTranslations("time.catalog");
   const task = useTranslations("time.task");
@@ -138,7 +140,7 @@ export function TimeCatalog({
   const catalog = useTimeCatalog(workspace.id);
   const mutation = useTimeCatalogMutation(workspace.id);
   const [projectId, setProjectId] = useState<string>();
-  const [week, setWeek] = useState(() => weekToday(workspace.time_zone));
+  const [week, setWeek] = useState(() => initialWeek ?? weekToday(workspace.time_zone));
   const [dialog, setDialog] = useState<CatalogDialogState>();
   const [undo, setUndo] = useState<TimeCatalogAction>();
   const [drag, setDrag] = useState<CatalogItem>();
@@ -225,7 +227,6 @@ export function TimeCatalog({
     completed: Boolean(g.completed_at),
     deletedAt: g.deleted_at,
   }));
-  const projectsById = new Map(projects.map((project) => [project.id, project]));
   const directionsById = new Map(directions.map((direction) => [direction.id, direction]));
   const activeProjects = projects.filter((project) => !project.deletedAt);
   const current = activeProjects.find((project) => project.id === projectId);
@@ -506,7 +507,7 @@ export function TimeCatalog({
         )}
         <div className="flex flex-wrap gap-2">
           {onOpenTrash && (
-            <Button variant="outline" onClick={() => onOpenTrash()}>
+            <Button variant="outline" onClick={() => onOpenTrash(week)}>
               <Trash2 aria-hidden />
               {t("trash")}
             </Button>
@@ -648,7 +649,7 @@ export function TimeCatalog({
                 </Button>
               </div>
               {onOpenTrash && (
-                <Button variant="ghost" size="sm" onClick={() => onOpenTrash("goal")}>
+                <Button variant="ghost" size="sm" onClick={() => onOpenTrash(week, "goal")}>
                   {trash("deletedGoals")}
                 </Button>
               )}

@@ -34,10 +34,16 @@ describe("task batch selection", () => {
       "green",
     ]);
   });
+
+  it("adds only the clicked middle row on an ordinary click", () => {
+    const visible = ["red", "green", "blue"];
+    expect([...changeTaskSelection(new Set(["red"]), visible, "green")]).toEqual(["red", "green"]);
+  });
 });
 
 it("keeps a visible selection when a stale event points at a hidden row", () => {
-  expect([...changeTaskSelection(new Set(["green"]), ["red", "green"], "hidden", "red")]).toEqual([
+  const visible = ["red", "green", "blue"];
+  expect([...changeTaskSelection(new Set(["green"]), visible, "hidden", "blue")]).toEqual([
     "green",
   ]);
 });
