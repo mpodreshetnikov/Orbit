@@ -51,6 +51,10 @@ BEGIN;
 -- Time
 \i triggers/time_access.sql
 
+\i triggers/time_allowlist.sql
+
+\i triggers/time_workflow_states.sql
+
 -- ============================================================================
 -- Checkup triggers
 -- ============================================================================

@@ -122,6 +122,11 @@ BEGIN;
 -- Time
 \i functions/time_access.sql
 
+\i functions/time_membership.sql
+\i functions/time_teams.sql
+
+\i functions/time_bootstrap_family.sql
+
 -- Cron entry point functions
 \i functions/run_med_event_generation_for_all_users.sql
 \i functions/run_money_fx_sync_http.sql

@@ -1190,6 +1190,33 @@ CREATE TABLE "public"."time_teams" (
 
 
 --
+-- Name: time_workflow_states; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE "public"."time_workflow_states" (
+    "id" "uuid" DEFAULT "gen_random_uuid"() NOT NULL,
+    "workspace_id" "uuid" NOT NULL,
+    "team_id" "uuid" NOT NULL,
+    "name" "text" NOT NULL,
+    "type" "text" NOT NULL,
+    "color" "text" NOT NULL,
+    "position" integer NOT NULL,
+    "is_type_default" boolean DEFAULT false NOT NULL,
+    "is_duplicate_state" boolean DEFAULT false NOT NULL,
+    "created_at" timestamp with time zone DEFAULT "now"() NOT NULL,
+    "updated_at" timestamp with time zone DEFAULT "now"() NOT NULL,
+    "created_by" "uuid",
+    "updated_by" "uuid",
+    "revision" integer DEFAULT 1 NOT NULL,
+    CONSTRAINT "time_workflow_states_check" CHECK (((NOT "is_duplicate_state") OR ("type" = 'canceled'::"text"))),
+    CONSTRAINT "time_workflow_states_color_check" CHECK (("color" ~ '^#[0-9a-fA-F]{6}$'::"text")),
+    CONSTRAINT "time_workflow_states_name_check" CHECK (("btrim"("name") <> ''::"text")),
+    CONSTRAINT "time_workflow_states_position_check" CHECK (("position" >= 0)),
+    CONSTRAINT "time_workflow_states_type_check" CHECK (("type" = ANY (ARRAY['triage'::"text", 'backlog'::"text", 'unstarted'::"text", 'started'::"text", 'completed'::"text", 'canceled'::"text"])))
+);
+
+
+--
 -- Name: time_workspaces; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -1920,6 +1947,30 @@ ALTER TABLE ONLY "public"."time_teams"
 
 ALTER TABLE ONLY "public"."time_teams"
     ADD CONSTRAINT "time_teams_workspace_id_key_key" UNIQUE ("workspace_id", "key");
+
+
+--
+-- Name: time_workflow_states time_workflow_states_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_workflow_states"
+    ADD CONSTRAINT "time_workflow_states_pkey" PRIMARY KEY ("id");
+
+
+--
+-- Name: time_workflow_states time_workflow_states_team_id_name_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_workflow_states"
+    ADD CONSTRAINT "time_workflow_states_team_id_name_key" UNIQUE ("team_id", "name");
+
+
+--
+-- Name: time_workflow_states time_workflow_states_workspace_id_team_id_id_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_workflow_states"
+    ADD CONSTRAINT "time_workflow_states_workspace_id_team_id_id_key" UNIQUE ("workspace_id", "team_id", "id");
 
 
 --
@@ -2976,6 +3027,20 @@ CREATE INDEX "time_team_members_by_member" ON "public"."time_team_members" USING
 
 
 --
+-- Name: time_workflow_default_per_type; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX "time_workflow_default_per_type" ON "public"."time_workflow_states" USING "btree" ("team_id", "type") WHERE "is_type_default";
+
+
+--
+-- Name: time_workflow_duplicate_per_team; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX "time_workflow_duplicate_per_team" ON "public"."time_workflow_states" USING "btree" ("team_id") WHERE "is_duplicate_state";
+
+
+--
 -- Name: money_line_items audit_money_line_items_edits; Type: TRIGGER; Schema: public; Owner: -
 --
 --
@@ -3012,6 +3077,12 @@ CREATE INDEX "time_team_members_by_member" ON "public"."time_team_members" USING
 -- Name: money_transfer_self_aliases set_money_transfer_self_aliases_normalized_alias; Type: TRIGGER; Schema: public; Owner: -
 --
 --
+-- Name: time_members time_account_unlinked; Type: TRIGGER; Schema: public; Owner: -
+--
+--
+-- Name: allowed_users time_allowlist_changed; Type: TRIGGER; Schema: public; Owner: -
+--
+--
 -- Name: time_audit_events time_audit_append_only; Type: TRIGGER; Schema: public; Owner: -
 --
 --
@@ -3043,6 +3114,12 @@ CREATE INDEX "time_team_members_by_member" ON "public"."time_team_members" USING
 --
 --
 -- Name: time_teams time_team_revision; Type: TRIGGER; Schema: public; Owner: -
+--
+--
+-- Name: time_teams time_team_workflow_defaults; Type: TRIGGER; Schema: public; Owner: -
+--
+--
+-- Name: time_workflow_states time_workflow_revision; Type: TRIGGER; Schema: public; Owner: -
 --
 --
 -- Name: time_workspaces time_workspace_revision; Type: TRIGGER; Schema: public; Owner: -
@@ -4028,6 +4105,30 @@ ALTER TABLE ONLY "public"."time_teams"
 
 ALTER TABLE ONLY "public"."time_teams"
     ADD CONSTRAINT "time_teams_workspace_id_updated_by_fkey" FOREIGN KEY ("workspace_id", "updated_by") REFERENCES "public"."time_members"("workspace_id", "id");
+
+
+--
+-- Name: time_workflow_states time_workflow_states_workspace_id_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_workflow_states"
+    ADD CONSTRAINT "time_workflow_states_workspace_id_created_by_fkey" FOREIGN KEY ("workspace_id", "created_by") REFERENCES "public"."time_members"("workspace_id", "id");
+
+
+--
+-- Name: time_workflow_states time_workflow_states_workspace_id_team_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_workflow_states"
+    ADD CONSTRAINT "time_workflow_states_workspace_id_team_id_fkey" FOREIGN KEY ("workspace_id", "team_id") REFERENCES "public"."time_teams"("workspace_id", "id");
+
+
+--
+-- Name: time_workflow_states time_workflow_states_workspace_id_updated_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_workflow_states"
+    ADD CONSTRAINT "time_workflow_states_workspace_id_updated_by_fkey" FOREIGN KEY ("workspace_id", "updated_by") REFERENCES "public"."time_members"("workspace_id", "id");
 
 
 --
