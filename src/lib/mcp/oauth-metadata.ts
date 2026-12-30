@@ -1,4 +1,4 @@
-import { MCP_SUPPORTED_SCOPES, getIssuer, getResourceIdentifier } from "./config";
+import { getIssuer, getResourceIdentifier, supportedMcpScopes } from "./config";
 
 /**
  * The two discovery documents an MCP client fetches before it can authenticate.
@@ -44,7 +44,7 @@ export function buildAuthorizationServerMetadata(request: Request): Authorizatio
     token_endpoint: `${issuer}/api/oauth/token`,
     registration_endpoint: `${issuer}/api/oauth/register`,
     revocation_endpoint: `${issuer}/api/oauth/revoke`,
-    scopes_supported: [...MCP_SUPPORTED_SCOPES],
+    scopes_supported: [...supportedMcpScopes()],
     response_types_supported: ["code"],
     grant_types_supported: ["authorization_code", "refresh_token"],
     // PKCE is mandatory: no `plain`, and no implicit flow.
@@ -60,7 +60,7 @@ export function buildProtectedResourceMetadata(request: Request): ProtectedResou
   return {
     resource: getResourceIdentifier(request),
     authorization_servers: [getIssuer(request)],
-    scopes_supported: [...MCP_SUPPORTED_SCOPES],
+    scopes_supported: [...supportedMcpScopes()],
     bearer_methods_supported: ["header"],
   };
 }

@@ -67,6 +67,31 @@ describe("ConsentForm", () => {
     expect(sent()).toBe(1);
   });
 
+  it("waits for a team selection before submitting or showing a spinner", async () => {
+    const user = userEvent.setup();
+    const { form, sent } = renderForm({
+      scopeValue: "time:read",
+      timeTeams: [{ team_id: "team-1", team_name: "Operations", workspace_name: "Orbit" }],
+    });
+    const approve = screen.getByRole("button", { name: /approve/i });
+    await user.click(approve);
+    expect(sent()).toBe(0);
+    expect(form).toHaveAttribute("aria-busy", "false");
+    await user.selectOptions(screen.getByRole("combobox", { name: "Time team" }), "team-1");
+    await user.click(approve);
+    expect(sent()).toBe(1);
+    expect(form).toHaveAttribute("aria-busy", "true");
+  });
+
+  it("allows the browser to skip team validation when denying Time consent", () => {
+    renderForm({
+      scopeValue: "time:read",
+      timeTeams: [{ team_id: "team-1", team_name: "Operations", workspace_name: "Orbit" }],
+    });
+    expect(screen.getByRole("button", { name: /deny/i })).toHaveAttribute("formnovalidate");
+    expect(screen.getByRole("combobox", { name: "Time team" })).toBeRequired();
+  });
+
   // Regression: the buttons used to set `disabled` from their own onClick. React
   // re-rendered them as disabled before the browser ran the form's activation
   // behaviour, so the form was never submitted and the consent screen hung on a

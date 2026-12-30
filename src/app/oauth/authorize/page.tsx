@@ -3,14 +3,17 @@ import { buildErrorRedirectUrl, validateAuthorizeRequest } from "@/lib/mcp/autho
 import {
   getOAuthSigningSecret,
   isMcpServerEnabled,
+  hasTimeMcpScope,
   MCP_SCOPE_MONEY_READ,
   MCP_SCOPE_MONEY_WRITE,
   MCP_SCOPE_READ,
   MCP_SCOPE_WRITE,
+  MCP_SCOPE_TIME_READ,
+  MCP_SCOPE_TIME_DRAFT,
 } from "@/lib/mcp/config";
 import { createConsentToken } from "@/lib/mcp/crypto";
 import { getClient } from "@/lib/mcp/oauth-store";
-import { getCurrentUser } from "@/lib/supabase-server";
+import { createServerSupabaseClient, getCurrentUser } from "@/lib/supabase-server";
 import { ConsentForm } from "@/components/oauth/consent-form";
 import { redirect } from "next/navigation";
 import { notFound } from "next/navigation";
@@ -37,6 +40,8 @@ const SCOPE_DESCRIPTIONS: Record<string, string> = {
     "View your money: bank and manual transactions with their counterparties and receipt lines, accounts and categories.",
   [MCP_SCOPE_MONEY_WRITE]:
     "Change money data you confirm on an Orbit card: manual spends and category create/rename/delete or line recategorize, only after you approve the draft.",
+  [MCP_SCOPE_TIME_READ]: "Read Time data visible in the selected team.",
+  [MCP_SCOPE_TIME_DRAFT]: "Propose Time changes for you to review and confirm in Orbit.",
 };
 
 function ErrorPanel({ title, detail }: { title: string; detail: string }) {
@@ -104,6 +109,19 @@ export default async function AuthorizePage({
   }
 
   const { request: authorizeRequest } = validation;
+  const consentForTime = hasTimeMcpScope(authorizeRequest.scope);
+  const timeTeams = consentForTime
+    ? (await (await createServerSupabaseClient()).rpc("time_mcp_consent_teams")).data
+    : null;
+  if (consentForTime && !timeTeams?.length) {
+    return (
+      <ErrorPanel
+        title="Time access is unavailable"
+        detail="Sign in as an active member of an eligible Time team."
+      />
+    );
+  }
+  const teamOptions = timeTeams?.map(({ team_id }) => team_id).join(",");
 
   // The form posts back to us; this HMAC is what stops a user editing the
   // hidden fields to approve a wider scope or a different client than they
@@ -116,6 +134,7 @@ export default async function AuthorizePage({
       state: authorizeRequest.state,
       codeChallenge: authorizeRequest.codeChallenge,
       resource: authorizeRequest.resource,
+      ...(teamOptions ? { timeConsent: { userId: user.id, teams: teamOptions } } : {}),
     },
     getOAuthSigningSecret(),
   );
@@ -141,6 +160,7 @@ export default async function AuthorizePage({
       codeChallenge={authorizeRequest.codeChallenge}
       resource={authorizeRequest.resource}
       consentToken={consentToken}
+      timeTeams={timeTeams ?? undefined}
     />
   );
 }

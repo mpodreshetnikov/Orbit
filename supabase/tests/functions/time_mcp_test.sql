@@ -33,6 +33,13 @@ SELECT pg_temp.mid(label),label,'time-fixture-client',pg_temp.mid('user'),'mcp-t
   'https://example.test/never-call','time:read time:draft','fixture',clock_timestamp()+interval '1 minute',
   clock_timestamp(),pg_temp.mid(team),CASE WHEN label = 'replayed' THEN clock_timestamp() END
 FROM (VALUES ('code-a','team-a'),('code-b','team-b'),('not-approved','private'),('replayed','team-a')) c(label,team);
+INSERT INTO public.mcp_oauth_clients(client_id,client_name,redirect_uris,scope)
+VALUES ('time-fixture-mixed','Mixed fixture',ARRAY['https://example.test/never-call'],'time:read health:read money:read');
+INSERT INTO public.mcp_oauth_authorization_codes(id,code_hash,client_id,auth_user_id,user_email,redirect_uri,scope,
+  code_challenge,expires_at,consumed_at,time_consent_team_id)
+VALUES (pg_temp.mid('code-mixed'),'fixture-mixed','time-fixture-mixed',pg_temp.mid('user'),'mcp-time-fixture@example.test',
+  'https://example.test/never-call','time:read health:read money:read','fixture',
+  clock_timestamp()+interval '1 minute',clock_timestamp(),pg_temp.mid('team-a'));
 
 SET LOCAL ROLE authenticated;
 SELECT pg_temp.mcp_sign_in();
@@ -56,6 +63,8 @@ SELECT throws_ok(format('SELECT * FROM public.time_mcp_issue_grant(%L,%L,%L)',re
   '42501',NULL,'cannot grant an inaccessible team');
 SELECT throws_ok(format('SELECT * FROM public.time_mcp_issue_grant(%L,%L,%L)',repeat('e',64),repeat('f',64),pg_temp.mid('replayed')),
   '42501',NULL,'replayed approval code cannot issue a grant');
+SELECT throws_ok(format('SELECT * FROM public.time_mcp_issue_grant(%L,%L,%L)',repeat('e',64),repeat('f',64),pg_temp.mid('code-mixed')),
+  '42501',NULL,'Time grant issuance rejects mixed domains even when the registered client lists all scopes');
 SELECT is((SELECT count(*) FROM public.time_mcp_resolve_grant((SELECT grant_id FROM mcp_fixture WHERE label='first'),
   pg_temp.mid('user'),'different-client')),0::bigint,'the resolver binds the verified client');
 SELECT is((SELECT team_id FROM public.time_mcp_resolve_grant((SELECT grant_id FROM mcp_fixture WHERE label='first'),

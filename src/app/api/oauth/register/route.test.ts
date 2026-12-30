@@ -61,6 +61,30 @@ describe("POST /api/oauth/register", () => {
     expect(response.status).toBe(201);
   });
 
+  it("registers an explicitly enabled dedicated Time client", async () => {
+    vi.stubEnv("MCP_TIME_ENABLED", "1");
+    const { response, body } = await post({
+      redirect_uris: ["https://example.test/never-call"],
+      scope: "time:read time:draft",
+    });
+    expect(response.status).toBe(201);
+    expect(body.scope).toBe("time:read time:draft");
+  });
+
+  it.each(["time:read health:read", "time:read money:read", "time:write", "time:draft"])(
+    "rejects the dedicated Time registration scope %s",
+    async (scope) => {
+      vi.stubEnv("MCP_TIME_ENABLED", "1");
+      const { response, body } = await post({
+        redirect_uris: ["https://example.test/never-call"],
+        scope,
+      });
+      expect(response.status).toBe(400);
+      expect(body.error).toBe("invalid_scope");
+      expect(store.registerClient).not.toHaveBeenCalled();
+    },
+  );
+
   it.each([
     ["plaintext http on a public host", ["http://evil.example/cb"]],
     ["a fragment", ["https://claude.ai/cb#x"]],

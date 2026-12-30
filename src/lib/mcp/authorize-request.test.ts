@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   buildErrorRedirectUrl,
   buildSuccessRedirectUrl,
@@ -40,6 +40,42 @@ function params(overrides: Record<string, string | null> = {}) {
 }
 
 describe("validateAuthorizeRequest", () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  it("requires explicit Time authorization even for a registered Time client", () => {
+    vi.stubEnv("MCP_SERVER_ENABLED", "1");
+    vi.stubEnv("MCP_TIME_ENABLED", "1");
+    const timeClient = { ...client, scope: "time:read time:draft" };
+    expect(validateAuthorizeRequest(params({ scope: null }), timeClient)).toMatchObject({
+      kind: "redirect",
+      error: "invalid_scope",
+    });
+    expect(validateAuthorizeRequest(params({ scope: timeClient.scope }), timeClient)).toMatchObject(
+      {
+        kind: "ok",
+        request: { scope: "time:read time:draft" },
+      },
+    );
+    vi.stubEnv("MCP_TIME_ENABLED", "");
+    expect(validateAuthorizeRequest(params({ scope: timeClient.scope }), timeClient)).toMatchObject(
+      {
+        kind: "redirect",
+        error: "invalid_scope",
+      },
+    );
+  });
+
+  it.each(["time:read health:read", "time:read money:read", "time:draft", "time:write"])(
+    "rejects the Time scope set %s before narrowing to the client scope",
+    (scope) => {
+      vi.stubEnv("MCP_SERVER_ENABLED", "1");
+      vi.stubEnv("MCP_TIME_ENABLED", "1");
+      expect(validateAuthorizeRequest(params({ scope }), { ...client, scope })).toMatchObject({
+        kind: "redirect",
+        error: "invalid_scope",
+      });
+    },
+  );
   it("accepts a well-formed request", () => {
     const result = validateAuthorizeRequest(params(), client);
 

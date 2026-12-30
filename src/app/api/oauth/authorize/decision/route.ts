@@ -1,6 +1,12 @@
 import { NextResponse } from "next/server";
 import { buildErrorRedirectUrl, buildSuccessRedirectUrl } from "@/lib/mcp/authorize-request";
-import { getOAuthSigningSecret, isMcpServerEnabled } from "@/lib/mcp/config";
+import {
+  getOAuthSigningSecret,
+  hasTimeMcpScope,
+  isMcpServerEnabled,
+  isTimeMcpEnabled,
+  isTimeMcpScopeSet,
+} from "@/lib/mcp/config";
 import { verifyConsentToken } from "@/lib/mcp/crypto";
 import { createAuthorizationCode, getClient } from "@/lib/mcp/oauth-store";
 import { createServerSupabaseClient } from "@/lib/supabase-server";
@@ -37,6 +43,8 @@ export async function POST(request: Request) {
   const state = field("state");
   const resource = field("resource");
   const decision = field("decision");
+  const teams = field("time_team_options");
+  const selectedTeam = field("time_team_id");
 
   if (!clientId || !redirectUri || !scope || !codeChallenge || !consentToken) {
     return new Response("Malformed consent submission.", { status: 400 });
@@ -49,9 +57,24 @@ export async function POST(request: Request) {
     return new Response("This connection request is no longer valid.", { status: 400 });
   }
 
+  const time = hasTimeMcpScope(scope);
+  if (time && (!isTimeMcpEnabled() || !isTimeMcpScopeSet(scope) || !teams)) {
+    return new Response("Time consent is unavailable.", { status: 400 });
+  }
+  const timeSupabase = time ? await createServerSupabaseClient() : null;
+  const timeUser = timeSupabase ? (await timeSupabase.auth.getUser()).data.user : null;
+  if (time && !timeUser) return new Response("You are not signed in.", { status: 401 });
   const consentValid = verifyConsentToken(
     consentToken,
-    { clientId, redirectUri, scope, state, codeChallenge, resource },
+    {
+      clientId,
+      redirectUri,
+      scope,
+      state,
+      codeChallenge,
+      resource,
+      ...(timeUser && teams ? { timeConsent: { userId: timeUser.id, teams } } : {}),
+    },
     getOAuthSigningSecret(),
   );
   if (!consentValid) {
@@ -68,15 +91,22 @@ export async function POST(request: Request) {
     );
   }
 
-  const supabase = await createServerSupabaseClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const supabase = timeSupabase ?? (await createServerSupabaseClient());
+  const user = timeUser ?? (await supabase.auth.getUser()).data.user;
 
   if (!user?.email) {
     return new Response("You are not signed in. Sign in and start the connection again.", {
       status: 401,
     });
+  }
+  if (time) {
+    const available =
+      selectedTeam && teams?.split(",").includes(selectedTeam)
+        ? await supabase.rpc("time_mcp_consent_teams")
+        : null;
+    if (available?.error || !available?.data?.some((team) => team.team_id === selectedTeam)) {
+      return new Response("Choose a team you can still access.", { status: 400 });
+    }
   }
 
   const code = await createAuthorizationCode({
@@ -87,6 +117,7 @@ export async function POST(request: Request) {
     scope,
     codeChallenge,
     resource,
+    ...(time && selectedTeam ? { timeConsentTeamId: selectedTeam } : {}),
   });
 
   // 303 so the browser follows with GET after the form POST.

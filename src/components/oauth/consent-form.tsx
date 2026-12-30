@@ -22,10 +22,11 @@ export interface ConsentFormProps {
   codeChallenge: string;
   resource: string | null;
   consentToken: string;
+  timeTeams?: { team_id: string; team_name: string; workspace_name: string }[];
 }
 
 /**
- * Consent screen for an MCP client requesting access to the Health tools.
+ * Consent screen for an MCP client requesting access to Orbit tools.
  *
  * Submits as a plain form POST so the flow keeps working without JavaScript and
  * so the browser follows the resulting redirect back to the client. The hidden
@@ -45,37 +46,40 @@ export function ConsentForm({
   codeChallenge,
   resource,
   consentToken,
+  timeTeams,
 }: ConsentFormProps) {
   const [submitting, setSubmitting] = useState<"approve" | "deny" | null>(null);
   const submittedRef = useRef(false);
 
-  // The buttons must stay enabled while the submission is in flight. Disabling
-  // the clicked button re-renders it as `disabled` before the browser runs the
-  // form's activation behaviour, and a disabled submit button does not submit
-  // its form -- the spinner would appear and no request would ever be sent.
-  // Double submits are blocked here instead, where the first submission has
-  // already been dispatched.
+  // The browser validates the form before this handler runs. Keep the submitter
+  // enabled so its decision is included in the POST body.
   const handleSubmit = (event: React.FormEvent<HTMLFormElement>) => {
     if (submittedRef.current) {
       event.preventDefault();
       return;
     }
     submittedRef.current = true;
+    const submitter = (event.nativeEvent as SubmitEvent).submitter;
+    setSubmitting(
+      submitter instanceof HTMLButtonElement && submitter.value === "deny" ? "deny" : "approve",
+    );
   };
 
   return (
     <div className="flex min-h-screen items-center justify-center bg-background p-4">
-      <Card className="w-full max-w-md">
+      <Card className="w-full min-w-0 max-w-md">
         <CardHeader className="space-y-3">
           <div className="flex items-center gap-2 text-primary">
             <ShieldCheck className="h-5 w-5" aria-hidden="true" />
             <span className="text-sm font-medium">Connection request</span>
           </div>
-          <CardTitle className="text-2xl">Connect {clientName}?</CardTitle>
-          <CardDescription>
-            <span className="font-medium text-foreground">{clientName}</span> wants to access your
-            health data. You are signed in as{" "}
-            <span className="font-medium text-foreground">{userEmail}</span>.
+          <CardTitle className="break-words text-2xl">Connect {clientName}?</CardTitle>
+          <CardDescription className="break-words">
+            <span className="font-medium text-foreground">{clientName}</span>{" "}
+            {timeTeams
+              ? "requests the permissions shown below."
+              : "wants to access your health data."}{" "}
+            You are signed in as <span className="font-medium text-foreground">{userEmail}</span>.
           </CardDescription>
         </CardHeader>
 
@@ -110,6 +114,31 @@ export function ConsentForm({
             <input type="hidden" name="scope" value={scopeValue} />
             <input type="hidden" name="code_challenge" value={codeChallenge} />
             <input type="hidden" name="consent_token" value={consentToken} />
+            {timeTeams && (
+              <label className="grid min-w-0 gap-1.5 text-sm font-medium">
+                Time team
+                <input
+                  type="hidden"
+                  name="time_team_options"
+                  value={timeTeams.map(({ team_id }) => team_id).join(",")}
+                />
+                <select
+                  name="time_team_id"
+                  className="w-full min-w-0 rounded-md border bg-background p-2"
+                  required
+                  defaultValue=""
+                >
+                  <option value="" disabled>
+                    Choose a team
+                  </option>
+                  {timeTeams.map(({ team_id, team_name, workspace_name }) => (
+                    <option key={team_id} value={team_id}>
+                      {workspace_name} · {team_name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
             {state !== null && <input type="hidden" name="state" value={state} />}
             {resource !== null && <input type="hidden" name="resource" value={resource} />}
 
@@ -119,7 +148,6 @@ export function ConsentForm({
               value="approve"
               className="w-full"
               aria-disabled={submitting !== null}
-              onClick={() => setSubmitting("approve")}
             >
               {submitting === "approve" && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
               Approve
@@ -128,10 +156,10 @@ export function ConsentForm({
               type="submit"
               name="decision"
               value="deny"
+              formNoValidate={Boolean(timeTeams)}
               variant="outline"
               className="w-full"
               aria-disabled={submitting !== null}
-              onClick={() => setSubmitting("deny")}
             >
               {submitting === "deny" && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
               Deny

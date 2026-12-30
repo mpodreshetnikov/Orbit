@@ -22,6 +22,8 @@ export const MCP_SCOPE_MONEY_READ = "money:read";
  * ledger must not create or edit spends until the owner grants this explicitly.
  */
 export const MCP_SCOPE_MONEY_WRITE = "money:write";
+export const MCP_SCOPE_TIME_READ = "time:read";
+export const MCP_SCOPE_TIME_DRAFT = "time:draft";
 export const MCP_DEFAULT_SCOPE = `${MCP_SCOPE_READ} ${MCP_SCOPE_WRITE} ${MCP_SCOPE_MONEY_READ} ${MCP_SCOPE_MONEY_WRITE}`;
 export const MCP_SUPPORTED_SCOPES = [
   MCP_SCOPE_READ,
@@ -61,6 +63,28 @@ export const PROTECTED_RESOURCE_METADATA_PATH = "/.well-known/oauth-protected-re
  */
 export function isMcpServerEnabled(): boolean {
   return process.env.MCP_SERVER_ENABLED === "1";
+}
+
+export function isTimeMcpEnabled(): boolean {
+  return isMcpServerEnabled() && process.env.MCP_TIME_ENABLED === "1";
+}
+
+export function hasTimeMcpScope(scope: string | null | undefined): boolean {
+  return scope?.split(/\s+/).some((value) => value.startsWith("time:")) ?? false;
+}
+
+export function isTimeMcpScopeSet(scope: string | null | undefined): boolean {
+  const values = (scope?.split(/\s+/) ?? []).filter(Boolean);
+  return (
+    values.includes(MCP_SCOPE_TIME_READ) &&
+    values.every((value) => value === MCP_SCOPE_TIME_READ || value === MCP_SCOPE_TIME_DRAFT)
+  );
+}
+
+export function supportedMcpScopes(): readonly string[] {
+  return isTimeMcpEnabled()
+    ? [...MCP_SUPPORTED_SCOPES, MCP_SCOPE_TIME_READ, MCP_SCOPE_TIME_DRAFT]
+    : MCP_SUPPORTED_SCOPES;
 }
 
 function requireEnv(name: string): string {

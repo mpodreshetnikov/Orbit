@@ -9,6 +9,9 @@ const store = vi.hoisted(() => ({
   issueGrant: vi.fn(),
   linkCodeToGrant: vi.fn(),
   revokeGrantChain: vi.fn(),
+  revokeTimeMcpGrantChain: vi.fn(),
+  getOAuthAdminClient: vi.fn(),
+  timeRpc: vi.fn(),
 }));
 
 vi.mock("@/lib/mcp/oauth-store", () => store);
@@ -66,6 +69,7 @@ describe("POST /api/oauth/token", () => {
       grantId: "grant-1",
     });
     store.claimGrantForRotation.mockResolvedValue(null);
+    store.getOAuthAdminClient.mockReturnValue({ rpc: store.timeRpc });
   });
 
   afterEach(() => {
@@ -89,6 +93,45 @@ describe("POST /api/oauth/token", () => {
     // Recorded so a replay of this code knows what to revoke.
     expect(store.linkCodeToGrant).toHaveBeenCalledWith("code-row-1", "grant-1");
   });
+
+  it("uses atomic Time issuance to exchange a consented code and stores only opaque token hashes", async () => {
+    vi.stubEnv("MCP_TIME_ENABLED", "1");
+    store.consumeAuthorizationCode.mockResolvedValue({
+      status: "ok",
+      row: { ...codeRow, scope: "time:read" },
+    });
+    store.timeRpc.mockResolvedValue({
+      data: [{ grant_id: "time-grant", scope: "time:read" }],
+      error: null,
+    });
+    const { response, body } = await post(codeGrantBody());
+    expect(response.status).toBe(200);
+    expect(body).toMatchObject({ scope: "time:read", token_type: "Bearer" });
+    expect(body.access_token).not.toBe(body.refresh_token);
+    expect(store.timeRpc).toHaveBeenCalledExactlyOnceWith("time_mcp_issue_grant", {
+      p_code_id: "code-row-1",
+      p_access_hash: createHash("sha256").update(body.access_token).digest("hex"),
+      p_refresh_hash: createHash("sha256").update(body.refresh_token).digest("hex"),
+    });
+    expect(store.issueGrant).not.toHaveBeenCalled();
+    expect(store.linkCodeToGrant).not.toHaveBeenCalled();
+  });
+
+  it.each(["time:read health:read", "time:read money:read", "time:write"])(
+    "rejects a stored Time code with scope %s without legacy issuance",
+    async (scope) => {
+      vi.stubEnv("MCP_TIME_ENABLED", "1");
+      store.consumeAuthorizationCode.mockResolvedValue({
+        status: "ok",
+        row: { ...codeRow, scope },
+      });
+      const { response, body } = await post(codeGrantBody());
+      expect(response.status).toBe(400);
+      expect(body.error).toBe("invalid_scope");
+      expect(store.issueGrant).not.toHaveBeenCalled();
+      expect(store.timeRpc).not.toHaveBeenCalled();
+    },
+  );
 
   it("never caches a token response", async () => {
     const { response } = await post(codeGrantBody());
@@ -175,6 +218,41 @@ describe("POST /api/oauth/token", () => {
       revoked_at: null,
       refresh_token_expires_at: new Date(Date.now() + 86_400_000).toISOString(),
     };
+
+    it("uses the Time rotation transaction and revokes its chain on replay", async () => {
+      vi.stubEnv("MCP_TIME_ENABLED", "1");
+      store.findGrantByRefreshToken.mockResolvedValue({ ...grant, scope: "time:read time:draft" });
+      store.timeRpc.mockResolvedValue({ data: null, error: { code: "PT409" } });
+      const { response, body } = await post({
+        grant_type: "refresh_token",
+        refresh_token: "fixture-refresh",
+      });
+      expect(response.status).toBe(400);
+      expect(body.error).toBe("invalid_grant");
+      expect(store.timeRpc).toHaveBeenCalledWith(
+        "time_mcp_issue_grant",
+        expect.objectContaining({
+          p_rotated_from: grant.id,
+        }),
+      );
+      expect(store.revokeTimeMcpGrantChain).toHaveBeenCalledWith(grant.id);
+      expect(store.claimGrantForRotation).not.toHaveBeenCalled();
+      expect(store.issueGrant).not.toHaveBeenCalled();
+    });
+
+    it("rejects a mixed-scope refresh without using either issuance path", async () => {
+      vi.stubEnv("MCP_TIME_ENABLED", "1");
+      store.findGrantByRefreshToken.mockResolvedValue({ ...grant, scope: "time:read money:read" });
+      const { response, body } = await post({
+        grant_type: "refresh_token",
+        refresh_token: "fixture-refresh",
+      });
+      expect(response.status).toBe(400);
+      expect(body.error).toBe("invalid_scope");
+      expect(store.timeRpc).not.toHaveBeenCalled();
+      expect(store.claimGrantForRotation).not.toHaveBeenCalled();
+      expect(store.issueGrant).not.toHaveBeenCalled();
+    });
 
     it("claims the old grant before issuing its replacement", async () => {
       store.findGrantByRefreshToken.mockResolvedValue(grant);

@@ -76,9 +76,11 @@ export interface ConsentTokenPayload {
   state: string | null;
   codeChallenge: string;
   resource: string | null;
+  timeConsent?: { userId: string; teams: string };
 }
 
 function canonicalizeConsentPayload(payload: ConsentTokenPayload, expiresAt: number): string {
+  if (payload.timeConsent) return JSON.stringify([payload, expiresAt]);
   return [
     payload.clientId,
     payload.redirectUri,
@@ -146,6 +148,7 @@ export function mintSupabaseUserJwt(params: {
   secret: string;
   nowSeconds?: number;
   ttlSeconds?: number;
+  timeAgent?: { actorId: string; grantId: string; scopes: string[] };
 }): string {
   const now = params.nowSeconds ?? Math.floor(Date.now() / 1000);
   const ttl = params.ttlSeconds ?? SUPABASE_JWT_TTL_SECONDS;
@@ -161,6 +164,13 @@ export function mintSupabaseUserJwt(params: {
     exp: now + ttl,
     app_metadata: { provider: "mcp" },
     user_metadata: {},
+    ...(params.timeAgent
+      ? {
+          time_actor: params.timeAgent.actorId,
+          time_grant: params.timeAgent.grantId,
+          time_scopes: params.timeAgent.scopes,
+        }
+      : {}),
   };
 
   const encodedHeader = base64UrlEncode(Buffer.from(JSON.stringify(header)));

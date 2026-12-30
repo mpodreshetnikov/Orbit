@@ -5,6 +5,7 @@ import {
   MAX_REGISTERED_CLIENTS,
   REFRESH_TOKEN_TTL_SECONDS,
   UNUSED_CLIENT_TTL_MS,
+  hasTimeMcpScope,
   getSupabaseServiceRoleKey,
   getSupabaseUrl,
 } from "./config";
@@ -52,6 +53,7 @@ export interface AuthorizationCodeRow {
   expires_at: string;
   consumed_at: string | null;
   issued_grant_id: string | null;
+  time_consent_team_id?: string | null;
 }
 
 export interface GrantRow {
@@ -234,6 +236,7 @@ export async function createAuthorizationCode(
     scope: string;
     codeChallenge: string;
     resource: string | null;
+    timeConsentTeamId?: string;
   },
   client = getOAuthAdminClient(),
 ): Promise<string> {
@@ -250,6 +253,7 @@ export async function createAuthorizationCode(
     code_challenge: input.codeChallenge,
     code_challenge_method: "S256",
     resource: input.resource,
+    ...(input.timeConsentTeamId ? { time_consent_team_id: input.timeConsentTeamId } : {}),
     expires_at: expiresAt,
   });
 
@@ -276,7 +280,7 @@ export async function consumeAuthorizationCode(
 ): Promise<
   | { status: "ok"; row: AuthorizationCodeRow }
   | { status: "not_found" }
-  | { status: "replayed"; issuedGrantId: string | null }
+  | { status: "replayed"; issuedGrantId: string | null; time?: true }
 > {
   const codeHash = sha256Hex(code);
 
@@ -301,11 +305,23 @@ export async function consumeAuthorizationCode(
   // already spent. Distinguishing the two lets us punish replay specifically.
   const { data: existing } = await client
     .from("mcp_oauth_authorization_codes")
-    .select("id, issued_grant_id, consumed_at")
+    .select("id, issued_grant_id, consumed_at, scope")
     .eq("code_hash", codeHash)
     .maybeSingle();
 
   if (existing && (existing as { consumed_at: string | null }).consumed_at) {
+    if (hasTimeMcpScope(existing.scope)) {
+      // Coordinate with the Time issue transaction so a replay racing
+      // token exchange either blocks issuance or finds the issued grant.
+      const { data: replayed, error: replayError } = await client
+        .from("mcp_oauth_authorization_codes")
+        .update({ time_replayed_at: new Date().toISOString() })
+        .eq("id", existing.id)
+        .select("issued_grant_id")
+        .single();
+      if (replayError) throw new Error("Could not record Time authorization-code reuse.");
+      return { status: "replayed", time: true, issuedGrantId: replayed?.issued_grant_id ?? null };
+    }
     return {
       status: "replayed",
       issuedGrantId: (existing as { issued_grant_id: string | null }).issued_grant_id,
@@ -478,6 +494,11 @@ export async function revokeGrantChain(
   }
 }
 
+export async function revokeTimeMcpGrantChain(grantId: string, client = getOAuthAdminClient()) {
+  const { error } = await client.rpc("time_mcp_revoke_grant_chain", { p_grant_id: grantId });
+  if (error) throw new Error("Could not revoke the Time connection.");
+}
+
 export async function revokeGrantByToken(
   token: string,
   client = getOAuthAdminClient(),
@@ -485,12 +506,13 @@ export async function revokeGrantByToken(
   const tokenHash = sha256Hex(token);
   const { data } = await client
     .from("mcp_oauth_grants")
-    .select("id")
+    .select("id,scope")
     .or(`access_token_hash.eq.${tokenHash},refresh_token_hash.eq.${tokenHash}`)
     .maybeSingle();
 
   if (data) {
-    await revokeGrantChain((data as { id: string }).id, client);
+    if (hasTimeMcpScope(data.scope)) await revokeTimeMcpGrantChain(data.id, client);
+    else await revokeGrantChain(data.id, client);
   }
 }
 
@@ -512,7 +534,8 @@ export async function revokeGrantOwnedByUser(
   if (!grant || grant.auth_user_id !== authUserId) {
     return false;
   }
-  await revokeGrantChain(grantId, client);
+  if (hasTimeMcpScope(grant.scope)) await revokeTimeMcpGrantChain(grantId, client);
+  else await revokeGrantChain(grantId, client);
   return true;
 }
 

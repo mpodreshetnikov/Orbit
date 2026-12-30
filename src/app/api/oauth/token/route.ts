@@ -1,4 +1,9 @@
-import { isMcpServerEnabled } from "@/lib/mcp/config";
+import {
+  hasTimeMcpScope,
+  isMcpServerEnabled,
+  isTimeMcpEnabled,
+  isTimeMcpScopeSet,
+} from "@/lib/mcp/config";
 import { verifyPkceS256 } from "@/lib/mcp/crypto";
 import {
   claimGrantForRotation,
@@ -8,7 +13,10 @@ import {
   issueGrant,
   linkCodeToGrant,
   revokeGrantChain,
+  revokeTimeMcpGrantChain,
+  type IssuedTokens,
 } from "@/lib/mcp/oauth-store";
+import { issueTimeMcpGrant } from "@/lib/mcp/time-oauth";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -35,6 +43,19 @@ function json(body: unknown, status: number): Response {
 
 function oauthError(code: string, description: string, status = 400): Response {
   return json({ error: code, error_description: description }, status);
+}
+
+function tokensResponse(tokens: IssuedTokens) {
+  return json(
+    {
+      access_token: tokens.accessToken,
+      token_type: "Bearer",
+      expires_in: tokens.expiresInSeconds,
+      refresh_token: tokens.refreshToken,
+      scope: tokens.scope,
+    },
+    200,
+  );
 }
 
 async function readParams(request: Request): Promise<URLSearchParams> {
@@ -99,7 +120,8 @@ async function handleAuthorizationCode(params: URLSearchParams): Promise<Respons
     // A code being presented twice means it leaked. Everything the first
     // exchange produced is now suspect, so tear the whole chain down.
     if (claimed.issuedGrantId) {
-      await revokeGrantChain(claimed.issuedGrantId);
+      if (claimed.time) await revokeTimeMcpGrantChain(claimed.issuedGrantId);
+      else await revokeGrantChain(claimed.issuedGrantId);
     }
     return oauthError(
       "invalid_grant",
@@ -130,6 +152,15 @@ async function handleAuthorizationCode(params: URLSearchParams): Promise<Respons
     return oauthError("invalid_client", "Unknown or disabled client.");
   }
 
+  if (hasTimeMcpScope(row.scope)) {
+    if (!isTimeMcpEnabled() || !isTimeMcpScopeSet(row.scope))
+      return oauthError("invalid_scope", "Time access is unavailable.");
+    const issued = await issueTimeMcpGrant({ codeId: row.id });
+    return issued.kind === "issued"
+      ? tokensResponse(issued.tokens)
+      : oauthError("invalid_grant", "Time consent is unavailable.");
+  }
+
   const tokens = await issueGrant({
     clientId: row.client_id,
     authUserId: row.auth_user_id,
@@ -140,16 +171,7 @@ async function handleAuthorizationCode(params: URLSearchParams): Promise<Respons
   // Recorded so a later replay of this code knows what to revoke.
   await linkCodeToGrant(row.id, tokens.grantId);
 
-  return json(
-    {
-      access_token: tokens.accessToken,
-      token_type: "Bearer",
-      expires_in: tokens.expiresInSeconds,
-      refresh_token: tokens.refreshToken,
-      scope: tokens.scope,
-    },
-    200,
-  );
+  return tokensResponse(tokens);
 }
 
 async function handleRefreshToken(params: URLSearchParams): Promise<Response> {
@@ -165,10 +187,12 @@ async function handleRefreshToken(params: URLSearchParams): Promise<Response> {
     return oauthError("invalid_grant", "Refresh token is invalid.");
   }
 
+  const time = hasTimeMcpScope(grant.scope);
   if (grant.revoked_at) {
     // Presenting a revoked refresh token is a replay signal: revoke whatever
     // was rotated out of it too.
-    await revokeGrantChain(grant.id);
+    if (time) await revokeTimeMcpGrantChain(grant.id);
+    else await revokeGrantChain(grant.id);
     return oauthError("invalid_grant", "Refresh token has been revoked.");
   }
 
@@ -178,6 +202,16 @@ async function handleRefreshToken(params: URLSearchParams): Promise<Response> {
 
   if (clientId && clientId !== grant.client_id) {
     return oauthError("invalid_grant", "Refresh token was not issued to this client.");
+  }
+
+  if (time) {
+    if (!isTimeMcpEnabled() || !isTimeMcpScopeSet(grant.scope))
+      return oauthError("invalid_scope", "Time access is unavailable.");
+    const issued = await issueTimeMcpGrant({ previousId: grant.id });
+    if (issued.kind === "replayed") await revokeTimeMcpGrantChain(grant.id);
+    return issued.kind === "issued"
+      ? tokensResponse(issued.tokens)
+      : oauthError("invalid_grant", "Time consent is unavailable.");
   }
 
   // Claim before issuing, not after. Two concurrent refreshes with the same
@@ -201,16 +235,7 @@ async function handleRefreshToken(params: URLSearchParams): Promise<Response> {
     rotatedFrom: claimed.id,
   });
 
-  return json(
-    {
-      access_token: tokens.accessToken,
-      token_type: "Bearer",
-      expires_in: tokens.expiresInSeconds,
-      refresh_token: tokens.refreshToken,
-      scope: tokens.scope,
-    },
-    200,
-  );
+  return tokensResponse(tokens);
 }
 
 export async function OPTIONS() {
