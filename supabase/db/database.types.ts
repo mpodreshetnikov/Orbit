@@ -2663,6 +2663,649 @@ export type Database = {
           },
         ]
       }
+      time_agent_grants: {
+        Row: {
+          agent_member_id: string
+          created_at: string
+          grant_id: string
+          registered_by_member_id: string
+          revoke_reason: string | null
+          revoked_at: string | null
+          revoked_by_member_id: string | null
+          scopes: string[]
+          sponsor_member_id: string
+          workspace_id: string
+        }
+        Insert: {
+          agent_member_id: string
+          created_at?: string
+          grant_id: string
+          registered_by_member_id: string
+          revoke_reason?: string | null
+          revoked_at?: string | null
+          revoked_by_member_id?: string | null
+          scopes: string[]
+          sponsor_member_id: string
+          workspace_id: string
+        }
+        Update: {
+          agent_member_id?: string
+          created_at?: string
+          grant_id?: string
+          registered_by_member_id?: string
+          revoke_reason?: string | null
+          revoked_at?: string | null
+          revoked_by_member_id?: string | null
+          scopes?: string[]
+          sponsor_member_id?: string
+          workspace_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "time_agent_grants_grant_id_fkey"
+            columns: ["grant_id"]
+            isOneToOne: true
+            referencedRelation: "mcp_oauth_grants"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "time_agent_grants_workspace_id_agent_member_id_fkey"
+            columns: ["workspace_id", "agent_member_id"]
+            isOneToOne: false
+            referencedRelation: "time_members"
+            referencedColumns: ["workspace_id", "id"]
+          },
+          {
+            foreignKeyName: "time_agent_grants_workspace_id_registered_by_member_id_fkey"
+            columns: ["workspace_id", "registered_by_member_id"]
+            isOneToOne: false
+            referencedRelation: "time_members"
+            referencedColumns: ["workspace_id", "id"]
+          },
+          {
+            foreignKeyName: "time_agent_grants_workspace_id_revoked_by_member_id_fkey"
+            columns: ["workspace_id", "revoked_by_member_id"]
+            isOneToOne: false
+            referencedRelation: "time_members"
+            referencedColumns: ["workspace_id", "id"]
+          },
+          {
+            foreignKeyName: "time_agent_grants_workspace_id_sponsor_member_id_fkey"
+            columns: ["workspace_id", "sponsor_member_id"]
+            isOneToOne: false
+            referencedRelation: "time_members"
+            referencedColumns: ["workspace_id", "id"]
+          },
+        ]
+      }
+      time_audit_events: {
+        Row: {
+          action: string
+          actor_kind: string
+          actor_member_id: string | null
+          after: Json | null
+          before: Json | null
+          draft_id: string | null
+          id: string
+          occurred_at: string
+          request_id: string
+          target_id: string | null
+          target_type: string
+          via: string
+          workspace_id: string
+        }
+        Insert: {
+          action: string
+          actor_kind: string
+          actor_member_id?: string | null
+          after?: Json | null
+          before?: Json | null
+          draft_id?: string | null
+          id?: string
+          occurred_at?: string
+          request_id?: string
+          target_id?: string | null
+          target_type: string
+          via: string
+          workspace_id: string
+        }
+        Update: {
+          action?: string
+          actor_kind?: string
+          actor_member_id?: string | null
+          after?: Json | null
+          before?: Json | null
+          draft_id?: string | null
+          id?: string
+          occurred_at?: string
+          request_id?: string
+          target_id?: string | null
+          target_type?: string
+          via?: string
+          workspace_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "time_audit_events_workspace_id_actor_member_id_fkey"
+            columns: ["workspace_id", "actor_member_id"]
+            isOneToOne: false
+            referencedRelation: "time_members"
+            referencedColumns: ["workspace_id", "id"]
+          },
+          {
+            foreignKeyName: "time_audit_events_workspace_id_fkey"
+            columns: ["workspace_id"]
+            isOneToOne: false
+            referencedRelation: "time_workspaces"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      time_member_settings: {
+        Row: {
+          closed_on_top: boolean
+          created_at: string
+          created_by: string | null
+          default_team_id: string | null
+          member_id: string
+          prefs: Json
+          revision: number
+          show_time_tracking: boolean
+          time_zone: string | null
+          updated_at: string
+          updated_by: string | null
+          workspace_id: string
+        }
+        Insert: {
+          closed_on_top?: boolean
+          created_at?: string
+          created_by?: string | null
+          default_team_id?: string | null
+          member_id: string
+          prefs?: Json
+          revision?: number
+          show_time_tracking?: boolean
+          time_zone?: string | null
+          updated_at?: string
+          updated_by?: string | null
+          workspace_id: string
+        }
+        Update: {
+          closed_on_top?: boolean
+          created_at?: string
+          created_by?: string | null
+          default_team_id?: string | null
+          member_id?: string
+          prefs?: Json
+          revision?: number
+          show_time_tracking?: boolean
+          time_zone?: string | null
+          updated_at?: string
+          updated_by?: string | null
+          workspace_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "time_member_settings_workspace_id_created_by_fkey"
+            columns: ["workspace_id", "created_by"]
+            isOneToOne: false
+            referencedRelation: "time_members"
+            referencedColumns: ["workspace_id", "id"]
+          },
+          {
+            foreignKeyName: "time_member_settings_workspace_id_default_team_id_fkey"
+            columns: ["workspace_id", "default_team_id"]
+            isOneToOne: false
+            referencedRelation: "time_teams"
+            referencedColumns: ["workspace_id", "id"]
+          },
+          {
+            foreignKeyName: "time_member_settings_workspace_id_member_id_fkey"
+            columns: ["workspace_id", "member_id"]
+            isOneToOne: false
+            referencedRelation: "time_members"
+            referencedColumns: ["workspace_id", "id"]
+          },
+          {
+            foreignKeyName: "time_member_settings_workspace_id_updated_by_fkey"
+            columns: ["workspace_id", "updated_by"]
+            isOneToOne: false
+            referencedRelation: "time_members"
+            referencedColumns: ["workspace_id", "id"]
+          },
+        ]
+      }
+      time_members: {
+        Row: {
+          agent_client_id: string | null
+          auth_user_id: string | null
+          avatar_url: string | null
+          created_at: string
+          created_by: string | null
+          deactivated_at: string | null
+          deactivated_by: string | null
+          deactivation_reason: string | null
+          display_name: string
+          email: string | null
+          handle: string
+          id: string
+          kind: string
+          origin: string
+          person_id: string | null
+          revision: number
+          role: string
+          sponsor_member_id: string | null
+          status: string
+          updated_at: string
+          updated_by: string | null
+          workspace_id: string
+        }
+        Insert: {
+          agent_client_id?: string | null
+          auth_user_id?: string | null
+          avatar_url?: string | null
+          created_at?: string
+          created_by?: string | null
+          deactivated_at?: string | null
+          deactivated_by?: string | null
+          deactivation_reason?: string | null
+          display_name: string
+          email?: string | null
+          handle: string
+          id?: string
+          kind?: string
+          origin?: string
+          person_id?: string | null
+          revision?: number
+          role?: string
+          sponsor_member_id?: string | null
+          status?: string
+          updated_at?: string
+          updated_by?: string | null
+          workspace_id: string
+        }
+        Update: {
+          agent_client_id?: string | null
+          auth_user_id?: string | null
+          avatar_url?: string | null
+          created_at?: string
+          created_by?: string | null
+          deactivated_at?: string | null
+          deactivated_by?: string | null
+          deactivation_reason?: string | null
+          display_name?: string
+          email?: string | null
+          handle?: string
+          id?: string
+          kind?: string
+          origin?: string
+          person_id?: string | null
+          revision?: number
+          role?: string
+          sponsor_member_id?: string | null
+          status?: string
+          updated_at?: string
+          updated_by?: string | null
+          workspace_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "time_members_person_id_fkey"
+            columns: ["person_id"]
+            isOneToOne: false
+            referencedRelation: "persons"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "time_members_workspace_id_created_by_fkey"
+            columns: ["workspace_id", "created_by"]
+            isOneToOne: false
+            referencedRelation: "time_members"
+            referencedColumns: ["workspace_id", "id"]
+          },
+          {
+            foreignKeyName: "time_members_workspace_id_deactivated_by_fkey"
+            columns: ["workspace_id", "deactivated_by"]
+            isOneToOne: false
+            referencedRelation: "time_members"
+            referencedColumns: ["workspace_id", "id"]
+          },
+          {
+            foreignKeyName: "time_members_workspace_id_fkey"
+            columns: ["workspace_id"]
+            isOneToOne: false
+            referencedRelation: "time_workspaces"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "time_members_workspace_id_sponsor_member_id_fkey"
+            columns: ["workspace_id", "sponsor_member_id"]
+            isOneToOne: false
+            referencedRelation: "time_members"
+            referencedColumns: ["workspace_id", "id"]
+          },
+          {
+            foreignKeyName: "time_members_workspace_id_updated_by_fkey"
+            columns: ["workspace_id", "updated_by"]
+            isOneToOne: false
+            referencedRelation: "time_members"
+            referencedColumns: ["workspace_id", "id"]
+          },
+        ]
+      }
+      time_team_key_history: {
+        Row: {
+          active_from: string
+          key: string
+          retired_at: string | null
+          team_id: string
+          workspace_id: string
+        }
+        Insert: {
+          active_from?: string
+          key: string
+          retired_at?: string | null
+          team_id: string
+          workspace_id: string
+        }
+        Update: {
+          active_from?: string
+          key?: string
+          retired_at?: string | null
+          team_id?: string
+          workspace_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "time_team_key_history_workspace_id_team_id_fkey"
+            columns: ["workspace_id", "team_id"]
+            isOneToOne: false
+            referencedRelation: "time_teams"
+            referencedColumns: ["workspace_id", "id"]
+          },
+        ]
+      }
+      time_team_members: {
+        Row: {
+          created_at: string
+          created_by: string | null
+          joined_via: string
+          member_id: string
+          revision: number
+          team_id: string
+          team_role: string
+          updated_at: string
+          updated_by: string | null
+          workspace_id: string
+        }
+        Insert: {
+          created_at?: string
+          created_by?: string | null
+          joined_via?: string
+          member_id: string
+          revision?: number
+          team_id: string
+          team_role?: string
+          updated_at?: string
+          updated_by?: string | null
+          workspace_id: string
+        }
+        Update: {
+          created_at?: string
+          created_by?: string | null
+          joined_via?: string
+          member_id?: string
+          revision?: number
+          team_id?: string
+          team_role?: string
+          updated_at?: string
+          updated_by?: string | null
+          workspace_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "time_team_members_workspace_id_created_by_fkey"
+            columns: ["workspace_id", "created_by"]
+            isOneToOne: false
+            referencedRelation: "time_members"
+            referencedColumns: ["workspace_id", "id"]
+          },
+          {
+            foreignKeyName: "time_team_members_workspace_id_member_id_fkey"
+            columns: ["workspace_id", "member_id"]
+            isOneToOne: false
+            referencedRelation: "time_members"
+            referencedColumns: ["workspace_id", "id"]
+          },
+          {
+            foreignKeyName: "time_team_members_workspace_id_team_id_fkey"
+            columns: ["workspace_id", "team_id"]
+            isOneToOne: false
+            referencedRelation: "time_teams"
+            referencedColumns: ["workspace_id", "id"]
+          },
+          {
+            foreignKeyName: "time_team_members_workspace_id_updated_by_fkey"
+            columns: ["workspace_id", "updated_by"]
+            isOneToOne: false
+            referencedRelation: "time_members"
+            referencedColumns: ["workspace_id", "id"]
+          },
+        ]
+      }
+      time_teams: {
+        Row: {
+          archived_at: string | null
+          auto_archive_after_days: number | null
+          auto_complete_parent: boolean
+          auto_start_on_timer: boolean
+          color_index: number
+          created_at: string
+          created_by: string | null
+          description: string | null
+          estimate_unit: string
+          icon: string | null
+          id: string
+          is_private: boolean
+          key: string
+          name: string
+          next_task_number: number
+          parent_team_id: string | null
+          revision: number
+          sort_order: number
+          subtask_close_policy: string
+          subtask_max_depth: number
+          time_zone: string | null
+          triage_enabled: boolean
+          updated_at: string
+          updated_by: string | null
+          workspace_id: string
+        }
+        Insert: {
+          archived_at?: string | null
+          auto_archive_after_days?: number | null
+          auto_complete_parent?: boolean
+          auto_start_on_timer?: boolean
+          color_index?: number
+          created_at?: string
+          created_by?: string | null
+          description?: string | null
+          estimate_unit?: string
+          icon?: string | null
+          id?: string
+          is_private?: boolean
+          key: string
+          name: string
+          next_task_number?: number
+          parent_team_id?: string | null
+          revision?: number
+          sort_order?: number
+          subtask_close_policy?: string
+          subtask_max_depth?: number
+          time_zone?: string | null
+          triage_enabled?: boolean
+          updated_at?: string
+          updated_by?: string | null
+          workspace_id: string
+        }
+        Update: {
+          archived_at?: string | null
+          auto_archive_after_days?: number | null
+          auto_complete_parent?: boolean
+          auto_start_on_timer?: boolean
+          color_index?: number
+          created_at?: string
+          created_by?: string | null
+          description?: string | null
+          estimate_unit?: string
+          icon?: string | null
+          id?: string
+          is_private?: boolean
+          key?: string
+          name?: string
+          next_task_number?: number
+          parent_team_id?: string | null
+          revision?: number
+          sort_order?: number
+          subtask_close_policy?: string
+          subtask_max_depth?: number
+          time_zone?: string | null
+          triage_enabled?: boolean
+          updated_at?: string
+          updated_by?: string | null
+          workspace_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "time_teams_workspace_id_created_by_fkey"
+            columns: ["workspace_id", "created_by"]
+            isOneToOne: false
+            referencedRelation: "time_members"
+            referencedColumns: ["workspace_id", "id"]
+          },
+          {
+            foreignKeyName: "time_teams_workspace_id_fkey"
+            columns: ["workspace_id"]
+            isOneToOne: false
+            referencedRelation: "time_workspaces"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "time_teams_workspace_id_parent_team_id_fkey"
+            columns: ["workspace_id", "parent_team_id"]
+            isOneToOne: false
+            referencedRelation: "time_teams"
+            referencedColumns: ["workspace_id", "id"]
+          },
+          {
+            foreignKeyName: "time_teams_workspace_id_updated_by_fkey"
+            columns: ["workspace_id", "updated_by"]
+            isOneToOne: false
+            referencedRelation: "time_members"
+            referencedColumns: ["workspace_id", "id"]
+          },
+        ]
+      }
+      time_workspaces: {
+        Row: {
+          auto_join_all_teams: boolean
+          color_index: number
+          created_at: string
+          created_by: string | null
+          default_locale: string
+          default_team_id: string | null
+          deleted_at: string | null
+          description: string | null
+          guest_access_enabled: boolean
+          icon: string | null
+          id: string
+          invitations_enabled: boolean
+          invite_policy: string
+          member_time_visibility: string
+          mode: string
+          name: string
+          revision: number
+          slug: string
+          team_creation_policy: string
+          time_zone: string
+          updated_at: string
+          updated_by: string | null
+          week_start: number
+        }
+        Insert: {
+          auto_join_all_teams?: boolean
+          color_index?: number
+          created_at?: string
+          created_by?: string | null
+          default_locale?: string
+          default_team_id?: string | null
+          deleted_at?: string | null
+          description?: string | null
+          guest_access_enabled?: boolean
+          icon?: string | null
+          id?: string
+          invitations_enabled?: boolean
+          invite_policy?: string
+          member_time_visibility?: string
+          mode?: string
+          name: string
+          revision?: number
+          slug: string
+          team_creation_policy?: string
+          time_zone?: string
+          updated_at?: string
+          updated_by?: string | null
+          week_start?: number
+        }
+        Update: {
+          auto_join_all_teams?: boolean
+          color_index?: number
+          created_at?: string
+          created_by?: string | null
+          default_locale?: string
+          default_team_id?: string | null
+          deleted_at?: string | null
+          description?: string | null
+          guest_access_enabled?: boolean
+          icon?: string | null
+          id?: string
+          invitations_enabled?: boolean
+          invite_policy?: string
+          member_time_visibility?: string
+          mode?: string
+          name?: string
+          revision?: number
+          slug?: string
+          team_creation_policy?: string
+          time_zone?: string
+          updated_at?: string
+          updated_by?: string | null
+          week_start?: number
+        }
+        Relationships: [
+          {
+            foreignKeyName: "time_workspaces_id_created_by_fkey"
+            columns: ["id", "created_by"]
+            isOneToOne: false
+            referencedRelation: "time_members"
+            referencedColumns: ["workspace_id", "id"]
+          },
+          {
+            foreignKeyName: "time_workspaces_id_default_team_id_fkey"
+            columns: ["id", "default_team_id"]
+            isOneToOne: false
+            referencedRelation: "time_teams"
+            referencedColumns: ["workspace_id", "id"]
+          },
+          {
+            foreignKeyName: "time_workspaces_id_updated_by_fkey"
+            columns: ["id", "updated_by"]
+            isOneToOne: false
+            referencedRelation: "time_members"
+            referencedColumns: ["workspace_id", "id"]
+          },
+        ]
+      }
       user_preferences: {
         Row: {
           auth_user_id: string
@@ -3293,6 +3936,33 @@ export type Database = {
           p_minutes_from_now?: number
         }
         Returns: undefined
+      }
+      time_can_manage_team: { Args: { p_team_id: string }; Returns: boolean }
+      time_current_member: { Args: { p_workspace_id: string }; Returns: string }
+      time_family_gate: { Args: never; Returns: boolean }
+      time_has_role: {
+        Args: { p_min_role: string; p_workspace_id: string }
+        Returns: boolean
+      }
+      time_has_team_role: {
+        Args: { p_role: string; p_team_id: string }
+        Returns: boolean
+      }
+      time_is_human_actor: { Args: never; Returns: boolean }
+      time_is_member: { Args: { p_workspace_id: string }; Returns: boolean }
+      time_is_team_member: { Args: { p_team_id: string }; Returns: boolean }
+      time_list_members: {
+        Args: { p_workspace_id: string }
+        Returns: {
+          avatar_url: string
+          display_name: string
+          email: string
+          handle: string
+          id: string
+          kind: string
+          role: string
+          status: string
+        }[]
       }
       undo_dose_intake: {
         Args: { p_dose_event_id: string }
