@@ -24,7 +24,7 @@ type GridProps = {
 };
 
 const hours = Array.from({ length: 24 }, (_, hour) => String(hour).padStart(2, "0") + ":00");
-const gridColumns = "grid min-w-[57rem] grid-cols-[3.5rem_repeat(7,minmax(0,1fr))]";
+
 const gridColors = [
   "border-l-teal-700 bg-teal-50 dark:border-l-teal-400 dark:bg-teal-950",
   "border-l-blue-700 bg-blue-50 dark:border-l-blue-400 dark:bg-blue-950",
@@ -49,6 +49,18 @@ export function PlanWeekGrid({
   const t = useTranslations("time.planner");
   const locale = useLocale();
   const scroller = useRef<HTMLDivElement>(null);
+  const oneDay = days.length === 1;
+  const weekdaysOnly = days.length === 5;
+  const minWidth = weekdaysOnly ? "min-w-[42rem]" : "min-w-[57rem]";
+  const gridColumns = cn(
+    "grid",
+    !oneDay && minWidth,
+    oneDay
+      ? "grid-cols-[3.25rem_minmax(0,1fr)]"
+      : weekdaysOnly
+        ? "grid-cols-[3.5rem_repeat(5,minmax(0,1fr))]"
+        : "grid-cols-[3.5rem_repeat(7,minmax(0,1fr))]",
+  );
   const dateFormat = new Intl.DateTimeFormat(locale, {
     weekday: "short",
     day: "numeric",
@@ -94,6 +106,9 @@ export function PlanWeekGrid({
               {title}
             </p>
           )}
+          {oneDay && plan.location && (
+            <p className="truncate text-xs text-muted-foreground">{plan.location}</p>
+          )}
           {!timed && (
             <p className="truncate text-xs text-muted-foreground">
               <PlanSlotClock plan={plan} />
@@ -129,7 +144,7 @@ export function PlanWeekGrid({
       className="min-w-0 overflow-x-auto rounded-xl border bg-card"
       role="region"
       tabIndex={0}
-      aria-label={t("weekGrid")}
+      aria-label={t(oneDay ? "dayGrid" : "weekGrid")}
     >
       <div className={cn(gridColumns, "border-b")}>
         <div className="self-end p-2 text-right text-xs text-muted-foreground">{t("hours")}</div>
@@ -183,7 +198,10 @@ export function PlanWeekGrid({
       </div>
       <div
         ref={scroller}
-        className="relative max-h-[34rem] min-w-[57rem] overflow-y-auto [scrollbar-width:thin]"
+        className={cn(
+          "relative max-h-[34rem] overflow-y-auto [scrollbar-width:thin]",
+          !oneDay && minWidth,
+        )}
       >
         <div className={gridColumns}>
           <div>

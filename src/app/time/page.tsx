@@ -139,9 +139,9 @@ function WorkspaceTabs({ data }: Context) {
     "profile",
   ];
   function clearRoute() {
-    if (!route) return;
     const url = new URL(window.location.href);
-    for (const key of ["section", "plan", "date", "draft"]) url.searchParams.delete(key);
+    if (!route && !parseTimeRoute(url.search)) return;
+    for (const key of ["section", "plan", "date", "draft", "view"]) url.searchParams.delete(key);
     window.history.replaceState(null, "", url);
     setRoute(undefined);
   }

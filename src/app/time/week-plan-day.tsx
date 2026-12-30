@@ -293,8 +293,9 @@ export function PlanSlotClock({ plan }: { plan: TimePlan }) {
 export function PlanDayList({
   slots,
   empty,
+  showNotes,
   ...controls
-}: SlotControls & { slots: PlanSlot[]; empty?: string }) {
+}: SlotControls & { slots: PlanSlot[]; empty?: string; showNotes?: boolean }) {
   const t = useTranslations("time.planner");
   if (!slots.length)
     return (
@@ -363,6 +364,11 @@ export function PlanDayList({
                   .filter(Boolean)
                   .join(" · ")}
               </p>
+              {showNotes && plan.notes && (
+                <p className="mt-1 whitespace-pre-wrap break-words text-xs text-muted-foreground">
+                  {plan.notes}
+                </p>
+              )}
             </div>
             <PlanSlotMenu slot={slot} {...controls} />
           </li>

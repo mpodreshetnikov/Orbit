@@ -1,12 +1,15 @@
 "use client";
 
-import React, { useState, useSyncExternalStore, type DragEvent } from "react";
+import React, { useState, useSyncExternalStore, type DragEvent, type KeyboardEvent } from "react";
 import { useLocale, useTranslations } from "next-intl";
 import {
   CalendarDays,
+  CalendarRange,
+  Clock3,
   ChevronLeft,
   ChevronRight,
   List,
+  MoreHorizontal,
   Plus,
   Repeat2,
   Settings2,
@@ -22,6 +25,12 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { useTimeCatalog } from "@/hooks/use-time-catalog";
 import {
@@ -41,9 +50,19 @@ import { useTimeTasks } from "@/hooks/use-time-tasks";
 import type { TimeWorkspace } from "@/hooks/use-time-workspace";
 import { cn } from "@/lib/utils";
 import { localDay } from "./task-views";
-import { PlanDayList, PlanDayLoad, type PlanCommand } from "./week-plan-day";
+import { PlanDayList, type PlanCommand } from "./week-plan-day";
 import { WeekPlanEditor, plannerSelectClass, type PlanEditorTarget } from "./week-plan-editor";
 import { PlanWeekGrid } from "./week-plan-grid";
+import { CalendarAgenda, CalendarMonth } from "./week-calendar";
+import { WeekCalendarDate } from "./week-calendar-date";
+import {
+  calendarDates,
+  calendarViews,
+  calendarWindow,
+  parseCalendarView,
+  shiftCalendarPeriod,
+  type CalendarView,
+} from "./week-calendar-model";
 import { WeekRepeatEditor, type RepeatTarget } from "./week-repeat-editor";
 import { WeekRepeatList } from "./week-repeat-list";
 import {
@@ -66,6 +85,25 @@ function watchCompact(update: () => void) {
 }
 
 const sorts = ["manual", "project", "priority", "time"] as const;
+const viewLabels = {
+  week: ["week", CalendarRange],
+  day: ["dayView", Clock3],
+  month: ["monthView", CalendarDays],
+  list: ["byDays", List],
+} as const;
+
+function rememberedView(key: string) {
+  if (typeof window === "undefined") return undefined;
+  const params = new URLSearchParams(window.location.search);
+  const requested =
+    params.get("section") === "planner" ? parseCalendarView(params.get("view")) : undefined;
+  if (requested) return requested;
+  try {
+    return parseCalendarView(localStorage.getItem(key));
+  } catch {
+    return undefined;
+  }
+}
 
 export function WeekPlanner({
   data,
@@ -93,25 +131,41 @@ export function WeekPlanner({
   const [source, setSource] = useState("all");
   const [projectId, setProjectId] = useState("");
   const [teamId, setTeamId] = useState("");
-  const [view, setView] = useState<PlannerAgenda>();
-  const [notice, setNotice] = useState<"saveError" | "stale" | "removed">();
-  const days = weekDates(selected);
-  const week = { memberId, from: days[0], to: days[6] };
-  const own = memberId === data.me.id;
   const workspaceId = data.workspace.id;
+  const viewKey = `time:calendar:view:${workspaceId}:${data.me.id}`;
+  const [view, setView] = useState<CalendarView | undefined>(() => rememberedView(viewKey));
+  const [extended, setExtended] = useState({ earlier: 0, later: 0 });
+  const weekendsKey = `time:calendar:hide-weekends:${workspaceId}:${data.me.id}`;
+  const [hideWeekends, setHideWeekends] = useState(() => {
+    try {
+      return typeof window !== "undefined" && localStorage.getItem(weekendsKey) === "1";
+    } catch {
+      return false;
+    }
+  });
+  const [notice, setNotice] = useState<"saveError" | "stale" | "removed">();
+  const own = memberId === data.me.id;
   const memberZone = useTimePlannerMemberZone(workspaceId, own ? undefined : memberId);
   const today = localDay(new Date(), memberZone.data ?? myZone);
+  const preferenceQuery = useTimePlannerPreferences(workspaceId, data.me.id);
+  const preferences = preferenceQuery.data ?? plannerDefaults;
+  const agenda = view ?? (narrow || preferences.planner_agenda === "by_day" ? "list" : "week");
+  const days = calendarDates(agenda, selected);
+  const period = calendarWindow(agenda, selected, days);
+  const range = {
+    memberId,
+    from: shiftPlanDate(days[0], agenda === "list" ? -7 * extended.earlier : 0),
+    to: shiftPlanDate(days[days.length - 1], agenda === "list" ? 7 * extended.later : 0),
+  };
   const lastBackfill = shiftPlanDate(today, 366);
   const through =
-    own && week.to > shiftPlanDate(today, 90) && week.from <= lastBackfill
-      ? week.to < lastBackfill
-        ? week.to
+    own && range.to > shiftPlanDate(today, 90) && range.from <= lastBackfill
+      ? range.to < lastBackfill
+        ? range.to
         : lastBackfill
       : undefined;
   const backfill = useTimeRecurrenceBackfill(workspaceId, through);
-  const plans = useTimePlans(workspaceId, week);
-  const preferenceQuery = useTimePlannerPreferences(workspaceId, data.me.id);
-  const preferences = preferenceQuery.data ?? plannerDefaults;
+  const plans = useTimePlans(workspaceId, range);
   const tasks = useTimeTasks(workspaceId);
   const catalog = useTimeCatalog(workspaceId);
   const mutation = useTimePlanMutation(workspaceId);
@@ -140,19 +194,26 @@ export function WeekPlanner({
     Number(source !== "all") +
     Number(preferences.planner_sort !== "manual");
   const active = slots.filter(({ plan }) => plan.plan_date === selected);
-  const totals = planTotals(slots.map(({ plan }) => plan));
-  const agenda = view ?? (narrow ? "by_day" : preferences.planner_agenda);
-  const formatter = new Intl.DateTimeFormat(locale, {
+  const totals = planTotals(
+    slots
+      .filter(({ plan }) => plan.plan_date >= period.from && plan.plan_date <= period.to)
+      .map(({ plan }) => plan),
+  );
+  const dateFormatter = new Intl.DateTimeFormat(locale, {
     month: "long",
     day: "numeric",
     year: "numeric",
     timeZone: "UTC",
   });
-  const dayFormat = new Intl.DateTimeFormat(locale, { weekday: "short", timeZone: "UTC" });
-  const range = formatter.formatRange(
-    new Date(`${days[0]}T00:00:00Z`),
-    new Date(`${days[6]}T00:00:00Z`),
-  );
+  const dateRange =
+    agenda === "month"
+      ? new Intl.DateTimeFormat(locale, { month: "long", year: "numeric", timeZone: "UTC" }).format(
+          new Date(`${selected}T00:00:00Z`),
+        )
+      : dateFormatter.formatRange(
+          new Date(`${period.from}T00:00:00Z`),
+          new Date(`${period.to}T00:00:00Z`),
+        );
   const canAdd = own && ["member", "admin", "owner"].includes(data.me.role);
   const loading =
     plans.isPending || tasks.isPending || catalog.isPending || preferenceQuery.isPending;
@@ -175,7 +236,9 @@ export function WeekPlanner({
   }
 
   function reorder(plan: TimePlan, by: -1 | 1) {
-    const list = active.filter((slot) => slot.editable).map((slot) => slot.plan);
+    const list = slots
+      .filter((slot) => slot.editable && slot.plan.plan_date === plan.plan_date)
+      .map((slot) => slot.plan);
     const index = list.findIndex(({ id }) => id === plan.id);
     const neighbor = list[index + by];
     if (!neighbor) return;
@@ -206,110 +269,200 @@ export function WeekPlanner({
     }
   }
 
+  function updateAddress(date: string, view: CalendarView) {
+    const url = new URL(window.location.href);
+    url.searchParams.set("section", "planner");
+    url.searchParams.set("date", date);
+    url.searchParams.set("view", view);
+    url.searchParams.delete("plan");
+    window.history.replaceState(null, "", url);
+  }
+
+  function navigateDate(date: string) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return;
+    if (weekDates(date)[0] !== weekDates(selected)[0]) setExtended({ earlier: 0, later: 0 });
+    setSelected(date);
+    setDismissedLink(true);
+    updateAddress(date, agenda);
+  }
+
+  function changeView(next: CalendarView, date = selected) {
+    setView(next);
+    if (weekDates(date)[0] !== weekDates(selected)[0]) setExtended({ earlier: 0, later: 0 });
+    setSelected(date);
+    setDismissedLink(true);
+    updateAddress(date, next);
+    try {
+      localStorage.setItem(viewKey, next);
+    } catch {
+      /* The current calendar view still applies. */
+    }
+    const plannerAgenda: PlannerAgenda | undefined =
+      next === "week" ? "week_grid" : next === "list" ? "by_day" : undefined;
+    if (plannerAgenda && plannerAgenda !== preferences.planner_agenda)
+      void save({ type: "preferences", patch: { planner_agenda: plannerAgenda } });
+  }
+
+  function keyboard(event: KeyboardEvent) {
+    if (
+      event.altKey ||
+      event.ctrlKey ||
+      event.metaKey ||
+      event.defaultPrevented ||
+      (event.target as HTMLElement).closest(
+        "input,select,textarea,[contenteditable=true],[role=dialog],[role=menu]",
+      )
+    )
+      return;
+    const view = calendarViews[Number(event.key) - 1];
+    if (view) changeView(view);
+    else if (event.key.toLowerCase() === "t") navigateDate(today);
+    else if (event.key === "ArrowLeft" || event.key === "ArrowRight")
+      navigateDate(shiftCalendarPeriod(agenda, selected, event.key === "ArrowLeft" ? -1 : 1));
+    else return;
+    event.preventDefault();
+  }
+
+  const controls = {
+    onOpen: setEditor,
+    onAction: act,
+    onRepeat: own ? setRepeat : undefined,
+    onDragStart: drag,
+    onReorder: preferences.planner_sort === "manual" ? reorder : undefined,
+    pending: mutation.isPending,
+  };
+  const goal = own ? preferences.goal_minutes : undefined;
+  const heading = t(
+    agenda === "month" ? "monthHeading" : agenda === "day" ? "dayHeading" : "weekHeading",
+  );
+  const menu = [
+    ...(canAdd
+      ? [{ label: repeatText("heading"), icon: Repeat2, open: () => setRepeats(true) }]
+      : []),
+    { label: t("settings"), icon: Settings2, open: () => setSettings(true) },
+    { label: t("trash"), icon: Trash2, open: () => setTrash(true) },
+  ];
+
   return (
-    <section className="min-w-0 space-y-3" aria-label={t("heading")}>
-      <header className="flex flex-wrap items-end justify-between gap-3">
+    <section className="min-w-0 space-y-2 sm:space-y-3" aria-label={heading} onKeyDown={keyboard}>
+      <header className="flex min-w-0 flex-wrap items-center justify-between gap-2 sm:items-end sm:gap-3">
         <div className="min-w-0">
-          <h2 className="text-xl font-semibold tracking-tight">{t("heading")}</h2>
-          <p aria-live="polite" className="text-sm capitalize text-muted-foreground">
-            {range}
+          <h2 className="sr-only sm:not-sr-only sm:text-xl sm:font-semibold sm:tracking-tight">
+            {heading}
+          </h2>
+          <p
+            aria-live="polite"
+            className="text-base font-semibold first-letter:uppercase sm:text-sm sm:font-normal sm:text-muted-foreground"
+          >
+            {dateRange}
           </p>
         </div>
-        <div className="flex flex-wrap gap-2">
+        <div className="flex shrink-0 items-center gap-1.5">
+          <div className="hidden gap-2 sm:flex">
+            {menu.map(({ label, icon: Icon, open }) => (
+              <Button key={label} variant="outline" size="icon" aria-label={label} onClick={open}>
+                <Icon aria-hidden />
+              </Button>
+            ))}
+          </div>
           {canAdd && (
             <Button
-              variant="outline"
-              size="icon"
-              aria-label={repeatText("heading")}
-              onClick={() => setRepeats(true)}
+              onClick={() => setEditor({ date: selected })}
+              className="max-[379px]:size-9 max-[379px]:px-0"
             >
-              <Repeat2 aria-hidden />
-            </Button>
-          )}
-          <Button
-            variant="outline"
-            size="icon"
-            aria-label={t("settings")}
-            onClick={() => setSettings(true)}
-          >
-            <Settings2 aria-hidden />
-          </Button>
-          <Button
-            variant="outline"
-            size="icon"
-            aria-label={t("trash")}
-            onClick={() => setTrash(true)}
-          >
-            <Trash2 aria-hidden />
-          </Button>
-          {canAdd && (
-            <Button onClick={() => setEditor({ date: selected })}>
               <Plus aria-hidden />
-              {t("add")}
+              <span className="max-[379px]:sr-only">{t("add")}</span>
             </Button>
           )}
+          <div className="sm:hidden">
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button variant="outline" size="icon" aria-label={t("plannerActions")}>
+                  <MoreHorizontal aria-hidden />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                {menu.map(({ label, icon: Icon, open }) => (
+                  <DropdownMenuItem key={label} onSelect={open}>
+                    <Icon className="size-4" aria-hidden />
+                    {label}
+                  </DropdownMenuItem>
+                ))}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </div>
         </div>
       </header>
-      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 rounded-xl border bg-card p-2">
+      <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1.5 rounded-xl border bg-card p-1.5 sm:p-2">
         <div
           className="flex flex-wrap items-center gap-1"
           role="group"
-          aria-label={t("weekNavigation")}
+          aria-label={t("calendarNavigation")}
         >
           <Button
             variant="ghost"
             size="icon"
-            aria-label={t("previousWeek")}
-            onClick={() => setSelected(shiftPlanDate(selected, -7))}
+            aria-label={t(
+              agenda === "week" || agenda === "list" ? "previousWeek" : "previousPeriod",
+            )}
+            onClick={() => navigateDate(shiftCalendarPeriod(agenda, selected, -1))}
           >
             <ChevronLeft aria-hidden />
           </Button>
-          <Button variant="outline" size="sm" onClick={() => setSelected(today)}>
-            {t("currentWeek")}
+          <Button variant="outline" size="sm" onClick={() => navigateDate(today)}>
+            {t(agenda === "week" || agenda === "list" ? "currentWeek" : "today")}
           </Button>
-          <Button variant="ghost" size="sm" onClick={() => setSelected(shiftPlanDate(today, 7))}>
-            {t("nextWeek")}
-          </Button>
+          {(agenda === "week" || agenda === "list") && (
+            <Button variant="ghost" size="sm" onClick={() => navigateDate(shiftPlanDate(today, 7))}>
+              {t("nextWeek")}
+            </Button>
+          )}
           <Button
             variant="ghost"
             size="icon"
-            aria-label={t("followingWeek")}
-            onClick={() => setSelected(shiftPlanDate(selected, 7))}
+            aria-label={t(
+              agenda === "week" || agenda === "list" ? "followingWeek" : "followingPeriod",
+            )}
+            onClick={() => navigateDate(shiftCalendarPeriod(agenda, selected, 1))}
           >
             <ChevronRight aria-hidden />
           </Button>
+          <WeekCalendarDate date={selected} choose={navigateDate} />
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <div className="flex rounded-lg bg-muted p-0.5" role="group" aria-label={t("agenda")}>
-            {(
-              [
-                ["week_grid", "week", CalendarDays],
-                ["by_day", "byDays", List],
-              ] as const
-            ).map(([value, name, Icon]) => (
-              <Button
-                key={value}
-                variant={agenda === value ? "secondary" : "ghost"}
-                size="sm"
-                aria-pressed={agenda === value}
-                disabled={mutation.isPending}
-                onClick={() => {
-                  setView(value);
-                  if (value !== preferences.planner_agenda)
-                    void save({ type: "preferences", patch: { planner_agenda: value } });
-                }}
-              >
-                <Icon aria-hidden />
-                {t(name)}
-              </Button>
-            ))}
+          <div
+            className="flex min-w-0 flex-wrap rounded-lg bg-muted p-0.5"
+            role="group"
+            aria-label={t("agenda")}
+          >
+            {calendarViews.map((value) => {
+              const [name, Icon] = viewLabels[value];
+              return (
+                <Button
+                  key={value}
+                  variant={agenda === value ? "secondary" : "ghost"}
+                  size="sm"
+                  className="gap-1 px-2 text-xs sm:px-2.5 sm:text-sm max-[479px]:[&_svg]:hidden"
+                  aria-pressed={agenda === value}
+                  disabled={mutation.isPending}
+                  onClick={() => changeView(value)}
+                >
+                  <Icon aria-hidden />
+                  {t(name)}
+                </Button>
+              );
+            })}
           </div>
           <Popover>
             <PopoverTrigger asChild>
-              <Button variant={activeFilters ? "secondary" : "outline"} size="sm">
+              <Button
+                variant={activeFilters ? "secondary" : "outline"}
+                size="sm"
+                className="gap-1 px-2 sm:px-3"
+              >
                 <SlidersHorizontal aria-hidden />
-                {t("filters")}
-                {activeFilters > 0 && ` · ${activeFilters}`}
+                <span className="max-[419px]:sr-only">{t("filters")}</span>
+                {activeFilters > 0 && <span className="tabular-nums">{activeFilters}</span>}
               </Button>
             </PopoverTrigger>
             <PopoverContent align="end" className="grid max-w-[calc(100vw-1.5rem)] gap-2">
@@ -392,7 +545,16 @@ export function WeekPlanner({
           className="flex flex-wrap items-center gap-x-3 gap-y-1 px-2 text-sm tabular-nums"
           role="status"
         >
-          <span className="font-medium">{t("weekProgress", totals)}</span>
+          <span className="font-medium">
+            {t(
+              agenda === "month"
+                ? "monthProgress"
+                : agenda === "day"
+                  ? "dayProgress"
+                  : "weekProgress",
+              totals,
+            )}
+          </span>
           <span className="text-muted-foreground">{t("minutes", { count: totals.minutes })}</span>
           {totals.unestimated > 0 && (
             <span className="text-muted-foreground">
@@ -439,72 +601,83 @@ export function WeekPlanner({
           </Button>
         </div>
       )}
-      {!loading &&
-        !failed &&
-        (agenda === "week_grid" ? (
+      {!loading && !failed && (agenda === "week" || agenda === "day") && (
+        <div
+          className={cn(
+            "min-w-0",
+            agenda === "day" && "grid gap-3 xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]",
+          )}
+        >
           <PlanWeekGrid
-            days={days}
+            days={
+              hideWeekends && agenda === "week"
+                ? days.filter((date) => planWeekday(date) < 6)
+                : days
+            }
             today={today}
             slots={slots}
-            goal={own ? preferences.goal_minutes : undefined}
+            goal={goal}
             onOpen={setEditor}
             onAction={act}
-            onRepeat={own ? setRepeat : undefined}
+            onRepeat={controls.onRepeat}
             canAdd={canAdd}
             onDrop={drop}
             onDragStart={drag}
             pending={mutation.isPending}
           />
-        ) : (
-          <div className="rounded-xl border bg-card">
-            <div
-              className="grid grid-cols-7 border-b p-1.5 sm:p-2"
-              role="group"
-              aria-label={t("days")}
+          {agenda === "day" && (
+            <section className="min-w-0 space-y-2">
+              <h3 className="text-sm font-semibold">{t("daySlots")}</h3>
+              <PlanDayList slots={active} {...controls} showNotes />
+            </section>
+          )}
+        </div>
+      )}
+      {!loading && !failed && agenda === "month" && (
+        <CalendarMonth
+          dates={days}
+          selected={selected}
+          today={today}
+          slots={slots}
+          goal={goal}
+          select={navigateDate}
+          openDay={(date) => changeView("day", date)}
+          onDrop={drop}
+          controls={controls}
+          hideWeekends={hideWeekends}
+          narrow={narrow}
+        />
+      )}
+      {!loading && !failed && agenda === "list" && (
+        <>
+          <CalendarAgenda
+            dates={days}
+            selected={selected}
+            today={today}
+            slots={slots}
+            goal={goal}
+            select={navigateDate}
+            onDrop={drop}
+            controls={controls}
+          />
+          <div className="flex flex-wrap justify-between gap-2">
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => setExtended({ ...extended, earlier: extended.earlier + 1 })}
             >
-              {days.map((date) => (
-                <button
-                  key={date}
-                  type="button"
-                  aria-pressed={selected === date}
-                  aria-current={date === today ? "date" : undefined}
-                  aria-label={formatter.format(new Date(`${date}T00:00:00Z`))}
-                  onClick={() => setSelected(date)}
-                  onDragOver={(event) => {
-                    if (event.dataTransfer.types.includes("application/x-orbit-plan"))
-                      event.preventDefault();
-                  }}
-                  onDrop={(event) => drop(event, date)}
-                  className={cn(
-                    "grid min-h-12 place-items-center rounded-lg px-0.5 py-1 text-xs capitalize hover:bg-muted",
-                    selected === date &&
-                      "bg-teal-100 text-teal-950 hover:bg-teal-100 dark:bg-teal-950 dark:text-teal-100",
-                  )}
-                >
-                  {dayFormat.format(new Date(`${date}T00:00:00Z`))}
-                  <span className="text-base font-semibold tabular-nums">
-                    {Number(date.slice(8))}
-                  </span>
-                </button>
-              ))}
-            </div>
-            <div className="grid gap-3 p-3 sm:p-4">
-              <PlanDayLoad
-                plans={active.map(({ plan }) => plan)}
-                goal={own ? preferences.goal_minutes : undefined}
-              />
-              <PlanDayList
-                slots={active}
-                onOpen={setEditor}
-                onAction={act}
-                onRepeat={own ? setRepeat : undefined}
-                onDragStart={drag}
-                onReorder={preferences.planner_sort === "manual" ? reorder : undefined}
-                pending={mutation.isPending}
-              />
-            </div>
+              {t("loadEarlierDays")}
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => setExtended({ ...extended, later: extended.later + 1 })}
+            >
+              {t("loadLaterDays")}
+            </Button>
           </div>
-        ))}
+        </>
+      )}
       {editorTarget && (
         <WeekPlanEditor
           key={`${editorTarget.plan?.id ?? editorTarget.taskId ?? "new"}:${editorTarget.date}:${editorTarget.intent ?? "edit"}`}
@@ -514,7 +687,7 @@ export function WeekPlanner({
             setEditor(undefined);
             setDismissedLink(true);
           }}
-          onSaved={setSelected}
+          onSaved={navigateDate}
         />
       )}
       {repeat && (
@@ -524,36 +697,48 @@ export function WeekPlanner({
       {settings && (
         <PlannerSettings
           goal={preferences.goal_minutes}
+          weekendsHidden={hideWeekends}
           busy={mutation.isPending}
           error={notice === "saveError" || notice === "stale"}
           onClose={() => setSettings(false)}
-          onSave={async (goal) => {
-            if (await save({ type: "preferences", patch: { goal_minutes: goal } }))
-              setSettings(false);
+          onSave={async (goal, weekendsHidden) => {
+            if (!(await save({ type: "preferences", patch: { goal_minutes: goal } }))) return;
+            setHideWeekends(weekendsHidden);
+            try {
+              localStorage.setItem(weekendsKey, weekendsHidden ? "1" : "0");
+            } catch {
+              /* The current setting still applies. */
+            }
+            setSettings(false);
           }}
         />
       )}
-      {trash && <PlannerTrash data={data} week={week} onClose={() => setTrash(false)} />}
+      {trash && (
+        <PlannerTrash data={data} week={{ memberId, ...period }} onClose={() => setTrash(false)} />
+      )}
     </section>
   );
 }
 
 function PlannerSettings({
   goal,
+  weekendsHidden,
   busy,
   error,
   onClose,
   onSave,
 }: {
   goal: number;
+  weekendsHidden: boolean;
   busy: boolean;
   error: boolean;
   onClose: () => void;
-  onSave: (goal: number) => void;
+  onSave: (goal: number, weekendsHidden: boolean) => void;
 }) {
   const t = useTranslations("time.planner");
   const common = useTranslations("common");
   const [minutes, setMinutes] = useState(String(goal));
+  const [hidden, setHidden] = useState(weekendsHidden);
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
       <DialogContent className="w-[calc(100%-1.5rem)] rounded-xl">
@@ -565,7 +750,7 @@ function PlannerSettings({
           className="grid gap-4"
           onSubmit={(event) => {
             event.preventDefault();
-            onSave(Number(minutes));
+            onSave(Number(minutes), hidden);
           }}
         >
           <label className="grid gap-2 text-sm font-medium">
@@ -578,6 +763,14 @@ function PlannerSettings({
               onChange={(event) => setMinutes(event.target.value)}
               required
             />
+          </label>
+          <label className="flex min-h-9 items-center gap-2 text-sm">
+            <input
+              type="checkbox"
+              checked={hidden}
+              onChange={(event) => setHidden(event.target.checked)}
+            />
+            {t("hideWeekends")}
           </label>
           {error && (
             <p role="alert" className="text-sm text-destructive">
@@ -617,7 +810,7 @@ function PlannerTrash({
       <DialogContent className="max-h-[85dvh] w-[calc(100%-1.5rem)] overflow-y-auto rounded-xl">
         <DialogHeader>
           <DialogTitle>{t("trash")}</DialogTitle>
-          <DialogDescription>{t("trashHint")}</DialogDescription>
+          <DialogDescription>{t("trashPeriodHint")}</DialogDescription>
         </DialogHeader>
         {(plans.isPending || tasks.isPending) && <p role="status">{common("loading")}</p>}
         {(error || plans.isError || tasks.isError) && (
@@ -628,7 +821,7 @@ function PlannerTrash({
         {plans.data &&
           tasks.data &&
           (!plans.data.length ? (
-            <p className="text-sm text-muted-foreground">{t("emptyTrash")}</p>
+            <p className="text-sm text-muted-foreground">{t("emptyPeriodTrash")}</p>
           ) : (
             <ul className="divide-y rounded-lg border">
               {makePlanSlots(plans.data, data, tasks.data).map(({ plan, title, editable }) => (
