@@ -29,7 +29,7 @@ import {
 } from "@/hooks/use-time-notices";
 import type { TimeWorkspace } from "@/hooks/use-time-workspace";
 import { cn } from "@/lib/utils";
-import { notificationHref, noticePayload, snoozeAt } from "./time-notice-model";
+import { notificationHref, noticePayload, snoozeAt, timerNoticeTitle } from "./time-notice-model";
 import { TimeNoticeSettings } from "./time-notice-settings";
 
 export function TimeInbox({
@@ -310,8 +310,10 @@ function NoticeRow({
   });
   const reminder = notice.type === "plan.reminder";
   const digest = notice.type === "plan.morning_digest";
-  const title =
-    reminder && typeof payload.title === "string" && payload.title.trim()
+  const timer = timerNoticeTitle(notice.type);
+  const title = timer
+    ? t(timer)
+    : reminder && typeof payload.title === "string" && payload.title.trim()
       ? payload.title
       : t(
           reminder
@@ -322,23 +324,26 @@ function NoticeRow({
                 ? "testTitle"
                 : "notice",
         );
-  const meta = reminder
-    ? [
-        typeof payload.project === "string" ? payload.project : "",
-        typeof payload.starts_at === "string" && Number.isFinite(Date.parse(payload.starts_at))
-          ? date.format(new Date(payload.starts_at))
-          : "",
-      ]
-        .filter(Boolean)
-        .join(" · ")
-    : digest
-      ? t("digestDetails", {
-          planned: Number(payload.planned) || 0,
-          overdue: Number(payload.overdue) || 0,
-        })
-      : notice.type === "system.test_notification"
-        ? t("testHint")
-        : "";
+  const meta =
+    timer && typeof payload.title === "string"
+      ? payload.title
+      : reminder
+        ? [
+            typeof payload.project === "string" ? payload.project : "",
+            typeof payload.starts_at === "string" && Number.isFinite(Date.parse(payload.starts_at))
+              ? date.format(new Date(payload.starts_at))
+              : "",
+          ]
+            .filter(Boolean)
+            .join(" · ")
+        : digest
+          ? t("digestDetails", {
+              planned: Number(payload.planned) || 0,
+              overdue: Number(payload.overdue) || 0,
+            })
+          : notice.type === "system.test_notification"
+            ? t("testHint")
+            : "";
   const keyboard = (event: React.KeyboardEvent) => {
     if (busy) return;
     if (event.key.toLowerCase() === "u") {

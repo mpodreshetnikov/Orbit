@@ -31,7 +31,7 @@ export function notificationHref({
   entity_id,
   payload,
 }: Pick<TimeNotice, "type" | "entity_id" | "payload">) {
-  if (type === "plan.morning_digest") return "/time?section=today";
+  if (type === "plan.morning_digest" || timerNoticeTitle(type)) return "/time?section=today";
   const { plan_date } = noticePayload(payload);
   if (type === "plan.reminder" && uuid.test(entity_id) && isDate(plan_date)) {
     return `/time?${new URLSearchParams({ section: "planner", plan: entity_id, date: plan_date })}`;
@@ -52,4 +52,17 @@ export function snoozeAt(
   )
     return undefined;
   return new Date(at).toISOString();
+}
+
+export function timerNoticeTitle(type: string) {
+  switch (type) {
+    case "timer.forgotten":
+      return "forgottenTimer";
+    case "timer.midnight":
+      return "midnightTimer";
+    case "timer.auto_stopped":
+      return "stoppedTimer";
+    default:
+      return undefined;
+  }
 }

@@ -61,6 +61,9 @@ import { TaskBatchFailure, TaskBatchFeedback, useTaskBatchFeedback } from "./tas
 import { TaskBatchBar, TaskSelectionBox, useTaskListSelection } from "./task-list-batch";
 import { TaskSortHandle, TaskSortPreview, useTaskSortDrag } from "./task-sort-drag";
 import { orderTaskDrop, sameTaskSortScope, taskDropZone } from "./task-sort-model";
+import { TrackingAddTimeButton } from "./tracking-entry";
+import { TrackingTaskPanel } from "./tracking-records";
+import { useTrackingTimer } from "./tracking-timer";
 
 type ProjectContext = { id: string; create: boolean; directionId?: string };
 const sevenDays = 7 * 24 * 60 * 60 * 1000;
@@ -97,6 +100,7 @@ export function TimeTasks({
   onOpenGoal?: OpenTaskGoal;
   planning?: boolean;
 }) {
+  const tracking = useTrackingTimer();
   const t = useTranslations("time.task");
   const bt = useTranslations("time.batch");
   const weekText = useTranslations("time.taskWeek");
@@ -933,6 +937,7 @@ export function TimeTasks({
               {t("manageLabels")}
             </Button>
           )}
+          {tracking?.canUse && tracking.show && <TrackingAddTimeButton data={data} date={today} />}
           {canWrite && activeTeams.length > 0 && (
             <Button
               disabled={busy || offline}
@@ -1481,6 +1486,8 @@ export function TimeTasks({
                 />
               )
             }
+            trackingPanel={tracking?.show && <TrackingTaskPanel data={data} task={selected}
+              estimateUnit={settingsById.get(selected.team_id)?.estimate_unit} />}
             taskFeatures={
               featureData && (
                 <>

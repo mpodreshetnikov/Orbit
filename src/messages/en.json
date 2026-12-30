@@ -532,6 +532,10 @@
       }
     },
     "inbox": {
+      "tracking": "Time tracking",
+      "forgottenTimer": "Timer still running",
+      "midnightTimer": "Timer crossed midnight",
+      "stoppedTimer": "Timer stopped automatically",
       "heading": "Inbox",
       "badgeLabel": "Inbox, unread: {count}",
       "settings": "Notification settings",

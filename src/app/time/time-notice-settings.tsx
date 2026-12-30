@@ -178,7 +178,7 @@ export function TimeNoticeSettings({
         >
           <span /> <span className="text-muted-foreground">{t("inApp")}</span>{" "}
           <span className="text-muted-foreground">{t("webPush")}</span>
-          {(["planning", "system"] as const).map((category) => (
+          {(["planning", "tracking", "system"] as const).map((category) => (
             <React.Fragment key={category}>
               <span>{t(category)}</span>
               <span>{t("enabled")}</span>

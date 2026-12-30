@@ -1,6 +1,6 @@
 "use client";
 
-import React, { type DragEvent } from "react";
+import React, { useState, type DragEvent } from "react";
 import { useTranslations } from "next-intl";
 import {
   CalendarClock,
@@ -20,6 +20,8 @@ import {
 import { cn } from "@/lib/utils";
 import type { TimePlan } from "@/hooks/use-time-plans";
 import type { TimeTask } from "@/hooks/use-time-tasks";
+import { localDay } from "./task-views";
+import { TrackingEntryDialog } from "./tracking-entry";
 import { useTrackingTimer } from "./tracking-timer";
 import { type PlanEditorTarget } from "./week-plan-editor";
 import type { RepeatTarget } from "./week-repeat-editor";
@@ -108,7 +110,18 @@ export function PlanSlotMenu({
   const repeatText = useTranslations("time.repeat");
   const trackingText = useTranslations("time.tracking");
   const tracking = useTrackingTimer();
+  const [recording, setRecording] = useState(false);
   const { plan, editable, task } = slot;
+  const canRecord =
+    tracking?.canUse &&
+    tracking.show &&
+    plan.member_id === tracking.memberId &&
+    !plan.deleted_at &&
+    !plan.canceled_at &&
+    (plan.plan_date < localDay(new Date(), plan.time_zone) ||
+      Boolean(
+        plan.starts_at && Date.parse(plan.starts_at) + effortMinutes(plan) * 60_000 < Date.now(),
+      ));
   const startTracking =
     tracking?.canUse &&
     tracking.show &&
@@ -134,10 +147,16 @@ export function PlanSlotMenu({
       : undefined;
   if (
     !editable ||
-    (!onOpen && !onRepeat && !onAction && !onReorder && !completeTask && !startTracking)
+    (!onOpen &&
+      !onRepeat &&
+      !onAction &&
+      !onReorder &&
+      !completeTask &&
+      !startTracking &&
+      !canRecord)
   )
     return null;
-  return (
+  const menu = (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <Button
@@ -154,6 +173,11 @@ export function PlanSlotMenu({
       <DropdownMenuContent align="end">
         {startTracking && (
           <DropdownMenuItem onSelect={startTracking}>{trackingText("start")}</DropdownMenuItem>
+        )}
+        {canRecord && (
+          <DropdownMenuItem onSelect={() => setRecording(true)}>
+            {trackingText("recordAsTime")}
+          </DropdownMenuItem>
         )}
         {onOpen && (
           <>
@@ -235,6 +259,26 @@ export function PlanSlotMenu({
         )}
       </DropdownMenuContent>
     </DropdownMenu>
+  );
+  return (
+    <>
+      {menu}
+      {recording && tracking && (
+        <TrackingEntryDialog
+          data={tracking.workspaceData}
+          target={{
+            kind: "create",
+            date: plan.plan_date,
+            title: slot.title,
+            taskId: plan.task_id ?? undefined,
+            planId: plan.id,
+            startAt: plan.starts_at ?? undefined,
+            durationMinutes: effortMinutes(plan) || undefined,
+          }}
+          onClose={() => setRecording(false)}
+        />
+      )}
+    </>
   );
 }
 

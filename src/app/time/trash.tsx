@@ -30,6 +30,7 @@ import {
 } from "@/hooks/use-time-trash";
 import type { TimeWorkspace } from "@/hooks/use-time-workspace";
 import { TaskBatchRestore } from "./task-batch-restore";
+import { TrackingTrash } from "./tracking-records";
 
 type Tab = TrashKind | "all";
 type Intent = { type: "purge" | "bindings" | "kept"; row: TrashRow };
@@ -67,6 +68,7 @@ export function TimeTrash({
   backLabel?: string;
 }) {
   const t = useTranslations("time.trash");
+  const tracking = useTranslations("time.tracking");
   const catalog = useTranslations("time.catalog");
   const common = useTranslations("common");
   const format = useFormatter();
@@ -81,7 +83,7 @@ export function TimeTrash({
   const today = Date.parse(dayFormat.format(new Date()));
   const list = useTimeTrash(data.workspace.id);
   const mutation = useTimeTrashMutation(data.workspace.id);
-  const [kind, setKind] = useState(initialKind);
+  const [kind, setKind] = useState<Tab | "work">(initialKind);
   const [search, setSearch] = useState("");
   const [team, setTeam] = useState("");
   const [actor, setActor] = useState<ActorFilter>("anyone");
@@ -294,8 +296,8 @@ export function TimeTrash({
           : t("unavailableBinding")
         : t("keptChoice", { count: intent.row.kept_count });
 
-  return (
-    <section className="space-y-5">
+  const heading = (
+    <>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-xl font-semibold">{t("heading")}</h2>
         {onBack && (
@@ -320,7 +322,32 @@ export function TimeTrash({
             {t(tab)} <span className="tabular-nums">{counts[tab]}</span>
           </Button>
         ))}
+        {data.settings?.show_time_tracking &&
+          data.me.kind === "human" &&
+          data.me.role !== "guest" && (
+            <Button
+              size="sm"
+              aria-pressed={kind === "work"}
+              variant={kind === "work" ? "default" : "outline"}
+              onClick={() => setKind("work")}
+            >
+              {tracking("actual")}
+            </Button>
+          )}
       </div>
+    </>
+  );
+
+  if (kind === "work")
+    return (
+      <section className="space-y-5">
+        {heading}
+        <TrackingTrash data={data} />
+      </section>
+    );
+  return (
+    <section className="space-y-5">
+      {heading}
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
         <Label className="grid gap-1">
           {t("search")}

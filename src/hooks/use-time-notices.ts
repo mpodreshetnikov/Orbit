@@ -32,7 +32,11 @@ export type NoticeSettings = {
   push_enabled: boolean;
   badge: NoticeBadge;
   show_content_on_lock_screen: boolean;
-  categories: { planning: { web_push: boolean }; system: { web_push: boolean } };
+  categories: {
+    planning: { web_push: boolean };
+    tracking: { web_push: boolean };
+    system: { web_push: boolean };
+  };
   reminders_enabled: boolean;
   reminder_offsets_minutes: number[];
   morning_digest_enabled: boolean;
@@ -149,6 +153,10 @@ export function useTimeNoticeSettings({ workspaceId, memberId }: NoticeScope) {
           planning: {
             web_push:
               categories.data.find((item) => item.category === "planning")?.web_push ?? true,
+          },
+          tracking: {
+            web_push:
+              categories.data.find((item) => item.category === "tracking")?.web_push ?? true,
           },
           system: {
             web_push: categories.data.find((item) => item.category === "system")?.web_push ?? true,

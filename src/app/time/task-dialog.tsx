@@ -265,6 +265,7 @@ export function TaskCard({
   onStatusChange,
   taskFeatures,
   planningPanel,
+  trackingPanel,
 }: {
   task: TimeTask;
   detail: TimeTaskDetail;
@@ -294,6 +295,7 @@ export function TaskCard({
   onStatusChange?: (stateId: string) => void;
   taskFeatures?: ReactNode;
   planningPanel?: ReactNode;
+  trackingPanel?: ReactNode;
 }) {
   const t = useTranslations("time.task");
   const editorText = useTranslations("time.taskEditor");
@@ -746,6 +748,7 @@ export function TaskCard({
           <>
             {detail.description && <TaskDescription value={detail.description} />}
             {planningPanel}
+            {trackingPanel}
             <dl className="grid grid-cols-2 gap-3 rounded-lg bg-muted/40 p-3 text-sm">
               <div>
                 <dt className="text-muted-foreground">{t("dueDate")}</dt>
