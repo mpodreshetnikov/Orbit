@@ -23,11 +23,13 @@ import {
   type TimePlan,
   type TimePlanAction,
 } from "@/hooks/use-time-plans";
+import { useTimeRecurringPlanTask } from "@/hooks/use-time-recurrences";
 import { useTimeTasks } from "@/hooks/use-time-tasks";
 import type { TimeWorkspace } from "@/hooks/use-time-workspace";
 import { localDateTimeUtc } from "@/lib/mcp/local-day";
 import { localDay } from "./task-views";
 import { planClock, planWeekday, shiftPlanDate } from "./week-plan-model";
+import { WeekRepeatEditor } from "./week-repeat-editor";
 
 export const plannerSelectClass =
   "h-10 w-full min-w-0 rounded-md border bg-background px-2 font-normal";
@@ -50,14 +52,38 @@ type EditorProps = {
 
 export function WeekPlanEditor(props: EditorProps) {
   const { data, target, onClose } = props;
+  const [recurring, setRecurring] = useState(false);
   const t = useTranslations("time.planner");
   const common = useTranslations("common");
   const tasks = useTimeTasks(data.workspace.id);
   const catalog = useTimeCatalog(data.workspace.id);
   const preferences = useTimePlannerPreferences(data.workspace.id, data.me.id);
+  const plan = target.plan;
+  const needsTask =
+    plan?.series_id &&
+    plan.kind === "task" &&
+    !plan.task_id &&
+    !plan.completed_at &&
+    !plan.canceled_at &&
+    !plan.is_read_only &&
+    !plan.deleted_at;
+  const occurrence = useTimeRecurringPlanTask(data.workspace.id, needsTask ? plan : undefined);
+  const effective = occurrence.data ?? plan;
   const name = target.intent === "move" ? "move" : target.plan ? "edit" : "add";
-  const pending = tasks.isPending || catalog.isPending || preferences.isPending;
-  const failed = tasks.isError || catalog.isError || preferences.isError;
+  const pending =
+    tasks.isPending ||
+    catalog.isPending ||
+    preferences.isPending ||
+    (needsTask && occurrence.isPending);
+  const failed = tasks.isError || catalog.isError || preferences.isError || occurrence.isError;
+  if (recurring && effective)
+    return (
+      <WeekRepeatEditor
+        data={data}
+        target={{ plan: effective, date: effective.occurrence_date ?? effective.plan_date }}
+        onClose={onClose}
+      />
+    );
   return (
     <Dialog open onOpenChange={(open) => !open && onClose()}>
       <DialogContent className="max-h-[90dvh] w-full overflow-y-auto motion-reduce:animate-none max-sm:bottom-0 max-sm:top-auto max-sm:translate-y-0 max-sm:rounded-t-2xl sm:w-[calc(100%-2rem)]">
@@ -74,7 +100,12 @@ export function WeekPlanEditor(props: EditorProps) {
             <Button
               variant="outline"
               onClick={() =>
-                void Promise.all([tasks.refetch(), catalog.refetch(), preferences.refetch()])
+                void Promise.all([
+                  tasks.refetch(),
+                  catalog.refetch(),
+                  preferences.refetch(),
+                  ...(needsTask ? [occurrence.refetch()] : []),
+                ])
               }
             >
               {common("retry")}
@@ -84,6 +115,14 @@ export function WeekPlanEditor(props: EditorProps) {
         {tasks.data && catalog.data && !pending && !failed && (
           <PlanForm
             {...props}
+            target={{ ...target, plan: effective }}
+            onRepeat={
+              effective?.member_id === data.me.id &&
+              (!effective.completed_at || effective.series_id) &&
+              !effective.canceled_at
+                ? () => setRecurring(true)
+                : undefined
+            }
             tasks={tasks.data}
             catalog={catalog.data}
             preferences={preferences.data ?? plannerDefaults}
@@ -104,15 +143,26 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
 }
 
 type FormProps = EditorProps & {
+  onRepeat?: () => void;
   tasks: NonNullable<ReturnType<typeof useTimeTasks>["data"]>;
   catalog: NonNullable<ReturnType<typeof useTimeCatalog>["data"]>;
   preferences: PlannerPreferences;
 };
 
-function PlanForm({ data, target, onClose, onSaved, tasks, catalog, preferences }: FormProps) {
+function PlanForm({
+  data,
+  target,
+  onClose,
+  onSaved,
+  onRepeat,
+  tasks,
+  catalog,
+  preferences,
+}: FormProps) {
   const t = useTranslations("time.planner");
   const common = useTranslations("common");
   const taskText = useTranslations("time.task");
+  const repeatText = useTranslations("time.repeat");
   const mutation = useTimePlanMutation(data.workspace.id);
   const { plan } = target;
   const moving = target.intent === "move" && Boolean(plan);
@@ -163,7 +213,7 @@ function PlanForm({ data, target, onClose, onSaved, tasks, catalog, preferences 
       ? taskEstimate
       : preferences.default_slot_minutes
     ).toString();
-  const estimateValue = estimate ?? taskEstimate?.toString() ?? "";
+  const estimateValue = estimate ?? (taskEstimate ? String(taskEstimate) : "");
   const identifiers = new Map(
     tasks.identifiers
       .filter((identifier) => identifier.is_current)
@@ -211,7 +261,7 @@ function PlanForm({ data, target, onClose, onSaved, tasks, catalog, preferences 
       time_mode: mode,
       start_time: mode === "timed" ? startTime : undefined,
       duration_minutes: mode === "timed" ? Number(durationValue) : null,
-      estimate_minutes: mode === "timed" || !estimateValue ? null : Number(estimateValue),
+      estimate_minutes: mode === "date_only" && estimateValue ? Number(estimateValue) : null,
       priority_override: priority ? Number(priority) : null,
       location: location.trim() || null,
       notes: notes.trim() || null,
@@ -359,7 +409,7 @@ function PlanForm({ data, target, onClose, onSaved, tasks, catalog, preferences 
           <Input
             value={title}
             onChange={(event) => setTitle(event.target.value)}
-            maxLength={240}
+            maxLength={500}
             required={source !== "existing"}
           />
         </Field>
@@ -409,15 +459,17 @@ function PlanForm({ data, target, onClose, onSaved, tasks, catalog, preferences 
               />
             </Field>
           ) : (
-            <Field label={t("estimate")}>
-              <Input
-                type="number"
-                min="1"
-                max="14400"
-                value={estimateValue}
-                onChange={(event) => setEstimate(event.target.value)}
-              />
-            </Field>
+            mode === "date_only" && (
+              <Field label={t("estimate")}>
+                <Input
+                  type="number"
+                  min="1"
+                  max="14400"
+                  value={estimateValue}
+                  onChange={(event) => setEstimate(event.target.value)}
+                />
+              </Field>
+            )
           ))}
       </div>
       {moving && (
@@ -460,7 +512,7 @@ function PlanForm({ data, target, onClose, onSaved, tasks, catalog, preferences 
               <Textarea
                 value={notes}
                 onChange={(event) => setNotes(event.target.value)}
-                maxLength={8000}
+                maxLength={10000}
               />
             </Field>
             <Field label={t("priority")}>
@@ -495,7 +547,18 @@ function PlanForm({ data, target, onClose, onSaved, tasks, catalog, preferences 
           {t(error)}
         </p>
       )}
-      <div className="flex justify-end gap-2">
+      <div className="flex flex-wrap justify-end gap-2">
+        {onRepeat && !moving && (
+          <Button
+            type="button"
+            variant="outline"
+            className="mr-auto"
+            disabled={mutation.isPending}
+            onClick={onRepeat}
+          >
+            {repeatText(plan?.series_id ? "editFuture" : "repeat")}
+          </Button>
+        )}
         <Button type="button" variant="outline" onClick={onClose}>
           {common("cancel")}
         </Button>

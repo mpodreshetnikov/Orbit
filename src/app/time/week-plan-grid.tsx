@@ -17,6 +17,7 @@ type GridProps = {
   canAdd: boolean;
   onOpen: (target: PlanEditorTarget) => void;
   onAction: React.ComponentProps<typeof PlanSlotMenu>["onAction"];
+  onRepeat?: React.ComponentProps<typeof PlanSlotMenu>["onRepeat"];
   onDrop: (event: DragEvent, date: string) => void;
   onDragStart: (event: DragEvent, slot: PlanSlot) => void;
   pending: boolean;
@@ -40,6 +41,7 @@ export function PlanWeekGrid({
   canAdd,
   onOpen,
   onAction,
+  onRepeat,
   onDrop,
   onDragStart,
   pending,
@@ -98,7 +100,14 @@ export function PlanWeekGrid({
             </p>
           )}
         </div>
-        <PlanSlotMenu slot={slot} onOpen={onOpen} onAction={onAction} pending={pending} compact />
+        <PlanSlotMenu
+          slot={slot}
+          onOpen={onOpen}
+          onAction={onAction}
+          onRepeat={onRepeat}
+          pending={pending}
+          compact
+        />
       </div>
     );
   }
