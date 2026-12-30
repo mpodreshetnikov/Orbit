@@ -1,0 +1,697 @@
+import React, { useState } from "react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { NextIntlClientProvider } from "next-intl";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import type { TimePlan } from "@/hooks/use-time-plans";
+import type { TimeWorkspace } from "@/hooks/use-time-workspace";
+import messages from "@/messages/en.json";
+import { WeekPlanEditor, type PlanEditorTarget } from "./week-plan-editor";
+
+const fetchDb = vi.hoisted(() => vi.fn<typeof fetch>());
+
+vi.mock("@/lib/supabase", async () => {
+  const { createClient } = await import("@supabase/supabase-js");
+  const session = { user: { id: "user" }, access_token: "test-token" };
+  const db = createClient("https://orbit.test", "public", {
+    accessToken: async () => session.access_token,
+    global: { fetch: fetchDb },
+  });
+  return {
+    createClient: () => ({
+      from: db.from.bind(db),
+      rpc: db.rpc.bind(db),
+      auth: {
+        getSession: async () => ({ data: { session } }),
+        onAuthStateChange: (listener: (event: string, value: typeof session) => void) => {
+          listener("INITIAL_SESSION", session);
+          return { data: { subscription: { unsubscribe: () => {} } } };
+        },
+      },
+    }),
+  };
+});
+
+const day = "2028-03-15";
+const me = {
+  id: "me",
+  display_name: "Ana",
+  handle: "ana",
+  kind: "human",
+  role: "member",
+  status: "active",
+  email: null,
+};
+const team = { id: "home", name: "Home", key: "HOME", color_index: 0, archived_at: null };
+const data: TimeWorkspace = {
+  workspace: {
+    id: "w",
+    name: "Home",
+    mode: "family",
+    time_zone: "UTC",
+    team_creation_policy: "admins",
+  },
+  me,
+  members: [me],
+  teams: [
+    team,
+    { ...team, id: "office", name: "Office", key: "WORK" },
+    { ...team, id: "outside", name: "Other", key: "OTHER" },
+    { ...team, id: "old", name: "Former team", key: "OLD", archived_at: day },
+  ],
+  links: ["home", "office", "old"].map((id) => ({
+    member_id: me.id,
+    team_id: id,
+    team_role: "member",
+  })),
+  candidates: [],
+  settings: {
+    member_id: me.id,
+    time_zone: "America/New_York",
+    default_team_id: "office",
+    closed_on_top: false,
+    show_time_tracking: false,
+  },
+};
+const native = {
+  id: "slot",
+  workspace_id: "w",
+  team_id: "home",
+  member_id: "me",
+  revision: 6,
+  plan_date: day,
+  time_zone: "America/New_York",
+  source: "native",
+  kind: "meeting",
+  time_mode: "timed",
+  title: "Budget discussion",
+  starts_at: `${day}T13:30:00Z`,
+  duration_minutes: 45,
+} as TimePlan;
+const task = {
+  id: "budget",
+  team_id: "home",
+  title: "Finish budget",
+  due_date: "2028-03-17",
+  estimate: 75,
+};
+
+type Override = (body: Record<string, unknown>) => Response | Promise<Response>;
+type Request = { endpoint: string; body: Record<string, unknown> };
+
+function backend(overrides: Record<string, Override> = {}) {
+  const writes: Request[] = [];
+  const reads: Record<string, unknown> = {
+    time_tasks: [
+      task,
+      { id: "long", team_id: "home", title: "Long review", estimate: 2000 },
+      { id: "points", team_id: "office", title: "Write summary", estimate: 8 },
+      { id: "closed", team_id: "home", title: "Closed budget", completed_at: day },
+      { id: "canceled", team_id: "home", title: "Canceled budget", canceled_at: day },
+      { id: "archived", team_id: "home", title: "Archived budget", archived_at: day },
+      { id: "outside", team_id: "outside", title: "Outside budget" },
+    ],
+    time_task_identifiers: [
+      { task_id: task.id, identifier: "HOME-42", is_current: true },
+      { task_id: task.id, identifier: "LEGACY-42", is_current: false },
+    ],
+    time_workflow_states: [],
+    time_teams: [
+      { id: "home", estimate_unit: "minutes" },
+      { id: "office", estimate_unit: "points" },
+    ],
+    time_projects: [
+      { id: "active", name: "Quarterly budget", status: "active" },
+      { id: "closed", name: "Closed project", status: "completed" },
+      { id: "canceled", name: "Canceled project", status: "canceled" },
+      { id: "deleted", name: "Deleted project", status: "active", deleted_at: day },
+    ],
+    time_directions: [],
+    time_weekly_goals: [],
+    time_project_teams: [],
+    time_planner_preferences: null,
+  };
+  fetchDb.mockImplementation(async (input, init) => {
+    const endpoint = new URL(String(input)).pathname.split("/").at(-1)!;
+    const body = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+    if (endpoint === "time_create_plan" || endpoint === "time_apply_plan_action") {
+      writes.push({ endpoint, body });
+      return overrides[endpoint]?.(body) ?? Response.json({ id: "saved" });
+    }
+    if (overrides[endpoint]) return overrides[endpoint](body);
+    if (endpoint in reads) return Response.json(reads[endpoint]);
+    throw new Error(`Unexpected Supabase request: ${endpoint}`);
+  });
+  return writes;
+}
+
+function show(
+  target: PlanEditorTarget = { date: day },
+  options: Partial<React.ComponentProps<typeof WeekPlanEditor>> = {},
+) {
+  function Host() {
+    const [open, setOpen] = useState(true);
+    const [saved, setSaved] = useState<string>();
+    return open ? (
+      <WeekPlanEditor
+        data={data}
+        target={target}
+        onClose={() => setOpen(false)}
+        onSaved={setSaved}
+        {...options}
+      />
+    ) : (
+      <p role="status">{saved ? `Plan saved on ${saved}` : "Back to planner"}</p>
+    );
+  }
+  const user = userEvent.setup();
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <NextIntlClientProvider locale="en" timeZone="UTC" messages={messages}>
+        <Host />
+      </NextIntlClientProvider>
+    </QueryClientProvider>,
+  );
+  return user;
+}
+
+const save = () => screen.getByRole("button", { name: "Save" });
+const fail = (code: string, status = 400) => Response.json({ code, message: "Failed" }, { status });
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date(`${day}T12:00:00Z`));
+});
+afterEach(() => vi.useRealTimers());
+
+it("finds eligible tasks by current ID and carries their minute estimates into a timed slot", async () => {
+  const writes = backend();
+  const user = show({ date: day, memberId: "peer", startTime: "14:00" });
+  const search = await screen.findByRole("searchbox", { name: "Find a task by title or ID" });
+  const tasks = screen.getByRole("combobox", { name: "Choose a task" });
+  expect(save()).toBeDisabled();
+  await user.type(search, "budget");
+  expect(
+    within(tasks)
+      .getAllByRole("option")
+      .map((option) => option.textContent),
+  ).toEqual(["Choose a task", "HOME-42 · Finish budget"]);
+  await user.clear(search);
+  await user.type(search, "LEGACY-42");
+  expect(within(tasks).getByRole("option", { name: "No matching tasks" })).toBeVisible();
+  expect(
+    within(tasks).queryByRole("option", { name: "HOME-42 · Finish budget" }),
+  ).not.toBeInTheDocument();
+  await user.clear(search);
+  await user.type(search, " HOME-42 ");
+  await user.selectOptions(tasks, "budget");
+  expect(screen.getByLabelText("Start time")).toHaveValue("14:00");
+  expect(screen.getByRole("spinbutton", { name: "Duration in minutes" })).toHaveValue(75);
+  await user.clear(search);
+  await user.type(search, "long review");
+  expect(tasks).toHaveValue("budget");
+  await user.selectOptions(tasks, "long");
+  expect(screen.getByRole("spinbutton", { name: "Duration in minutes" })).toHaveValue(30);
+  await user.clear(search);
+  await user.selectOptions(tasks, "points");
+  await user.selectOptions(screen.getByRole("combobox", { name: "Time" }), "date_only");
+  expect(screen.getByRole("spinbutton", { name: "Estimate in minutes" })).toHaveValue(null);
+  await user.selectOptions(tasks, "budget");
+  expect(screen.getByRole("spinbutton", { name: "Estimate in minutes" })).toHaveValue(75);
+  await user.selectOptions(screen.getByRole("combobox", { name: "Time" }), "timed");
+  await user.click(save());
+  expect(await screen.findByRole("status")).toHaveTextContent(`Plan saved on ${day}`);
+  expect(writes).toEqual([
+    {
+      endpoint: "time_create_plan",
+      body: {
+        p_workspace_id: "w",
+        p_request_id: expect.any(String),
+        p_fields: {
+          member_id: "peer",
+          task_id: task.id,
+          kind: "task",
+          plan_date: day,
+          time_mode: "timed",
+          start_time: "14:00",
+          duration_minutes: 75,
+          estimate_minutes: null,
+          priority_override: null,
+          title: null,
+          location: null,
+          notes: null,
+        },
+      },
+    },
+  ]);
+});
+
+it("requires fresh confirmation when the chosen date changes after a warning", async () => {
+  const writes = backend();
+  const user = show({ date: "2028-03-12", taskId: task.id });
+  expect(await screen.findByText("HOME-42 · Finish budget")).toBeVisible();
+  expect(screen.queryByRole("searchbox")).not.toBeInTheDocument();
+  expect(screen.getByText("The selected day has already passed.", { exact: true })).toBeVisible();
+  expect(
+    screen.getByText("The selected day is outside the workweek.", { exact: true }),
+  ).toBeVisible();
+  await user.click(save());
+  expect(screen.getByRole("button", { name: "Save anyway" })).toBeVisible();
+  expect(writes).toEqual([]);
+  fireEvent.change(screen.getByLabelText("Date", { exact: true }), {
+    target: { value: "2028-03-20" },
+  });
+  expect(screen.queryByText("The selected day has already passed.")).not.toBeInTheDocument();
+  expect(
+    screen.getByText("This slot is after the task’s due date.", { exact: true }),
+  ).toBeVisible();
+  await user.click(save());
+  expect(writes).toEqual([]);
+  await user.click(screen.getByRole("button", { name: "Save anyway" }));
+  expect(await screen.findByRole("status")).toHaveTextContent("Plan saved on 2028-03-20");
+  expect(writes.map(({ body }) => body.p_fields)).toEqual([
+    expect.objectContaining({
+      task_id: task.id,
+      plan_date: "2028-03-20",
+      time_mode: "date_only",
+      estimate_minutes: 75,
+    }),
+  ]);
+});
+
+it("creates an unscheduled new task in the selected active project and team", async () => {
+  const writes = backend();
+  const user = show();
+  await user.selectOptions(await screen.findByRole("combobox", { name: "Add" }), "new");
+  const teamSelect = screen.getByRole("combobox", { name: "Team" });
+  expect(teamSelect).toHaveValue("office");
+  expect(
+    within(teamSelect)
+      .getAllByRole("option")
+      .map((option) => option.textContent),
+  ).toEqual(["Choose a team", "Home", "Office"]);
+  const project = screen.getByRole("combobox", { name: "Project" });
+  expect(
+    within(project)
+      .getAllByRole("option")
+      .map((option) => option.textContent),
+  ).toEqual(["No project", "Quarterly budget"]);
+  await user.selectOptions(project, "active");
+  await user.selectOptions(teamSelect, "home");
+  await user.type(screen.getByRole("textbox", { name: "Title" }), "  Review invoices  ");
+  await user.type(screen.getByRole("spinbutton", { name: "Estimate in minutes" }), "45");
+  await user.click(save());
+  expect(await screen.findByRole("status")).toHaveTextContent(`Plan saved on ${day}`);
+  expect(writes.map(({ body }) => body.p_fields)).toEqual([
+    {
+      member_id: "me",
+      team_id: "home",
+      kind: "task",
+      plan_date: day,
+      time_mode: "date_only",
+      duration_minutes: null,
+      estimate_minutes: 45,
+      priority_override: null,
+      title: null,
+      location: null,
+      notes: null,
+      new_task: { title: "Review invoices", fields: { project_id: "active" } },
+    },
+  ]);
+});
+
+it("keeps a failed meeting draft and reuses its request ID until the draft changes", async () => {
+  let allowSave = false;
+  const writes = backend({
+    time_create_plan: () => (allowSave ? Response.json({ id: "saved" }) : fail("503", 503)),
+  });
+  const user = show();
+  await user.selectOptions(await screen.findByRole("combobox", { name: "Add" }), "meeting");
+  const title = screen.getByRole("textbox", { name: "Title" });
+  await user.type(title, "  Board meeting  ");
+  await user.type(screen.getByRole("textbox", { name: "Place or link" }), "  Room 2  ");
+  await user.type(screen.getByRole("textbox", { name: "Notes" }), "  Bring the draft  ");
+  await user.selectOptions(screen.getByRole("combobox", { name: "Slot priority" }), "2");
+  await user.selectOptions(screen.getByRole("combobox", { name: "Time" }), "all_day");
+  expect(screen.queryByRole("spinbutton", { name: "Estimate in minutes" })).not.toBeInTheDocument();
+  await user.click(save());
+  expect(await screen.findByRole("alert")).toHaveTextContent("Could not save the planner change.");
+  expect(title).toHaveValue("  Board meeting  ");
+  await user.click(save());
+  expect(await screen.findByRole("alert")).toHaveTextContent("Could not save the planner change.");
+  expect(writes[1]).toEqual(writes[0]);
+  await user.clear(title);
+  await user.type(title, "Budget committee");
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  allowSave = true;
+  await user.click(save());
+  expect(await screen.findByRole("status")).toHaveTextContent(`Plan saved on ${day}`);
+  expect(writes[2].body.p_request_id).not.toEqual(writes[0].body.p_request_id);
+  expect(writes[2].body.p_fields).toEqual({
+    member_id: "me",
+    team_id: "office",
+    title: "Budget committee",
+    kind: "meeting",
+    plan_date: day,
+    time_mode: "all_day",
+    duration_minutes: null,
+    estimate_minutes: null,
+    priority_override: 2,
+    location: "Room 2",
+    notes: "Bring the draft",
+  });
+});
+
+it("blocks a local time in the spring-forward gap before offering date confirmation", async () => {
+  const writes = backend();
+  const user = show({ date: "2028-03-12", taskId: task.id, startTime: "02:30" });
+  await screen.findByText("HOME-42 · Finish budget");
+  await user.click(save());
+  expect(screen.getByRole("alert")).toHaveTextContent("Choose a valid local time for this date.");
+  expect(writes).toEqual([]);
+  fireEvent.change(screen.getByLabelText("Start time"), { target: { value: "03:30" } });
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  await user.click(save());
+  await user.click(screen.getByRole("button", { name: "Save anyway" }));
+  expect(await screen.findByRole("status")).toHaveTextContent("Plan saved on 2028-03-12");
+  expect(writes.map(({ body }) => body.p_fields)).toEqual([
+    expect.objectContaining({ task_id: task.id, plan_date: "2028-03-12", start_time: "03:30" }),
+  ]);
+});
+
+it("can move a timed slot using day shortcuts without changing its duration or title", async () => {
+  const writes = backend();
+  const user = show({ date: day, plan: native, intent: "move" });
+  await user.click(await screen.findByRole("button", { name: "Tomorrow" }));
+  expect(screen.getByLabelText("Date", { exact: true })).toHaveValue("2028-03-16");
+  await user.click(screen.getByRole("button", { name: "Today" }));
+  expect(screen.getByLabelText("Date", { exact: true })).toHaveValue(day);
+  await user.click(screen.getByRole("button", { name: "Next week" }));
+  expect(screen.getByLabelText("Date", { exact: true })).toHaveValue("2028-03-22");
+  expect(screen.getByLabelText("Start time")).toHaveValue("09:30");
+  expect(screen.queryByRole("textbox", { name: "Title" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Repeat…" })).not.toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Move to a day" }));
+  expect(await screen.findByRole("status")).toHaveTextContent("Plan saved on 2028-03-22");
+  expect(writes).toEqual([
+    {
+      endpoint: "time_apply_plan_action",
+      body: {
+        p_workspace_id: "w",
+        p_plan_id: native.id,
+        p_expected_revision: 6,
+        p_action: { type: "move", plan_date: "2028-03-22", start_time: "09:30" },
+      },
+    },
+  ]);
+});
+
+it("limits read-only Google event edits to priority and keeps a stale edit open", async () => {
+  const writes = backend({ time_apply_plan_action: () => fail("PT409", 409) });
+  const plan: TimePlan = {
+    ...native,
+    source: "calendar",
+    calendar: {
+      link_id: "entry",
+      calendar_id: "calendar",
+      can_write: false,
+      state: "read_only",
+      visible_in_view: true,
+    },
+  };
+  const user = show({ date: day, plan });
+  expect(await screen.findByRole("textbox", { name: "Title" })).toBeDisabled();
+  for (const name of ["Date", "Time", "Start time", "Place or link", "Notes"]) {
+    expect(screen.getByLabelText(name, { exact: true })).toBeDisabled();
+  }
+  expect(screen.getByRole("spinbutton", { name: "Duration in minutes" })).toBeDisabled();
+  expect(screen.getByText("Google Calendar · Read only")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Repeat…" })).not.toBeInTheDocument();
+  await user.selectOptions(screen.getByRole("combobox", { name: "Slot priority" }), "3");
+  await user.click(save());
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "This slot changed. Reopen it and try again.",
+  );
+  expect(screen.getByRole("dialog", { name: "Edit slot" })).toBeVisible();
+  expect(screen.getByRole("combobox", { name: "Slot priority" })).toHaveValue("3");
+  expect(writes.map(({ body }) => body)).toEqual([
+    {
+      p_workspace_id: "w",
+      p_plan_id: native.id,
+      p_expected_revision: 6,
+      p_action: { type: "update", priority_override: 3 },
+    },
+  ]);
+  await user.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(screen.getByRole("status")).toHaveTextContent("Back to planner");
+});
+
+it("retries materializing a recurrence task and edits the new revision alongside its existing calendar link", async () => {
+  const occurrence = {
+    ...native,
+    kind: "task",
+    series_id: "series",
+    task_id: null,
+    title: "",
+    occurrence_date: day,
+  } satisfies TimePlan;
+  const attempts = vi
+    .fn<Override>()
+    .mockReturnValueOnce(fail("503", 503))
+    .mockReturnValueOnce(Response.json({ ...occurrence, task_id: task.id, revision: 7 }));
+  const writes = backend({ time_materialize_plan_task: attempts });
+  const user = show({
+    date: day,
+    plan: {
+      ...occurrence,
+      calendar: {
+        link_id: "linked",
+        calendar_id: "calendar",
+        can_write: true,
+        state: "synced",
+        visible_in_view: true,
+      },
+    },
+  });
+  expect(await screen.findByRole("alert")).toHaveTextContent("Could not load the planner.");
+  expect(screen.queryByRole("button", { name: "Save" })).not.toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Retry" }));
+  expect(await screen.findByText("HOME-42 · Finish budget")).toBeVisible();
+  expect(screen.getByText("Google Calendar · Synced")).toBeVisible();
+  expect(screen.getByRole("button", { name: "Edit this and future" })).toBeVisible();
+  await user.type(
+    screen.getByRole("textbox", { name: "Custom title in the plan" }),
+    "Review budget",
+  );
+  await user.click(save());
+  expect(await screen.findByRole("status")).toHaveTextContent(`Plan saved on ${day}`);
+  expect(writes.map(({ body }) => body)).toEqual([
+    {
+      p_workspace_id: "w",
+      p_plan_id: native.id,
+      p_expected_revision: 7,
+      p_action: {
+        type: "update",
+        plan_date: day,
+        time_mode: "timed",
+        start_time: "09:30",
+        duration_minutes: 45,
+        estimate_minutes: null,
+        priority_override: null,
+        location: null,
+        notes: null,
+        title: "Review budget",
+      },
+    },
+  ]);
+});
+
+it("holds an open form while preferences load and prevents a duplicate save in flight", async () => {
+  const prefs = Promise.withResolvers<Response>();
+  const mutation = Promise.withResolvers<Response>();
+  const writes = backend({
+    time_planner_preferences: () => prefs.promise,
+    time_create_plan: () => mutation.promise,
+  });
+  const user = show({ date: day, taskId: task.id, startTime: "15:00" });
+  expect(screen.getByRole("status")).toHaveTextContent("Loading...");
+  expect(screen.queryByLabelText("Start time")).not.toBeInTheDocument();
+  prefs.resolve(Response.json([{ default_slot_minutes: 50, work_weekdays: [3] }]));
+  expect(await screen.findByLabelText("Start time")).toHaveValue("15:00");
+  await user.dblClick(save());
+  await waitFor(() => expect(writes).toHaveLength(1));
+  expect(save()).toBeDisabled();
+  expect(screen.getByRole("dialog", { name: "Add slot" })).toBeVisible();
+  await act(async () => mutation.resolve(Response.json({ id: "saved" })));
+  expect(await screen.findByRole("status")).toHaveTextContent(`Plan saved on ${day}`);
+});
+
+it("starts a weekly recurrence from an existing meeting", async () => {
+  backend();
+  const user = show({ date: day, plan: native });
+  await user.click(await screen.findByRole("button", { name: "Repeat…" }));
+  const dialog = within(await screen.findByRole("dialog", { name: "Create recurrence" }));
+  expect(await dialog.findByRole("textbox", { name: "Title" })).toHaveValue("Budget discussion");
+  expect(dialog.getByLabelText("First occurrence")).toHaveValue(day);
+  await user.keyboard("{Escape}");
+  expect(screen.getByRole("status")).toHaveTextContent("Back to planner");
+});
+
+function googleCalendars() {
+  const personal = {
+    id: "personal",
+    account_id: "owner",
+    summary: "Personal",
+    state: "active",
+    read_enabled: true,
+    access_role: "owner",
+    is_destination: true,
+  };
+  return {
+    time_calendar_list_accounts: () =>
+      Response.json([
+        { id: "owner", status: "active", access_mode: "read_write" },
+        { id: "readonly", status: "active", access_mode: "read_only" },
+        { id: "expired", status: "needs_reauth", access_mode: "read_write" },
+      ]),
+    time_calendar_list_calendars: () =>
+      Response.json([
+        personal,
+        {
+          ...personal,
+          id: "shared",
+          summary: "Shared",
+          access_role: "writer",
+          is_destination: false,
+        },
+        { ...personal, id: "read-only", summary: "Read-only", access_role: "reader" },
+        { ...personal, id: "read-account", summary: "Read-only account", account_id: "readonly" },
+        { ...personal, id: "needs-reauth", summary: "Expired account", account_id: "expired" },
+        { ...personal, id: "inactive", summary: "Inactive", state: "unavailable" },
+        { ...personal, id: "excluded", summary: "Import off", read_enabled: false },
+      ]),
+    time_calendar_attention: () => Response.json([]),
+  };
+}
+
+it("exports timed Orbit slots only to calendars with a writable connection", async () => {
+  const exported = vi
+    .fn<Override>()
+    .mockReturnValueOnce(fail("503", 503))
+    .mockReturnValueOnce(Response.json(null));
+  backend({ ...googleCalendars(), time_calendar_set_export: exported });
+  const user = show({ date: day, plan: native }, { calendarEnabled: true });
+  const calendar = await screen.findByRole("combobox", { name: "Export to calendar" });
+  expect(calendar).toHaveValue("personal");
+  expect(
+    within(calendar)
+      .getAllByRole("option")
+      .map((option) => option.textContent),
+  ).toEqual(["Personal", "Shared"]);
+  await user.selectOptions(calendar, "shared");
+  const button = screen.getByRole("button", { name: "Export this slot" });
+  await user.click(button);
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "Could not apply the calendar change.",
+  );
+  expect(calendar).toHaveValue("shared");
+  await user.click(button);
+  await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
+  expect(exported).toHaveBeenLastCalledWith({
+    p_workspace_id: "w",
+    p_plan_id: native.id,
+    p_enabled: true,
+    p_calendar_id: "shared",
+  });
+});
+
+it.each([
+  { name: "an untimed slot", patch: { time_mode: "date_only" } },
+  { name: "a canceled meeting", patch: { canceled_at: day } },
+  { name: "a removed meeting", patch: { deleted_at: day } },
+])("does not export $name", async ({ patch }) => {
+  const roster = googleCalendars();
+  backend(roster);
+  const user = show({ date: day, plan: { ...native, ...patch } }, { calendarEnabled: true });
+  await screen.findByRole("textbox", { name: "Title" });
+  expect(screen.queryByRole("button", { name: "Export this slot" })).not.toBeInTheDocument();
+  if (patch.canceled_at)
+    expect(screen.queryByRole("button", { name: "Repeat…" })).not.toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(screen.getByRole("status")).toHaveTextContent("Back to planner");
+});
+
+it("offers conflict review and asks for confirmation before detaching or deleting a linked event", async () => {
+  const deleted = vi.fn<Override>().mockReturnValue(Response.json(null));
+  const detached = vi.fn<Override>().mockReturnValue(Response.json(null));
+  const onCalendarReview = vi.fn();
+  backend({
+    ...googleCalendars(),
+    time_calendar_delete_event: deleted,
+    time_calendar_detach: detached,
+  });
+  const plan: TimePlan = {
+    ...native,
+    calendar: {
+      link_id: "linked",
+      calendar_id: "shared",
+      can_write: true,
+      state: "conflict",
+      visible_in_view: true,
+    },
+  };
+  const user = show({ date: day, plan }, { calendarEnabled: true, onCalendarReview });
+  const calendar = within(await screen.findByRole("group", { name: "Google Calendar" }));
+  expect(await calendar.findByText("Shared")).toBeVisible();
+  expect(calendar.getByText("Google Calendar · Changes need review")).toBeVisible();
+  await user.click(calendar.getByRole("button", { name: "Review sync changes" }));
+  expect(onCalendarReview).toHaveBeenCalledOnce();
+  await user.click(calendar.getByRole("button", { name: "Delete Google event" }));
+  const warning = calendar.getByRole("status");
+  expect(warning).toHaveTextContent("Delete the Google event? This slot stays in Orbit.");
+  expect(deleted).not.toHaveBeenCalled();
+  await user.click(calendar.getByRole("button", { name: "Cancel" }));
+  expect(warning).not.toBeInTheDocument();
+
+  await user.click(calendar.getByRole("button", { name: "Keep only in Orbit" }));
+  expect(calendar.getByRole("status")).toHaveTextContent(
+    "Stop syncing this slot. The existing Google event stays in Google.",
+  );
+  await user.click(calendar.getAllByRole("button", { name: "Keep only in Orbit" })[1]);
+  await waitFor(() => expect(calendar.queryByRole("status")).not.toBeInTheDocument());
+  expect(detached).toHaveBeenCalledExactlyOnceWith({ p_workspace_id: "w", p_link_id: "linked" });
+
+  await user.click(calendar.getByRole("button", { name: "Delete Google event" }));
+  await user.click(calendar.getAllByRole("button", { name: "Delete Google event" })[1]);
+  await waitFor(() => expect(calendar.queryByRole("status")).not.toBeInTheDocument());
+  expect(deleted).toHaveBeenCalledExactlyOnceWith({ p_workspace_id: "w", p_link_id: "linked" });
+});
+
+it("can recreate a missing external event from its surviving Orbit slot", async () => {
+  const recreate = Promise.withResolvers<Response>();
+  const restored = vi.fn<Override>(() => recreate.promise);
+  backend({ ...googleCalendars(), time_calendar_recreate_event: restored });
+  const plan: TimePlan = {
+    ...native,
+    calendar: {
+      link_id: "missing-event",
+      calendar_id: "shared",
+      can_write: true,
+      state: "remote_deleted",
+      visible_in_view: true,
+    },
+  };
+  const user = show({ date: day, plan }, { calendarEnabled: true });
+  expect(await screen.findByText("Google Calendar · Deleted in Google")).toBeVisible();
+  const button = screen.getByRole("button", { name: "Recreate Google event" });
+  expect(screen.queryByRole("button", { name: "Delete Google event" })).not.toBeInTheDocument();
+  await user.click(button);
+  await waitFor(() => expect(button).toBeDisabled());
+  await act(async () => recreate.resolve(Response.json(null)));
+  await waitFor(() => expect(button).toBeEnabled());
+  expect(restored).toHaveBeenCalledExactlyOnceWith({
+    p_workspace_id: "w",
+    p_link_id: "missing-event",
+  });
+});
