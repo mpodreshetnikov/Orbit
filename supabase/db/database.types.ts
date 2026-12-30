@@ -2663,6 +2663,165 @@ export type Database = {
           },
         ]
       }
+      time_activity: {
+        Row: {
+          actor_kind: string
+          actor_member_id: string | null
+          agent_session_id: string | null
+          changes: Json
+          confirmed_by_member_id: string | null
+          context: Json
+          draft_id: string | null
+          entity_id: string
+          entity_type: string
+          event_type: string
+          group_id: string
+          group_kind: string
+          id: string
+          is_undo: boolean
+          occurred_at: string
+          quiet: boolean
+          redacted_at: string | null
+          revision_after: number | null
+          seq: number
+          system_reason: string | null
+          team_id: string | null
+          undo_of_id: string | null
+          via: string
+          workspace_id: string
+        }
+        Insert: {
+          actor_kind: string
+          actor_member_id?: string | null
+          agent_session_id?: string | null
+          changes?: Json
+          confirmed_by_member_id?: string | null
+          context?: Json
+          draft_id?: string | null
+          entity_id: string
+          entity_type: string
+          event_type: string
+          group_id?: string
+          group_kind?: string
+          id?: string
+          is_undo?: boolean
+          occurred_at?: string
+          quiet?: boolean
+          redacted_at?: string | null
+          revision_after?: number | null
+          seq?: never
+          system_reason?: string | null
+          team_id?: string | null
+          undo_of_id?: string | null
+          via: string
+          workspace_id: string
+        }
+        Update: {
+          actor_kind?: string
+          actor_member_id?: string | null
+          agent_session_id?: string | null
+          changes?: Json
+          confirmed_by_member_id?: string | null
+          context?: Json
+          draft_id?: string | null
+          entity_id?: string
+          entity_type?: string
+          event_type?: string
+          group_id?: string
+          group_kind?: string
+          id?: string
+          is_undo?: boolean
+          occurred_at?: string
+          quiet?: boolean
+          redacted_at?: string | null
+          revision_after?: number | null
+          seq?: never
+          system_reason?: string | null
+          team_id?: string | null
+          undo_of_id?: string | null
+          via?: string
+          workspace_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "time_activity_event_type_entity_type_fkey"
+            columns: ["event_type", "entity_type"]
+            isOneToOne: false
+            referencedRelation: "time_event_types"
+            referencedColumns: ["code", "entity_type"]
+          },
+          {
+            foreignKeyName: "time_activity_workspace_id_actor_member_id_fkey"
+            columns: ["workspace_id", "actor_member_id"]
+            isOneToOne: false
+            referencedRelation: "time_members"
+            referencedColumns: ["workspace_id", "id"]
+          },
+          {
+            foreignKeyName: "time_activity_workspace_id_confirmed_by_member_id_fkey"
+            columns: ["workspace_id", "confirmed_by_member_id"]
+            isOneToOne: false
+            referencedRelation: "time_members"
+            referencedColumns: ["workspace_id", "id"]
+          },
+          {
+            foreignKeyName: "time_activity_workspace_id_fkey"
+            columns: ["workspace_id"]
+            isOneToOne: false
+            referencedRelation: "time_workspaces"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "time_activity_workspace_id_team_id_fkey"
+            columns: ["workspace_id", "team_id"]
+            isOneToOne: false
+            referencedRelation: "time_teams"
+            referencedColumns: ["workspace_id", "id"]
+          },
+          {
+            foreignKeyName: "time_activity_workspace_id_undo_of_id_fkey"
+            columns: ["workspace_id", "undo_of_id"]
+            isOneToOne: false
+            referencedRelation: "time_activity"
+            referencedColumns: ["workspace_id", "id"]
+          },
+        ]
+      }
+      time_activity_outbox: {
+        Row: {
+          activity_id: string
+          attempts: number
+          enqueued_at: string
+          last_error: string | null
+          processed_at: string | null
+          workspace_id: string
+        }
+        Insert: {
+          activity_id: string
+          attempts?: number
+          enqueued_at?: string
+          last_error?: string | null
+          processed_at?: string | null
+          workspace_id: string
+        }
+        Update: {
+          activity_id?: string
+          attempts?: number
+          enqueued_at?: string
+          last_error?: string | null
+          processed_at?: string | null
+          workspace_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "time_activity_outbox_workspace_id_activity_id_fkey"
+            columns: ["workspace_id", "activity_id"]
+            isOneToOne: false
+            referencedRelation: "time_activity"
+            referencedColumns: ["workspace_id", "id"]
+          },
+        ]
+      }
       time_agent_grants: {
         Row: {
           agent_member_id: string
@@ -2800,6 +2959,54 @@ export type Database = {
             referencedColumns: ["id"]
           },
         ]
+      }
+      time_event_types: {
+        Row: {
+          aliases: string[]
+          category: string
+          code: string
+          entity_type: string
+          i18n_key: string
+          notify_types: string[]
+          owner_section: string
+          quiet_in_grace: boolean
+          template_en: string
+          template_ru: string
+          undo_handler: string | null
+          undoable: boolean
+          visibility_class: string
+        }
+        Insert: {
+          aliases?: string[]
+          category: string
+          code: string
+          entity_type: string
+          i18n_key: string
+          notify_types?: string[]
+          owner_section: string
+          quiet_in_grace?: boolean
+          template_en: string
+          template_ru: string
+          undo_handler?: string | null
+          undoable?: boolean
+          visibility_class?: string
+        }
+        Update: {
+          aliases?: string[]
+          category?: string
+          code?: string
+          entity_type?: string
+          i18n_key?: string
+          notify_types?: string[]
+          owner_section?: string
+          quiet_in_grace?: boolean
+          template_en?: string
+          template_ru?: string
+          undo_handler?: string | null
+          undoable?: boolean
+          visibility_class?: string
+        }
+        Relationships: []
       }
       time_member_settings: {
         Row: {
@@ -4031,6 +4238,21 @@ export type Database = {
         }
         Returns: string
       }
+      time_append_activity: {
+        Args: {
+          p_changes?: Json
+          p_context?: Json
+          p_entity_id: string
+          p_event_type: string
+          p_group_id?: string
+          p_group_kind?: string
+          p_revision_after?: number
+          p_team_id: string
+          p_undo_of_id?: string
+          p_workspace_id: string
+        }
+        Returns: string
+      }
       time_bootstrap_family: {
         Args: { p_owner_email?: string }
         Returns: string
@@ -4102,6 +4324,14 @@ export type Database = {
           display_name: string
           handle: string
         }[]
+      }
+      time_record_catalog_migration: {
+        Args: {
+          p_rows_migrated: number
+          p_team_id: string
+          p_workspace_id: string
+        }
+        Returns: string
       }
       time_seed_workflow_states: {
         Args: { p_team_id: string }

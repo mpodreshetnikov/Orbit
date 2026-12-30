@@ -227,6 +227,10 @@ BEGIN;
 \i policies/time_workflow_states.sql
 COMMIT;
 
+BEGIN;
+\i policies/time_activity.sql
+COMMIT;
+
 -- ============================================================================
 -- Notifications
 -- ============================================================================

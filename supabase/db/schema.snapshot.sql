@@ -1009,6 +1009,83 @@ CREATE TABLE "public"."record_observations" (
 
 
 --
+-- Name: time_activity; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE "public"."time_activity" (
+    "id" "uuid" DEFAULT "gen_random_uuid"() NOT NULL,
+    "seq" bigint NOT NULL,
+    "workspace_id" "uuid" NOT NULL,
+    "team_id" "uuid",
+    "occurred_at" timestamp with time zone DEFAULT "statement_timestamp"() NOT NULL,
+    "entity_type" "text" NOT NULL,
+    "entity_id" "uuid" NOT NULL,
+    "event_type" "text" NOT NULL,
+    "actor_kind" "text" NOT NULL,
+    "actor_member_id" "uuid",
+    "confirmed_by_member_id" "uuid",
+    "system_reason" "text",
+    "via" "text" NOT NULL,
+    "draft_id" "uuid",
+    "agent_session_id" "uuid",
+    "group_id" "uuid" DEFAULT "gen_random_uuid"() NOT NULL,
+    "group_kind" "text" DEFAULT 'single'::"text" NOT NULL,
+    "changes" "jsonb" DEFAULT '[]'::"jsonb" NOT NULL,
+    "context" "jsonb" DEFAULT '{}'::"jsonb" NOT NULL,
+    "revision_after" integer,
+    "quiet" boolean DEFAULT false NOT NULL,
+    "is_undo" boolean DEFAULT false NOT NULL,
+    "undo_of_id" "uuid",
+    "redacted_at" timestamp with time zone,
+    CONSTRAINT "time_activity_actor_kind_check" CHECK (("actor_kind" = ANY (ARRAY['human'::"text", 'agent'::"text", 'system'::"text"]))),
+    CONSTRAINT "time_activity_changes_check" CHECK (("jsonb_typeof"("changes") = 'array'::"text")),
+    CONSTRAINT "time_activity_check" CHECK ((("is_undo" = ("undo_of_id" IS NOT NULL)) AND ("is_undo" = ("group_kind" = 'undo'::"text")))),
+    CONSTRAINT "time_activity_check1" CHECK (
+CASE "actor_kind"
+    WHEN 'human'::"text" THEN (("actor_member_id" IS NOT NULL) AND ("confirmed_by_member_id" IS NULL) AND ("draft_id" IS NULL) AND ("agent_session_id" IS NULL) AND ("system_reason" IS NULL) AND ("via" = 'web'::"text"))
+    WHEN 'agent'::"text" THEN (("actor_member_id" IS NOT NULL) AND ("confirmed_by_member_id" IS NOT NULL) AND ("draft_id" IS NOT NULL) AND ("system_reason" IS NULL) AND ("via" = ANY (ARRAY['web'::"text", 'mcp'::"text"])))
+    WHEN 'system'::"text" THEN (("actor_member_id" IS NULL) AND ("confirmed_by_member_id" IS NULL) AND ("draft_id" IS NULL) AND ("agent_session_id" IS NULL) AND ("system_reason" IS NOT NULL) AND ("via" = ANY (ARRAY['system'::"text", 'calendar_sync'::"text", 'migration'::"text", 'allowlist_sync'::"text", 'db'::"text"])))
+    ELSE NULL::boolean
+END),
+    CONSTRAINT "time_activity_check2" CHECK ((("event_type" <> 'system.migrated'::"text") OR (("team_id" IS NOT NULL) AND ("team_id" = "entity_id") AND ("entity_type" = 'team'::"text") AND ("actor_kind" = 'system'::"text") AND ("via" = 'migration'::"text") AND ("system_reason" = 'migration'::"text") AND ("group_kind" = 'system_run'::"text") AND ("context" = '{}'::"jsonb") AND ("changes" = '[]'::"jsonb")))),
+    CONSTRAINT "time_activity_context_check" CHECK (("jsonb_typeof"("context") = 'object'::"text")),
+    CONSTRAINT "time_activity_group_kind_check" CHECK (("group_kind" = ANY (ARRAY['single'::"text", 'bulk'::"text", 'cascade'::"text", 'draft_apply'::"text", 'system_run'::"text", 'undo'::"text"]))),
+    CONSTRAINT "time_activity_revision_after_check" CHECK (("revision_after" > 0)),
+    CONSTRAINT "time_activity_system_reason_check" CHECK (("btrim"("system_reason") <> ''::"text")),
+    CONSTRAINT "time_activity_via_check" CHECK (("via" = ANY (ARRAY['web'::"text", 'mcp'::"text", 'system'::"text", 'calendar_sync'::"text", 'migration'::"text", 'allowlist_sync'::"text", 'db'::"text"])))
+);
+
+
+--
+-- Name: time_activity_outbox; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE "public"."time_activity_outbox" (
+    "activity_id" "uuid" NOT NULL,
+    "workspace_id" "uuid" NOT NULL,
+    "enqueued_at" timestamp with time zone DEFAULT "statement_timestamp"() NOT NULL,
+    "processed_at" timestamp with time zone,
+    "attempts" integer DEFAULT 0 NOT NULL,
+    "last_error" "text",
+    CONSTRAINT "time_activity_outbox_attempts_check" CHECK (("attempts" >= 0))
+);
+
+
+--
+-- Name: time_activity_seq_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+ALTER TABLE "public"."time_activity" ALTER COLUMN "seq" ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME "public"."time_activity_seq_seq"
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+--
 -- Name: time_agent_grants; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -1046,6 +1123,37 @@ CREATE TABLE "public"."time_audit_events" (
     "request_id" "uuid" DEFAULT "gen_random_uuid"() NOT NULL,
     CONSTRAINT "time_audit_events_actor_kind_check" CHECK (("actor_kind" = ANY (ARRAY['human'::"text", 'agent'::"text", 'system'::"text"]))),
     CONSTRAINT "time_audit_events_via_check" CHECK (("via" = ANY (ARRAY['web'::"text", 'mcp'::"text", 'system'::"text", 'calendar_sync'::"text", 'migration'::"text", 'allowlist_sync'::"text", 'db'::"text"])))
+);
+
+
+--
+-- Name: time_event_types; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE "public"."time_event_types" (
+    "code" "text" NOT NULL,
+    "entity_type" "text" NOT NULL,
+    "owner_section" "text" NOT NULL,
+    "category" "text" NOT NULL,
+    "undoable" boolean DEFAULT false NOT NULL,
+    "undo_handler" "text",
+    "quiet_in_grace" boolean DEFAULT false NOT NULL,
+    "visibility_class" "text" DEFAULT 'entity'::"text" NOT NULL,
+    "notify_types" "text"[] DEFAULT '{}'::"text"[] NOT NULL,
+    "i18n_key" "text" NOT NULL,
+    "template_ru" "text" NOT NULL,
+    "template_en" "text" NOT NULL,
+    "aliases" "text"[] DEFAULT '{}'::"text"[] NOT NULL,
+    CONSTRAINT "time_event_types_category_check" CHECK (("category" = ANY (ARRAY['create'::"text", 'update'::"text", 'state'::"text", 'move'::"text", 'trash'::"text", 'collab'::"text", 'time'::"text", 'system'::"text", 'access'::"text"]))),
+    CONSTRAINT "time_event_types_check" CHECK (("undoable" = ("undo_handler" IS NOT NULL))),
+    CONSTRAINT "time_event_types_code_check" CHECK (("code" ~ '^[a-z][a-z_]*[.][a-z][a-z_]*$'::"text")),
+    CONSTRAINT "time_event_types_entity_type_check" CHECK (("entity_type" ~ '^[a-z][a-z_]*$'::"text")),
+    CONSTRAINT "time_event_types_i18n_key_check" CHECK (("btrim"("i18n_key") <> ''::"text")),
+    CONSTRAINT "time_event_types_owner_section_check" CHECK (("owner_section" ~ '^S[1-8]$'::"text")),
+    CONSTRAINT "time_event_types_template_en_check" CHECK (("btrim"("template_en") <> ''::"text")),
+    CONSTRAINT "time_event_types_template_ru_check" CHECK (("btrim"("template_ru") <> ''::"text")),
+    CONSTRAINT "time_event_types_undo_handler_check" CHECK (("btrim"("undo_handler") <> ''::"text")),
+    CONSTRAINT "time_event_types_visibility_class_check" CHECK (("visibility_class" = ANY (ARRAY['entity'::"text", 'subject'::"text", 'actor_admin'::"text"])))
 );
 
 
@@ -1830,6 +1938,46 @@ ALTER TABLE ONLY "public"."record_observations"
 
 
 --
+-- Name: time_activity_outbox time_activity_outbox_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_activity_outbox"
+    ADD CONSTRAINT "time_activity_outbox_pkey" PRIMARY KEY ("activity_id");
+
+
+--
+-- Name: time_activity time_activity_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_activity"
+    ADD CONSTRAINT "time_activity_pkey" PRIMARY KEY ("id");
+
+
+--
+-- Name: time_activity time_activity_seq_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_activity"
+    ADD CONSTRAINT "time_activity_seq_key" UNIQUE ("seq");
+
+
+--
+-- Name: time_activity time_activity_undo_of_id_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_activity"
+    ADD CONSTRAINT "time_activity_undo_of_id_key" UNIQUE ("undo_of_id");
+
+
+--
+-- Name: time_activity time_activity_workspace_id_id_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_activity"
+    ADD CONSTRAINT "time_activity_workspace_id_id_key" UNIQUE ("workspace_id", "id");
+
+
+--
 -- Name: time_agent_grants time_agent_grants_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -1843,6 +1991,30 @@ ALTER TABLE ONLY "public"."time_agent_grants"
 
 ALTER TABLE ONLY "public"."time_audit_events"
     ADD CONSTRAINT "time_audit_events_pkey" PRIMARY KEY ("id");
+
+
+--
+-- Name: time_event_types time_event_types_code_entity_type_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_event_types"
+    ADD CONSTRAINT "time_event_types_code_entity_type_key" UNIQUE ("code", "entity_type");
+
+
+--
+-- Name: time_event_types time_event_types_i18n_key_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_event_types"
+    ADD CONSTRAINT "time_event_types_i18n_key_key" UNIQUE ("i18n_key");
+
+
+--
+-- Name: time_event_types time_event_types_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_event_types"
+    ADD CONSTRAINT "time_event_types_pkey" PRIMARY KEY ("code");
 
 
 --
@@ -2992,6 +3164,34 @@ CREATE INDEX "idx_record_observations_record_id" ON "public"."record_observation
 
 
 --
+-- Name: time_activity_group; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX "time_activity_group" ON "public"."time_activity" USING "btree" ("group_id");
+
+
+--
+-- Name: time_activity_pending; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX "time_activity_pending" ON "public"."time_activity_outbox" USING "btree" ("enqueued_at", "activity_id") WHERE ("processed_at" IS NULL);
+
+
+--
+-- Name: time_actor_feed; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX "time_actor_feed" ON "public"."time_activity" USING "btree" ("actor_member_id", "seq" DESC);
+
+
+--
+-- Name: time_agent_feed; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX "time_agent_feed" ON "public"."time_activity" USING "btree" ("actor_kind", "seq" DESC) WHERE ("actor_kind" = 'agent'::"text");
+
+
+--
 -- Name: time_audit_events_by_workspace; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -3006,10 +3206,24 @@ CREATE UNIQUE INDEX "time_current_team_key" ON "public"."time_team_key_history" 
 
 
 --
+-- Name: time_entity_feed; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX "time_entity_feed" ON "public"."time_activity" USING "btree" ("entity_type", "entity_id", "seq" DESC);
+
+
+--
 -- Name: time_members_by_user; Type: INDEX; Schema: public; Owner: -
 --
 
 CREATE INDEX "time_members_by_user" ON "public"."time_members" USING "btree" ("auth_user_id") WHERE ("auth_user_id" IS NOT NULL);
+
+
+--
+-- Name: time_one_catalog_migration; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX "time_one_catalog_migration" ON "public"."time_activity" USING "btree" ("workspace_id") WHERE ("event_type" = 'system.migrated'::"text");
 
 
 --
@@ -3038,6 +3252,13 @@ CREATE UNIQUE INDEX "time_workflow_default_per_type" ON "public"."time_workflow_
 --
 
 CREATE UNIQUE INDEX "time_workflow_duplicate_per_team" ON "public"."time_workflow_states" USING "btree" ("team_id") WHERE "is_duplicate_state";
+
+
+--
+-- Name: time_workspace_feed; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX "time_workspace_feed" ON "public"."time_activity" USING "btree" ("workspace_id", "seq" DESC);
 
 
 --
@@ -3104,7 +3325,22 @@ CREATE UNIQUE INDEX "time_workflow_duplicate_per_team" ON "public"."time_workflo
 -- Name: time_workspaces time_check_workspace_zone; Type: TRIGGER; Schema: public; Owner: -
 --
 --
+-- Name: time_activity time_guard_activity; Type: TRIGGER; Schema: public; Owner: -
+--
+--
 -- Name: time_members time_member_revision; Type: TRIGGER; Schema: public; Owner: -
+--
+--
+-- Name: time_activity time_prepare_activity; Type: TRIGGER; Schema: public; Owner: -
+--
+--
+-- Name: time_activity time_protect_activity; Type: TRIGGER; Schema: public; Owner: -
+--
+--
+-- Name: time_activity time_purge_entity_history; Type: TRIGGER; Schema: public; Owner: -
+--
+--
+-- Name: time_activity time_queue_activity; Type: TRIGGER; Schema: public; Owner: -
 --
 --
 -- Name: time_member_settings time_settings_revision; Type: TRIGGER; Schema: public; Owner: -
@@ -3117,6 +3353,9 @@ CREATE UNIQUE INDEX "time_workflow_duplicate_per_team" ON "public"."time_workflo
 --
 --
 -- Name: time_teams time_team_workflow_defaults; Type: TRIGGER; Schema: public; Owner: -
+--
+--
+-- Name: time_event_types time_validate_event_names; Type: TRIGGER; Schema: public; Owner: -
 --
 --
 -- Name: time_workflow_states time_workflow_revision; Type: TRIGGER; Schema: public; Owner: -
@@ -3889,6 +4128,62 @@ ALTER TABLE ONLY "public"."record_observations"
 
 ALTER TABLE ONLY "public"."record_observations"
     ADD CONSTRAINT "record_observations_record_id_fkey" FOREIGN KEY ("record_id") REFERENCES "public"."medical_records"("id") ON DELETE CASCADE;
+
+
+--
+-- Name: time_activity time_activity_event_type_entity_type_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_activity"
+    ADD CONSTRAINT "time_activity_event_type_entity_type_fkey" FOREIGN KEY ("event_type", "entity_type") REFERENCES "public"."time_event_types"("code", "entity_type");
+
+
+--
+-- Name: time_activity_outbox time_activity_outbox_workspace_id_activity_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_activity_outbox"
+    ADD CONSTRAINT "time_activity_outbox_workspace_id_activity_id_fkey" FOREIGN KEY ("workspace_id", "activity_id") REFERENCES "public"."time_activity"("workspace_id", "id");
+
+
+--
+-- Name: time_activity time_activity_workspace_id_actor_member_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_activity"
+    ADD CONSTRAINT "time_activity_workspace_id_actor_member_id_fkey" FOREIGN KEY ("workspace_id", "actor_member_id") REFERENCES "public"."time_members"("workspace_id", "id");
+
+
+--
+-- Name: time_activity time_activity_workspace_id_confirmed_by_member_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_activity"
+    ADD CONSTRAINT "time_activity_workspace_id_confirmed_by_member_id_fkey" FOREIGN KEY ("workspace_id", "confirmed_by_member_id") REFERENCES "public"."time_members"("workspace_id", "id");
+
+
+--
+-- Name: time_activity time_activity_workspace_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_activity"
+    ADD CONSTRAINT "time_activity_workspace_id_fkey" FOREIGN KEY ("workspace_id") REFERENCES "public"."time_workspaces"("id");
+
+
+--
+-- Name: time_activity time_activity_workspace_id_team_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_activity"
+    ADD CONSTRAINT "time_activity_workspace_id_team_id_fkey" FOREIGN KEY ("workspace_id", "team_id") REFERENCES "public"."time_teams"("workspace_id", "id");
+
+
+--
+-- Name: time_activity time_activity_workspace_id_undo_of_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_activity"
+    ADD CONSTRAINT "time_activity_workspace_id_undo_of_id_fkey" FOREIGN KEY ("workspace_id", "undo_of_id") REFERENCES "public"."time_activity"("workspace_id", "id");
 
 
 --
