@@ -163,7 +163,7 @@ export function useTimeCalendarRange(
   const userId = useTimeUserId();
   const cache = useQueryClient();
   const enabled = Boolean(userId && calendars.length);
-  const query = useQuery({
+  const query = useQuery<ReturnType<typeof parseCalendarRange>>({
     queryKey: ["time-google-calendar-range", userId, workspaceId, range, localDate, calendars],
     enabled,
     networkMode: "always",

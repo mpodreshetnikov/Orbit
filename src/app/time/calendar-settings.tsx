@@ -109,7 +109,12 @@ export function CalendarSettingsDialog({
   const t = useTranslations("time.googleCalendar");
   const common = useTranslations("common");
   const workspaceId = data.workspace.id;
-  const settings = useTimeCalendarSettings(workspaceId, enabled);
+  const {
+    data: calendarSettings,
+    isPending,
+    isError,
+    refetch,
+  } = useTimeCalendarSettings(workspaceId, enabled);
   const mutation = useTimeCalendarMutation(workspaceId);
   const connect = useTimeCalendarConnect(workspaceId);
   const [accessMode, setAccessMode] = useState<CalendarAccess>("read_only");
@@ -172,27 +177,27 @@ export function CalendarSettingsDialog({
           </p>
         ) : !enabled ? (
           <p className="rounded-lg border p-3 text-sm text-muted-foreground">{t("unavailable")}</p>
-        ) : settings.isPending ? (
+        ) : isPending ? (
           <p role="status" className="text-sm text-muted-foreground">
             {common("loading")}
           </p>
-        ) : settings.isError ? (
+        ) : isError ? (
           <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border p-3">
             <p role="alert" className="text-sm text-destructive">
               {t("loadError")}
             </p>
-            <Button className="min-h-11" variant="outline" onClick={() => void settings.refetch()}>
+            <Button className="min-h-11" variant="outline" onClick={() => void refetch()}>
               {common("retry")}
             </Button>
           </div>
         ) : (
-          settings.data && (
+          calendarSettings && (
             <fieldset disabled={busy} className="grid min-w-0 gap-3">
-              {settings.data.accounts.map((account) => (
+              {calendarSettings.accounts.map((account) => (
                 <CalendarAccountPanel
                   key={account.id}
                   account={account}
-                  calendars={settings.data.calendars.filter(
+                  calendars={calendarSettings.calendars.filter(
                     (calendar) => calendar.account_id === account.id,
                   )}
                   teams={teams}
@@ -201,16 +206,16 @@ export function CalendarSettingsDialog({
                   ask={ask}
                 />
               ))}
-              {settings.data.accounts.length > 0 && (
+              {calendarSettings.accounts.length > 0 && (
                 <CalendarAttentionList
-                  entries={settings.data.attention}
-                  calendars={settings.data.calendars}
-                  accounts={settings.data.accounts}
+                  entries={calendarSettings.attention}
+                  calendars={calendarSettings.calendars}
+                  accounts={calendarSettings.accounts}
                   run={run}
                 />
               )}
-              {settings.data.accounts.length < 3 &&
-                (settings.data.accounts.length === 0 || connecting ? (
+              {calendarSettings.accounts.length < 3 &&
+                (calendarSettings.accounts.length === 0 || connecting ? (
                   <div className="grid gap-3 rounded-xl border p-3 sm:p-4">
                     <Select
                       label={t("access")}
