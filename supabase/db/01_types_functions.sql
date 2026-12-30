@@ -145,6 +145,7 @@ BEGIN;
 \i functions/time_tracking_reports.sql
 \i functions/time_goal_periods.sql
 \i functions/time_work_entries.sql
+\i functions/time_timer.sql
 
 -- Cron entry point functions
 \i functions/run_med_event_generation_for_all_users.sql

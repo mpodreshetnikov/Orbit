@@ -211,12 +211,13 @@ BEGIN
   ), inserted AS (
     INSERT INTO public.time_work_sessions (workspace_id,member_id,task_id,plan_id,title,source,is_unplanned,started_at,finished_at)
     SELECT p.workspace_id,p.member_id,p.task_id,p.id,coalesce(p.title,NEW.title),'from_plan',false,date_trunc('second',p.starts),
-      date_trunc('second',p.starts) + make_interval(mins => least(p.minutes,1440)) FROM candidates p WHERE p.minutes > 0
+      date_trunc('second',p.starts) + make_interval(mins => p.minutes) FROM candidates p WHERE p.minutes > 0
     ON CONFLICT (plan_id) WHERE source = 'from_plan' AND plan_id IS NOT NULL DO NOTHING RETURNING *
   )
   INSERT INTO public.time_work_intervals (workspace_id,member_id,session_id,start_at,end_at,tz,closed_reason,is_time_approximate)
-  SELECT s.workspace_id,s.member_id,s.id,s.started_at,s.finished_at,p.time_zone,'user',p.starts_at IS NULL
-  FROM inserted s JOIN candidates p ON p.id = s.plan_id;
+  SELECT s.workspace_id,s.member_id,s.id,s.started_at + make_interval(mins => d.offset_minutes),
+    least(s.finished_at,s.started_at + make_interval(mins => d.offset_minutes + 1440)),p.time_zone,'user',p.starts_at IS NULL
+  FROM inserted s JOIN candidates p ON p.id = s.plan_id CROSS JOIN LATERAL generate_series(0,p.minutes - 1,1440) d(offset_minutes);
   RETURN NULL;
 END;
 $$;

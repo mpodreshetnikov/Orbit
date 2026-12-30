@@ -27,7 +27,8 @@ BEGIN
   FROM public.time_tasks t JOIN public.time_teams g ON g.id = t.team_id
   LEFT JOIN public.time_projects p ON p.id = t.project_id LEFT JOIN public.time_directions d ON d.id = t.direction_id
   WHERE t.id = p_session.task_id AND t.workspace_id = p_session.workspace_id;
-  p_interval.team_id_snapshot := coalesce(v_team_id,(p_session.plan_snapshot->>'team_id')::uuid);
+  p_interval.team_id_snapshot := coalesce(v_team_id,CASE WHEN p_session.plan_id IS NOT NULL
+    THEN (p_session.plan_snapshot->>'team_id')::uuid END);
   SELECT name INTO p_interval.team_name_snapshot FROM public.time_teams WHERE id = p_interval.team_id_snapshot;
   RETURN p_interval;
 END;

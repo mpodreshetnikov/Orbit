@@ -39,6 +39,16 @@ SELECT cron.schedule(
   $$SELECT public.time_dispatch_plan_reminders()$$
 );
 
+-- Maintain the active work timer and queue private reminders.
+SELECT cron.unschedule('time-timer-maintenance')
+WHERE EXISTS (SELECT 1 FROM cron.job WHERE jobname = 'time-timer-maintenance');
+
+SELECT cron.schedule(
+  'time-timer-maintenance',
+  '* * * * *',
+  $$SELECT public.time_dispatch_timer_maintenance()$$
+);
+
 -- ============================================================================
 -- Job: notifications
 -- Call notifications-cron Edge Function via pg_net

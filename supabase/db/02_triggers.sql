@@ -70,6 +70,7 @@ BEGIN;
 \i triggers/time_tracking.sql
 \i triggers/time_tracking_reports.sql
 \i triggers/time_work_entries.sql
+\i triggers/time_timer.sql
 
 -- ============================================================================
 -- Checkup triggers

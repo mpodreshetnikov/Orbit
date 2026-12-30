@@ -484,6 +484,26 @@ CREATE TABLE "public"."time_planner_preferences" (
 
 
 --
+-- Name: time_timer_state; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE "public"."time_timer_state" (
+    "member_id" "uuid" NOT NULL,
+    "workspace_id" "uuid" NOT NULL,
+    "parallel_group_id" "uuid" NOT NULL,
+    "primary_session_id" "uuid" NOT NULL,
+    "status" "text" NOT NULL,
+    "status_changed_at" timestamp with time zone NOT NULL,
+    "revision" integer DEFAULT 1 NOT NULL,
+    "last_device_id" "text",
+    "updated_at" timestamp with time zone DEFAULT "now"() NOT NULL,
+    CONSTRAINT "time_timer_state_last_device_id_check" CHECK (("char_length"("last_device_id") <= 200)),
+    CONSTRAINT "time_timer_state_revision_check" CHECK (("revision" > 0)),
+    CONSTRAINT "time_timer_state_status_check" CHECK (("status" = ANY (ARRAY['running'::"text", 'paused'::"text"])))
+);
+
+
+--
 -- Name: time_task_batches; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -2232,23 +2252,16 @@ CREATE TABLE "public"."time_teams" (
 
 
 --
--- Name: time_timer_state; Type: TABLE; Schema: public; Owner: -
+-- Name: time_timer_revision_seq; Type: SEQUENCE; Schema: public; Owner: -
 --
 
-CREATE TABLE "public"."time_timer_state" (
-    "member_id" "uuid" NOT NULL,
-    "workspace_id" "uuid" NOT NULL,
-    "parallel_group_id" "uuid" NOT NULL,
-    "primary_session_id" "uuid" NOT NULL,
-    "status" "text" NOT NULL,
-    "status_changed_at" timestamp with time zone NOT NULL,
-    "revision" integer DEFAULT 1 NOT NULL,
-    "last_device_id" "text",
-    "updated_at" timestamp with time zone DEFAULT "now"() NOT NULL,
-    CONSTRAINT "time_timer_state_last_device_id_check" CHECK (("char_length"("last_device_id") <= 200)),
-    CONSTRAINT "time_timer_state_revision_check" CHECK (("revision" > 0)),
-    CONSTRAINT "time_timer_state_status_check" CHECK (("status" = ANY (ARRAY['running'::"text", 'paused'::"text"])))
-);
+CREATE SEQUENCE "public"."time_timer_revision_seq"
+    AS integer
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1;
 
 
 --
@@ -5252,6 +5265,12 @@ CREATE INDEX "time_workspace_feed" ON "public"."time_activity" USING "btree" ("w
 --
 --
 -- Name: time_tasks time_task_sync_plans; Type: TRIGGER; Schema: public; Owner: -
+--
+--
+-- Name: time_tasks time_task_timer_before_purge; Type: TRIGGER; Schema: public; Owner: -
+--
+--
+-- Name: time_tasks time_task_timer_transition; Type: TRIGGER; Schema: public; Owner: -
 --
 --
 -- Name: time_tasks time_task_tracking_actual; Type: TRIGGER; Schema: public; Owner: -

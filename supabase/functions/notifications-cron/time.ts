@@ -58,6 +58,26 @@ export function timePush(delivery: TimeDelivery, now: Date) {
   } else if (delivery.notification_type === "system.test_notification") {
     title = ru ? "Проверка уведомлений" : "Test notification";
     body = ru ? "Уведомления «Времени» работают." : "Time notifications are working.";
+  } else if (delivery.notification_type.startsWith("timer.")) {
+    const stopped = delivery.notification_type === "timer.auto_stopped";
+    const midnight = delivery.notification_type === "timer.midnight";
+    title = stopped
+      ? ru
+        ? "Таймер остановлен автоматически"
+        : "Timer stopped automatically"
+      : midnight
+        ? ru
+          ? "Таймер идёт после полуночи"
+          : "Timer running past midnight"
+        : ru
+          ? "Таймер всё ещё идёт"
+          : "Timer still running";
+    const task = typeof data.title === "string" ? data.title : "";
+    body = [task, stopped ? (ru ? "Проверьте записанное время." : "Review the recorded time.") : ""]
+      .filter(Boolean)
+      .join(" · ");
+    url = root + "?section=today";
+    if (typeof data.group_id === "string") tag = "time:timer:" + data.group_id;
   }
   if (delivery.hide_content) {
     title = ru ? "Уведомление из «Времени»" : "Time notification";

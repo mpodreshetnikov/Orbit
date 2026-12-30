@@ -6889,6 +6889,15 @@ export type Database = {
         }
         Returns: undefined
       }
+      time_apply_timer_command: {
+        Args: {
+          p_action: Json
+          p_expected_revision: number
+          p_request_id: string
+          p_workspace_id: string
+        }
+        Returns: Json
+      }
       time_apply_work_action: {
         Args: {
           p_action: Json
@@ -7315,6 +7324,10 @@ export type Database = {
       time_dispatch_plan_reminders: {
         Args: { p_now?: string }
         Returns: undefined
+      }
+      time_dispatch_timer_maintenance: {
+        Args: { p_now?: string }
+        Returns: number
       }
       time_emit_notification: {
         Args: {
@@ -7996,6 +8009,7 @@ export type Database = {
           work_seconds: number
         }[]
       }
+      time_read_timer: { Args: { p_workspace_id: string }; Returns: Json }
       time_record_catalog_migration: {
         Args: {
           p_rows_migrated: number
@@ -8481,6 +8495,14 @@ export type Database = {
         Args: { p_member_id: string; p_project_id: string }
         Returns: boolean
       }
+      time_split_long_timer_intervals: {
+        Args: {
+          p_now: string
+          p_timer: Database["public"]["Tables"]["time_timer_state"]["Row"]
+          p_zone: string
+        }
+        Returns: undefined
+      }
       time_task_activity_group: {
         Args: { p_task_id: string }
         Returns: {
@@ -8626,6 +8648,84 @@ export type Database = {
       time_task_system_state_change: {
         Args: { p_after: Json; p_before: Json }
         Returns: boolean
+      }
+      time_timer_add_session: {
+        Args: {
+          p_action: Json
+          p_started: string
+          p_timer: Database["public"]["Tables"]["time_timer_state"]["Row"]
+          p_tz: string
+        }
+        Returns: {
+          created_at: string
+          created_by: string | null
+          deleted_at: string | null
+          finished_at: string | null
+          id: string
+          is_unplanned: boolean
+          member_id: string
+          note: string | null
+          origin_draft_id: string | null
+          parallel_group_id: string | null
+          plan_id: string | null
+          plan_snapshot: Json | null
+          revision: number
+          source: string
+          started_at: string
+          task_id: string | null
+          title: string | null
+          updated_at: string
+          updated_by: string | null
+          workspace_id: string
+        }
+        SetofOptions: {
+          from: "*"
+          to: "time_work_sessions"
+          isOneToOne: true
+          isSetofReturn: false
+        }
+      }
+      time_timer_close_sessions: {
+        Args: {
+          p_actor: string
+          p_at: string
+          p_finish: boolean
+          p_reason: string
+          p_session_id: string
+          p_timer: Database["public"]["Tables"]["time_timer_state"]["Row"]
+        }
+        Returns: undefined
+      }
+      time_timer_log: {
+        Args: {
+          p_at: string
+          p_device: string
+          p_kind: string
+          p_session_id: string
+          p_timer: Database["public"]["Tables"]["time_timer_state"]["Row"]
+        }
+        Returns: undefined
+      }
+      time_timer_open_intervals: {
+        Args: {
+          p_actor: string
+          p_at: string
+          p_group: string
+          p_member: string
+          p_tz: string
+        }
+        Returns: undefined
+      }
+      time_timer_resolve_notices: {
+        Args: {
+          p_at: string
+          p_timer: Database["public"]["Tables"]["time_timer_state"]["Row"]
+        }
+        Returns: undefined
+      }
+      time_timer_snapshot: {
+        Args: { p_actor: string; p_workspace_id: string }
+        Returns: Json
       }
       time_transfer_series_plans: {
         Args: {
