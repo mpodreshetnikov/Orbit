@@ -1,9 +1,11 @@
 import { describe, expect, it } from "vitest";
 import type { TimePlan } from "@/hooks/use-time-plans";
 import {
+  effortMinutes,
   makePlanSlots,
   sortPlanSlots,
   packTimedSlots,
+  planAppearsOn,
   planTotals,
   weekDates,
 } from "./week-plan-model";
@@ -11,6 +13,7 @@ import {
 function slot(fields: Partial<TimePlan>): TimePlan {
   return {
     id: "one",
+    source: "native",
     time_mode: "timed",
     plan_date: "2028-02-29",
     starts_at: fields.time_mode && fields.time_mode !== "timed" ? null : "2028-02-29T09:00:00Z",
@@ -23,8 +26,8 @@ function slot(fields: Partial<TimePlan>): TimePlan {
 }
 
 describe("week planner", () => {
-  it("keeps leap day inside a Monday-to-Sunday civil week", () => {
-    expect(weekDates("2028-03-01")).toEqual([
+  it.each(["2028-03-01", "2028-03-05"])("keeps leap day inside the week containing %s", (date) => {
+    expect(weekDates(date)).toEqual([
       "2028-02-28",
       "2028-02-29",
       "2028-03-01",
@@ -33,6 +36,32 @@ describe("week planner", () => {
       "2028-03-04",
       "2028-03-05",
     ]);
+  });
+
+  it.each(["native", "calendar"])(
+    "shows a multi-day all-day %s plan up to its exclusive end",
+    (source) => {
+      const plan = slot({ source, time_mode: "all_day", span_days: 3 });
+
+      expect(planAppearsOn(plan, "2028-02-28")).toBe(false);
+      expect(planAppearsOn(plan, "2028-02-29")).toBe(true);
+      expect(planAppearsOn(plan, "2028-03-02")).toBe(true);
+      expect(planAppearsOn(plan, "2028-03-03")).toBe(false);
+    },
+  );
+
+  it("limits a plan without span metadata to its start day", () => {
+    const plan = slot({ source: "native", time_mode: "all_day" });
+
+    expect(planAppearsOn(plan, "2028-02-29")).toBe(true);
+    expect(planAppearsOn(plan, "2028-03-01")).toBe(false);
+  });
+
+  it("keeps a timed calendar event on its start date even with span metadata", () => {
+    const plan = slot({ source: "calendar", time_mode: "timed", span_days: 3 });
+
+    expect(planAppearsOn(plan, "2028-02-29")).toBe(true);
+    expect(planAppearsOn(plan, "2028-03-01")).toBe(false);
   });
 
   it("counts date-only estimates and timed duration while excluding canceled and all-day effort", () => {
@@ -71,6 +100,11 @@ describe("week planner", () => {
     expect(layout).toMatchObject({ start: 1410, end: 1440, continues: true });
   });
 
+  it("uses the plan's own time zone when packing without a display time zone", () => {
+    const plan = slot({ time_zone: "Asia/Bangkok" });
+    expect(packTimedSlots([plan])).toMatchObject([{ start: 960, end: 990 }]);
+  });
+
   it("lays out a spring-forward slot using the local labels while preserving real effort", () => {
     const plan = slot({
       plan_date: "2026-03-29",
@@ -85,7 +119,9 @@ describe("week planner", () => {
   it("distinguishes an estimate from a time and ignores incomplete scale entries", () => {
     const flexible = slot({ time_mode: "date_only", estimate_minutes: 20 });
     expect(planTotals([flexible])).toEqual({ minutes: 20, total: 1, done: 0, unestimated: 0 });
-    expect(packTimedSlots([flexible, slot({ duration_minutes: null })], "UTC")).toEqual([]);
+    const incomplete = slot({ duration_minutes: null, estimate_minutes: 20 });
+    expect(effortMinutes(incomplete)).toBe(0);
+    expect(packTimedSlots([flexible, incomplete], "UTC")).toEqual([]);
   });
 
   it("ends at midnight without suggesting another day of work", () => {
@@ -201,6 +237,79 @@ describe("agenda slot presentation", () => {
     });
   });
 
+  it("masks private calendar titles and applies calendar write permissions", () => {
+    const ownEvent = slot({
+      source: "calendar",
+      member_id: "me",
+      team_id: "a",
+      title: "Appointment",
+    });
+    const calendar = {
+      link_id: "link",
+      calendar_id: "calendar",
+      state: "active",
+      can_write: true,
+      visible_in_view: true,
+    };
+    const [privateEvent, restricted, writable, teammate, native] = makePlanSlots(
+      [
+        { ...ownEvent, calendarMasked: true },
+        { ...ownEvent, calendar: { ...calendar, can_write: false } },
+        { ...ownEvent, calendar },
+        { ...ownEvent, member_id: "other" },
+        {
+          ...ownEvent,
+          source: "native",
+          member_id: "other",
+          calendar: { ...calendar, can_write: false },
+        },
+      ],
+      workspace,
+      tasks,
+      catalog,
+      "Occupied",
+    );
+
+    expect(privateEvent).toMatchObject({ title: "Occupied", editable: false });
+    expect(restricted).toMatchObject({ title: "Appointment", editable: false });
+    expect(writable).toMatchObject({ title: "Appointment", editable: true });
+    expect(teammate).toMatchObject({ title: "Appointment", editable: false });
+    expect(native).toMatchObject({ title: "Appointment", editable: true });
+  });
+
+  it("places plans without a project last regardless of name or manual position", () => {
+    const [standalone, zoology, astronomy] = makePlanSlots(
+      [
+        slot({ id: "standalone", sort_order: 1 }),
+        slot({ id: "zoology", sort_order: 2, task_id: "t" }),
+        slot({ id: "astronomy", sort_order: 3, task_id: "t" }),
+      ],
+      workspace,
+      tasks,
+      catalog,
+    );
+    zoology.projectName = "Zoology";
+    astronomy.projectName = "Astronomy";
+
+    expect(
+      sortPlanSlots([standalone, zoology, astronomy], "project", "en").map(({ plan }) => plan.id),
+    ).toEqual(["astronomy", "zoology", "standalone"]);
+  });
+
+  it("uses manual position to break priority and collated project-name ties", () => {
+    const [later, earlier] = makePlanSlots(
+      [slot({ id: "later", sort_order: 2 }), slot({ id: "earlier", sort_order: 1 })],
+      workspace,
+    );
+    later.projectName = "Café";
+    earlier.projectName = "Cafe\u0301";
+    const ids = (sort: Parameters<typeof sortPlanSlots>[1]) =>
+      sortPlanSlots([later, earlier], sort, "en").map(({ plan }) => plan.id);
+
+    expect(ids("priority")).toEqual(["earlier", "later"]);
+    expect(ids("project")).toEqual(["earlier", "later"]);
+  });
+
   it("orders by the selected field only and breaks ties by position then ID", () => {
     const rows = makePlanSlots(
       [
@@ -220,6 +329,7 @@ describe("agenda slot presentation", () => {
         .join("");
     expect(ids("manual")).toBe("cdba");
     expect(ids("priority")).toBe("abcd");
+    expect(ids("priority", [...rows].reverse())).toBe("abcd");
     expect(ids("time")).toBe("cdba");
     expect(ids("project")).toBe("dbca");
     expect(ids("project", [...rows].reverse())).toBe("dbca");

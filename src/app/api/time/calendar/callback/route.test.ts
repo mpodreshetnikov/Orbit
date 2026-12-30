@@ -281,6 +281,7 @@ describe("GET /api/time/calendar/callback", () => {
     ["malformed state", `state=bad-state&code=${code}`],
     ["duplicate state", `state=${state}&state=${state}&code=${code}`],
     ["duplicate code", `state=${state}&code=${code}&code=${code}`],
+    ["missing code", `state=${state}`],
     ["empty code", `state=${state}&code=`],
     ["non-ASCII code", `state=${state}&code=%C3%A9`],
     ["leading code whitespace", `state=${state}&code=%20${code}`],
@@ -300,8 +301,11 @@ describe("GET /api/time/calendar/callback", () => {
     expect(response.headers.get("location")).toBe(callbackLocation("needs_reauth"));
   });
 
-  it("does not map an unknown completed account status to a recognized state", async () => {
-    serviceRpc.mockResolvedValueOnce({ data: { status: "paused" }, error: null });
+  it.each([
+    ["unknown status", { status: "paused" }],
+    ["missing account", null],
+  ])("returns an error when completion returns %s", async (_label, data) => {
+    serviceRpc.mockResolvedValueOnce({ data, error: null });
     const response = await GET(callback());
     expect(response.headers.get("location")).toBe(callbackLocation("error"));
   });

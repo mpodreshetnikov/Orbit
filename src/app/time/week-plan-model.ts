@@ -15,14 +15,11 @@ export function planWeekday(date: string) {
 }
 
 export function planAppearsOn(plan: TimePlan, date: string) {
+  if (date < plan.plan_date) return false;
   if (date === plan.plan_date) return true;
-  return (
-    plan.source === "calendar" &&
-    plan.time_mode === "all_day" &&
-    plan.span_days > 1 &&
-    date > plan.plan_date &&
-    date < shiftPlanDate(plan.plan_date, plan.span_days)
-  );
+  if (plan.time_mode !== "all_day") return false;
+  const elapsedDays = (Date.parse(date) - Date.parse(plan.plan_date)) / 86_400_000;
+  return elapsedDays < plan.span_days;
 }
 
 export function weekDates(date: string) {
@@ -88,22 +85,24 @@ export function packTimedSlots(plans: TimePlan[], timeZone?: string) {
     return [{ id: plan.id, start, end, continues: nextDay && endClock > 0, lane: 0, lanes: 1 }];
   });
   positioned.sort((a, b) => a.start - b.start || b.end - a.end);
-  let laneEnds: number[] = [];
+  const laneEnds: number[] = [];
   let groupStart = 0;
   let groupEnd = 0;
   for (const [index, slot] of positioned.entries()) {
-    if (slot.start >= groupEnd) {
-      for (const previous of positioned.slice(groupStart, index)) previous.lanes = laneEnds.length;
-      laneEnds = [];
-      groupStart = index;
-    }
     const available = laneEnds.findIndex((end) => end <= slot.start);
     slot.lane = available < 0 ? laneEnds.length : available;
     const occupiedUntil = Math.max(slot.end, slot.start + 20);
     laneEnds[slot.lane] = occupiedUntil;
     groupEnd = Math.max(groupEnd, occupiedUntil);
+
+    const next = positioned[index + 1];
+    if (!next || next.start >= groupEnd) {
+      // Assign the final column count once the overlap group is complete.
+      for (const member of positioned.slice(groupStart, index + 1)) member.lanes = laneEnds.length;
+      laneEnds.length = 0;
+      groupStart = index + 1;
+    }
   }
-  for (const slot of positioned.slice(groupStart)) slot.lanes = laneEnds.length;
   return positioned;
 }
 

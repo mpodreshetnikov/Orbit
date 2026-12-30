@@ -23,7 +23,7 @@ Use the full command list in **AGENTS.md** and `just --list --unsorted`. For day
 - **`ci`**: full local gate (adds `build-local-all`, unit coverage, `coverage-check`, `test-e2e`). Use before push or PR.
 - **`test-e2e`**: Playwright end-to-end validation lane for user-facing product flows (including extraction) against local Supabase. Extraction-related suites run in deterministic `HEALTH_STRUCTURE_PARSER_MODE=e2e_stub` mode (no external LLM calls). Runner enforces this mode by restarting local Supabase when needed.
 - CI runs `test-e2e` when change impact includes web, DB, or Supabase Edge Functions surfaces.
-- **Playwright failure artifacts (CI):** On a failed e2e step in Quality Gates, GitHub Actions uploads
+- **Playwright failure artifacts (CI):** On a failed e2e step in the build job, GitHub Actions uploads
   `test-results/` (traces, screenshots, and videos retained on failure by `e2e/playwright.config.ts`)
   as workflow artifact `playwright-e2e-failure-<run_id>-<run_attempt>` (14-day retention). Passing
   runs skip the upload. Find it on the failed run’s Artifacts list — same place as Maestro
@@ -31,7 +31,7 @@ Use the full command list in **AGENTS.md** and `just --list --unsorted`. For day
 - **`quality`**: static checks only (format, lint, typecheck). No builds or tests.
 - **`test-extraction`**: scored extraction quality against the fixture corpus in `test/fixtures/extraction/`. See "Extraction quality" below. **Not a gate** — it is not part of `ci`, `ci-fast`, `check` or `coverage-check`, and it never runs on a pull request.
 - **`test-money-categorization`**: scored money LLM categorization against `test/fixtures/money-categorization/`. See "Money categorization quality" below. **Not a gate** — same ungated posture as `test-extraction`.
-- **`test-mutation`**: Stryker incremental mutation on Vitest-covered JS/TS changed vs the PR base. **Required** in the PR Quality Gates job; hard gate is `mutationScoreCovered === 100` (no survivors); `NoCoverage` is allowed (line-coverage floors own that). No-op exit 0 when nothing mutable changed. See `docs/design/common/mutation-testing.md`.
+- **`test-mutation`**: Stryker incremental mutation on Vitest-covered JS/TS changed vs the PR base. **Required** by the PR Quality Gates check. The threshold is `mutationScoreCovered === 100` (no survivors); `NoCoverage` is allowed (line-coverage floors own that). No-op exit 0 when nothing mutable changed. See `docs/design/common/mutation-testing.md`.
 
 ## Extraction quality
 
@@ -157,7 +157,7 @@ list on merged PR #276.
 
 | Check context   | Where it comes from                                                                                                                                                                                     | In-repo workflow path             |
 | --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------- |
-| `Quality Gates` | GitHub Actions job `quality-gates` in the Deploy workflow                                                                                                                                               | `.github/workflows/main.yml`      |
+| `Quality Gates` | GitHub Actions job `quality-gates-result` in the Deploy workflow                                                                                                                                        | `.github/workflows/main.yml`      |
 | `Secret Scan`   | GitHub Actions job `secrets-scan` in the Deploy workflow                                                                                                                                                | `.github/workflows/main.yml`      |
 | `CodeQL`        | GitHub code scanning default setup (not a checked-in workflow). Companion jobs `Analyze (javascript-typescript)` and `Analyze (actions)` also appear on PRs; the **required** context name is `CodeQL`. | _none under `.github/workflows/`_ |
 
@@ -165,19 +165,21 @@ list on merged PR #276.
 merge. That is what makes a PR verdict bind after another merge lands (same rule the Migration Order
 Policy relies on). A merge queue is not available on this user-owned repository.
 
-`Quality Gates` is the umbrella that already runs format/lint/typecheck (`just quality`, including
-blocking `test-smell-lint` — see
-[`docs/design/common/testing-quality.md`](./design/common/testing-quality.md)), impact-gated mobile
-checks, unit coverage + `coverage-check`, `test-mutation`, and impact-gated `test-e2e`. Do not treat
-those steps as separate ruleset contexts — they fail the single `Quality Gates` check.
+The required `Quality Gates` check combines three results. The build job (`quality-gates`)
+runs `just quality`, including [test-smell-lint](./design/common/testing-quality.md), mobile
+checks when affected, `test-e2e` when affected, unit tests and `coverage-check`. In parallel,
+`mutation-plan` computes the incremental scope and `mutation-shards` runs the
+[mutation checks](./design/common/mutation-testing.md). The final job
+(`quality-gates-result`) requires all three results to be successful. A failed, cancelled or skipped
+dependency blocks publishing and deployment.
 
 **Mobile recordings vs iOS required checks:** `Mobile recordings` stays an acceptance artifact
 workflow (screenshots/MP4 for UI review), not a required `main protection` check and not a Deploy
 dependency. Automatic iOS workflow triggers and making the iOS build required are deferred to the
 close of registry task `T-0024` (Apple enrolment); do not restore them earlier.
 
-Deleting `/opt/hostedtoolcache/CodeQL` inside the Quality Gates job is only disk reclaim on the
-runner; it is not how CodeQL analysis is invoked.
+Deleting `/opt/hostedtoolcache/CodeQL` in the build job reclaims runner disk space. CodeQL
+analysis runs separately.
 
 ### Other `main protection` rules (not separate named status checks)
 
@@ -500,7 +502,7 @@ Visual evidence is mandatory at handoff: every change set that touches a user-vi
 Validate that:
 
 - CI workflow behavior is compatible with the change,
-- CI `quality-gates` job is green before deployment jobs run,
+- CI `quality-gates-result` job is green before deployment jobs run,
 - required docs were updated,
 - security and operational implications were captured in relevant docs.
 

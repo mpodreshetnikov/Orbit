@@ -165,6 +165,8 @@ describe("calendar OAuth availability and consent start", () => {
   });
 
   it.each([
+    ["null body", null],
+    ["primitive body", true],
     ["array body", []],
     ["unknown field", { workspaceId, accessMode: "read_only", callbackUrl: origin }],
     ["invalid workspace", { workspaceId: "workspace", accessMode: "read_only" }],
@@ -210,5 +212,13 @@ describe("calendar OAuth availability and consent start", () => {
     const response = await POST(start({ workspaceId, accessMode: "read_only" }));
     expect(response.status).toBe(403);
     await expect(response.json()).resolves.toEqual({ error: "calendar_connect_denied" });
+  });
+
+  it("reports calendar unavailability when the consent RPC rejects", async () => {
+    rpc.mockRejectedValueOnce(new Error("internal RPC failure"));
+    const response = await POST(start({ workspaceId, accessMode: "read_only" }));
+    expect(response.status).toBe(503);
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
+    await expect(response.json()).resolves.toEqual({ error: "calendar_unavailable" });
   });
 });

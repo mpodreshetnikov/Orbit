@@ -21,16 +21,20 @@ export async function POST(request: Request): Promise<Response> {
   ) {
     return result({ error: "invalid_calendar_request" }, 400);
   }
-  const input: unknown = await request.json().catch(() => null);
-  if (
-    !input ||
-    typeof input !== "object" ||
-    Array.isArray(input) ||
-    Object.keys(input).some((key) => !["workspaceId", "accessMode", "accountId"].includes(key))
-  ) {
+  let input: Record<string, unknown>;
+  try {
+    const body: unknown = await request.json();
+    if (Object.prototype.toString.call(body) !== "[object Object]") {
+      return result({ error: "invalid_calendar_request" }, 400);
+    }
+    input = body as Record<string, unknown>;
+  } catch {
     return result({ error: "invalid_calendar_request" }, 400);
   }
-  const { workspaceId, accessMode, accountId } = input as Record<string, unknown>;
+  if (Object.keys(input).some((key) => !["workspaceId", "accessMode", "accountId"].includes(key))) {
+    return result({ error: "invalid_calendar_request" }, 400);
+  }
+  const { workspaceId, accessMode, accountId } = input;
   if (
     typeof workspaceId !== "string" ||
     !CALENDAR_UUID.test(workspaceId) ||

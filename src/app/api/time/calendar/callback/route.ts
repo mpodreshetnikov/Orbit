@@ -41,7 +41,7 @@ export async function GET(request: Request): Promise<Response> {
   }
   const query = callback.searchParams;
   const state = query.get("state");
-  const code = query.get("code");
+  const code = query.get("code") ?? "";
   const providerError = query.get("error");
   if (
     !state ||
@@ -49,9 +49,7 @@ export async function GET(request: Request): Promise<Response> {
     query.getAll("state").length !== 1 ||
     query.getAll("code").length > 1 ||
     query.getAll("error").length > 1 ||
-    (query.has("error")
-      ? !providerError || query.has("code")
-      : !code || !/^[\x21-\x7e]{1,4096}$/.test(code))
+    (query.has("error") ? !providerError || query.has("code") : !/^[\x21-\x7e]{1,4096}$/.test(code))
   ) {
     return finish(config.origin, "error");
   }
@@ -83,7 +81,6 @@ export async function GET(request: Request): Promise<Response> {
     }
     if (providerError)
       return finish(config.origin, providerError === "access_denied" ? "denied" : "error");
-    if (!code) return finish(config.origin, "error");
     const google = await exchangeCalendarConsent(config, code, consent.pkce_verifier);
     const credential = google.refreshToken
       ? await encryptCalendarRefreshToken(google.refreshToken, config.keys, google.googleSubject)
@@ -104,7 +101,7 @@ export async function GET(request: Request): Promise<Response> {
     });
     if (completed.error) return finish(config.origin, "error");
 
-    const status: unknown = completed.data?.status;
+    const { status }: { status?: unknown } = completed.data ?? {};
     if (status === "active") return finish(config.origin, "connected");
     if (status === "needs_reauth" || status === "insufficient_scope")
       return finish(config.origin, status);

@@ -109,12 +109,7 @@ export class GoogleCalendarConsentError extends Error {
 }
 
 function headerSafeToken(value: unknown): value is string {
-  return (
-    typeof value === "string" &&
-    value.length > 0 &&
-    value.length <= 12000 &&
-    /^[\x21-\x7e]+$/.test(value)
-  );
+  return typeof value === "string" && value.length <= 12000 && /^[\x21-\x7e]+$/.test(value);
 }
 
 export async function exchangeCalendarConsent(
@@ -179,11 +174,12 @@ export async function exchangeCalendarConsent(
     throw new GoogleCalendarConsentError("error");
   }
 
-  const scopes = typeof result.scope === "string" ? result.scope.split(/\s+/) : [];
+  const scope = typeof result.scope === "string" ? result.scope : "";
+  const googleScopes = scope.match(/\S+/g)?.filter((scope) => scope.startsWith(GOOGLE_SCOPE));
   return {
     googleSubject: identity.sub,
     email: identity.email,
     refreshToken: headerSafeToken(result.refresh_token) ? result.refresh_token : null,
-    grantedScopes: [...new Set(scopes.filter((scope) => scope.startsWith(GOOGLE_SCOPE)))],
+    grantedScopes: [...new Set(googleScopes)],
   };
 }

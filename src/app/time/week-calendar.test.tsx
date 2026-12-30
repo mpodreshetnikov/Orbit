@@ -143,6 +143,48 @@ it("shows a read-only imported all-day slot on a later day without making it dra
   expect(open).toHaveBeenCalledWith({ date: today, plan: imported.plan });
 });
 
+it("shows a native all-day plan that starts before the displayed month range", () => {
+  const native = {
+    ...slot,
+    title: "Spring break",
+    plan: {
+      ...slot.plan,
+      source: "native",
+      time_mode: "all_day",
+      plan_date: "2028-03-26",
+      span_days: 10,
+    },
+  } satisfies PlanSlot;
+  const lastDay = "2028-04-04";
+  function Month() {
+    const [selected, select] = useState(lastDay);
+    return (
+      <CalendarMonth
+        dates={calendarDates("month", lastDay)}
+        selected={selected}
+        today={lastDay}
+        slots={[native]}
+        select={select}
+        onDrop={vi.fn()}
+        controls={{}}
+        narrow
+        hideWeekends={false}
+        openDay={vi.fn()}
+      />
+    );
+  }
+  render(
+    <NextIntlClientProvider locale="en" timeZone="UTC" messages={messages}>
+      <Month />
+    </NextIntlClientProvider>,
+  );
+
+  const day = () => within(screen.getByRole("region", { name: "Day plan" }));
+  expect(day().getByText("Spring break")).toBeVisible();
+  fireEvent.click(screen.getByLabelText("Wednesday, April 5, 2028"));
+  expect(day().getByText("No slots planned for this day.")).toBeVisible();
+});
+
 it("keeps the time visible and exposes the calendar source without an icon on month grid cards", () => {
   const imported = {
     ...slot,
