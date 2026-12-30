@@ -320,9 +320,11 @@ export function CalendarAgenda({
                 className="cursor-pointer text-sm font-medium first-letter:uppercase"
               >
                 {weekdaysFull.format(new Date(`${date}T00:00:00Z`))}{" "}
-                <span className="font-normal tabular-nums text-muted-foreground">
-                  · {entries.length}
-                </span>
+                {(entries.length > 0 || controls.empty !== null) && (
+                  <span className="font-normal tabular-nums text-muted-foreground">
+                    · {entries.length}
+                  </span>
+                )}
               </summary>
               <div className="mt-2 grid min-w-0 gap-2">
                 <PlanDayLoad plans={entries.map(({ plan }) => plan)} goal={goal} />

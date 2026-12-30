@@ -84,18 +84,18 @@ function settingsKey(userId: string | null | undefined, workspaceId: string) {
   return [plansKey, userId, workspaceId, "google-calendar"];
 }
 
-export function useTimeCalendarSettings(workspaceId: string, enabled: boolean) {
+export function useTimeCalendarRoster(workspaceId: string, enabled: boolean, poll = false) {
   const userId = useTimeUserId();
   return useQuery({
-    queryKey: settingsKey(userId, workspaceId),
+    queryKey: [...settingsKey(userId, workspaceId), "roster"],
     enabled: Boolean(enabled && userId),
     retry: false,
-    refetchInterval: 10_000,
+    refetchInterval: poll ? 10_000 : false,
     queryFn: async ({ signal }) => {
       const db = createClient();
       const auth = await authorization(db, userId);
       const args = { p_workspace_id: workspaceId };
-      const [accounts, calendars, attention] = await Promise.all([
+      const [accounts, calendars] = await Promise.all([
         db
           .rpc("time_calendar_list_accounts", args)
           .abortSignal(signal)
@@ -104,20 +104,111 @@ export function useTimeCalendarSettings(workspaceId: string, enabled: boolean) {
           .rpc("time_calendar_list_calendars", args)
           .abortSignal(signal)
           .setHeader("Authorization", auth),
-        db
-          .rpc("time_calendar_attention", args)
-          .abortSignal(signal)
-          .setHeader("Authorization", auth),
       ]);
-      if (accounts.error || calendars.error || attention.error)
-        throw new Error("Could not read Google Calendar settings");
-      return {
-        accounts: accounts.data as CalendarAccount[],
-        calendars: calendars.data as GoogleCalendar[],
-        attention: attention.data as CalendarAttention[],
-      };
+      if (accounts.error) throw new Error("Could not read Google Calendar accounts");
+      const ownedAccounts = accounts.data as CalendarAccount[];
+      if (ownedAccounts.length === 0) return { accounts: ownedAccounts, calendars: [] };
+      if (calendars.error) throw new Error("Could not read Google calendars");
+      return { accounts: ownedAccounts, calendars: calendars.data as GoogleCalendar[] };
     },
   });
+}
+
+export function useTimeCalendarSettings(workspaceId: string, enabled: boolean) {
+  const userId = useTimeUserId();
+  const roster = useTimeCalendarRoster(workspaceId, enabled, true);
+  const attention = useQuery({
+    queryKey: [...settingsKey(userId, workspaceId), "attention"],
+    enabled: Boolean(enabled && userId),
+    retry: false,
+    refetchInterval: 10_000,
+    queryFn: async ({ signal }) => {
+      const db = createClient();
+      const auth = await authorization(db, userId);
+      const { data, error } = await db
+        .rpc("time_calendar_attention", { p_workspace_id: workspaceId })
+        .abortSignal(signal)
+        .setHeader("Authorization", auth);
+      if (error) throw new Error("Could not read Google Calendar sync issues");
+      return data as CalendarAttention[];
+    },
+  });
+  return {
+    data: roster.data && attention.data && { ...roster.data, attention: attention.data },
+    isPending: roster.isPending || attention.isPending,
+    isError: roster.isError || attention.isError,
+    refetch: () => Promise.all([roster.refetch(), attention.refetch()]),
+  };
+}
+
+export type CalendarRange = { from: string; to: string };
+
+const rangeStatuses = ["idle", "ready", "pending", "error", "outside"] as const;
+type CalendarRangeStatus = (typeof rangeStatuses)[number];
+
+function parseCalendarRange(data: Json) {
+  if (data && typeof data === "object" && !Array.isArray(data)) {
+    const status = rangeStatuses.find((status) => status === data.status);
+    if (status && typeof data.clipped === "boolean") return { status, clipped: data.clipped };
+  }
+  throw new Error("Could not read the Google Calendar range status");
+}
+
+export function useTimeCalendarRange(
+  workspaceId: string,
+  range: CalendarRange,
+  localDate: { today: string; zone: string },
+  calendars: string[],
+) {
+  const userId = useTimeUserId();
+  const cache = useQueryClient();
+  const enabled = Boolean(userId && calendars.length);
+  const query = useQuery({
+    queryKey: ["time-google-calendar-range", userId, workspaceId, range, localDate, calendars],
+    enabled,
+    networkMode: "always",
+    retry: false,
+    staleTime: Infinity,
+    gcTime: 0,
+    refetchOnWindowFocus: ({ state }) => (state.data?.status === "pending" ? "always" : false),
+    refetchInterval: ({ state }) =>
+      state.status === "success" && state.data?.status === "pending" ? 3_000 : false,
+    queryFn: async ({ signal }) => {
+      const db = createClient();
+      const auth = await authorization(db, userId);
+      signal.throwIfAborted();
+      const { data, error } = await db
+        .rpc("time_calendar_request_range", {
+          p_workspace_id: workspaceId,
+          p_from: range.from,
+          p_to: range.to,
+        })
+        .abortSignal(signal)
+        .setHeader("Authorization", auth);
+      if (error) throw new Error("Could not request the Google Calendar range");
+      signal.throwIfAborted();
+      const result = parseCalendarRange(data);
+      if (result.status === "ready") {
+        const plans = { queryKey: [plansKey, userId, workspaceId, "range"] };
+        // The initial planner read may have started before the import finished.
+        await cache.cancelQueries(plans);
+        await cache.invalidateQueries(plans);
+      }
+      return result;
+    },
+  });
+  let status: CalendarRangeStatus = "idle";
+  if (enabled) {
+    if (query.isFetching && (query.isError || query.data?.status === "error")) status = "pending";
+    else if (query.isError) status = "error";
+    else status = query.data?.status ?? "pending";
+  }
+  return {
+    status,
+    clipped: enabled && query.data?.status !== "idle" && query.data?.clipped === true,
+    connectionError: enabled && query.data?.status === "error",
+    retry: query.refetch,
+  };
 }
 
 export type CalendarAction =

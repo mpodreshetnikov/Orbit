@@ -1,3 +1,4 @@
+import type { CalendarAccount, CalendarRange, GoogleCalendar } from "@/hooks/use-time-calendar";
 import { shiftPlanDate, weekDates } from "./week-plan-model";
 
 export const calendarViews = ["week", "day", "month", "list"] as const;
@@ -31,4 +32,35 @@ export function shiftCalendarPeriod(view: CalendarView, date: string, delta: -1 
   const first = monthStart(date, delta);
   const last = shiftPlanDate(monthStart(first, 1), -1);
   return shiftPlanDate(first, Math.min(Number(date.slice(8)), Number(last.slice(8))) - 1);
+}
+
+export function googleRangeCalendars(
+  today: string,
+  range: CalendarRange,
+  roster: { accounts: CalendarAccount[]; calendars: GoogleCalendar[] },
+) {
+  const beyondFutureWindow = range.to > shiftPlanDate(today, 90);
+  const accounts = new Map(
+    roster.accounts
+      .filter(({ status, settings }) => {
+        const history = settings.backfill_days;
+        const days = [0, 30, 90, 365].includes(history) ? history : 30;
+        return (
+          status !== "paused" &&
+          status !== "suspended" &&
+          (beyondFutureWindow || range.from < shiftPlanDate(today, -days))
+        );
+      })
+      .map(({ id, status, settings }) => [id, `${status}:${settings.backfill_days}`]),
+  );
+  return roster.calendars
+    .filter(
+      (calendar) =>
+        calendar.state === "active" &&
+        calendar.read_enabled &&
+        calendar.visible_in_view &&
+        accounts.has(calendar.account_id),
+    )
+    .map(({ id, account_id }) => `${id}:${accounts.get(account_id)}`)
+    .sort();
 }

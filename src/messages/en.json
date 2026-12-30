@@ -921,6 +921,13 @@
       "loadError": "Could not load Google Calendar settings.",
       "saveError": "Could not apply the calendar change.",
       "connectError": "Could not open Google Calendar authorization.",
+      "rangeLoading": "Loading Google Calendar events for this period…",
+      "rangeError": "Could not load Google Calendar events for this period.",
+      "rangeRosterError": "Could not check which Google calendars are connected.",
+      "rangeConnectionError": "Check your Google Calendar connection in settings before retrying.",
+      "rangeRetry": "Retry loading events",
+      "rangeOutside": "Google Calendar can load events up to 365 days back and 366 days ahead.",
+      "rangeClipped": "Part of this period falls outside the Google Calendar import limit of 365 days back and 366 days ahead.",
       "access": "Google access",
       "accessMode": {
         "read_only": "Read only",

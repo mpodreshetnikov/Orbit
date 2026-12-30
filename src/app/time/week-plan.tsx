@@ -15,7 +15,9 @@ import {
   Clock3,
   ChevronLeft,
   ChevronRight,
+  Info,
   List,
+  LoaderCircle,
   MoreHorizontal,
   Plus,
   Repeat2,
@@ -40,7 +42,11 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { useTimeCatalog } from "@/hooks/use-time-catalog";
-import { useTimeCalendarAvailability } from "@/hooks/use-time-calendar";
+import {
+  useTimeCalendarAvailability,
+  useTimeCalendarRange,
+  useTimeCalendarRoster,
+} from "@/hooks/use-time-calendar";
 import {
   plannerDefaults,
   TimePlanError,
@@ -68,6 +74,7 @@ import {
   calendarDates,
   calendarViews,
   calendarWindow,
+  googleRangeCalendars,
   parseCalendarView,
   shiftCalendarPeriod,
   type CalendarView,
@@ -182,6 +189,47 @@ export function WeekPlanner({
     from: shiftPlanDate(days[0], agenda === "list" ? -7 * extended.earlier : 0),
     to: shiftPlanDate(days[days.length - 1], agenda === "list" ? 7 * extended.later : 0),
   };
+  const visibleDays =
+    hideWeekends && (agenda === "week" || agenda === "month")
+      ? days.filter((date) => planWeekday(date) < 6)
+      : days;
+  const googleDates =
+    agenda === "list"
+      ? { from: range.from, to: range.to }
+      : { from: visibleDays[0], to: visibleDays[visibleDays.length - 1] };
+  const checkGoogleRange =
+    calendarEnabled &&
+    own &&
+    (source === "all" || source === "calendar") &&
+    !projectId &&
+    (googleDates.from < today || googleDates.to > shiftPlanDate(today, 90));
+  const calendarRoster = useTimeCalendarRoster(workspaceId, checkGoogleRange);
+  const googleRange = useTimeCalendarRange(
+    workspaceId,
+    googleDates,
+    { today, zone: myZone },
+    checkGoogleRange && calendarRoster.data
+      ? googleRangeCalendars(today, googleDates, calendarRoster.data)
+      : [],
+  );
+  const googleLimit =
+    googleRange.status === "outside"
+      ? "rangeOutside"
+      : googleRange.clipped
+        ? "rangeClipped"
+        : undefined;
+  const checkingAfterError =
+    checkGoogleRange && !calendarRoster.data && calendarRoster.errorUpdatedAt > 0;
+  const googleLoading =
+    googleRange.status === "pending" || (checkingAfterError && calendarRoster.isFetching);
+  const googleIssue =
+    checkingAfterError && calendarRoster.isError
+      ? "rangeRosterError"
+      : googleRange.status === "error"
+        ? googleRange.connectionError
+          ? "rangeConnectionError"
+          : "rangeError"
+        : undefined;
   const lastBackfill = shiftPlanDate(today, 366);
   const through =
     own && range.to > shiftPlanDate(today, 90) && range.from <= lastBackfill
@@ -367,6 +415,7 @@ export function WeekPlanner({
     onDragStart: drag,
     onReorder: preferences.planner_sort === "manual" ? reorder : undefined,
     pending: mutation.isPending,
+    empty: googleLoading || googleIssue || googleLimit ? null : undefined,
   };
   const goal = own ? preferences.goal_minutes : undefined;
   const heading = t(
@@ -603,6 +652,36 @@ export function WeekPlanner({
           )}
         </div>
       </div>
+      {googleLoading && (
+        <p role="status" className="flex items-start gap-2 px-2 text-sm text-muted-foreground">
+          <LoaderCircle aria-hidden className="mt-0.5 size-4 shrink-0 motion-safe:animate-spin" />
+          {google("rangeLoading")}
+        </p>
+      )}
+      {googleIssue && !googleLoading && (
+        <div className="flex flex-wrap items-center gap-x-2 px-2 text-sm">
+          <p role="alert" className="text-destructive">
+            {google(googleIssue)}
+          </p>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() =>
+              void (googleIssue === "rangeRosterError"
+                ? calendarRoster.refetch()
+                : googleRange.retry())
+            }
+          >
+            {google("rangeRetry")}
+          </Button>
+        </div>
+      )}
+      {googleLimit && (
+        <p role="status" className="flex items-start gap-2 px-2 text-sm text-muted-foreground">
+          <Info aria-hidden className="mt-0.5 size-4 shrink-0" />
+          {google(googleLimit)}
+        </p>
+      )}
       {backfill.isError && (
         <p role="alert" className="text-sm text-destructive">
           {repeatText("backfillError")}
@@ -650,11 +729,7 @@ export function WeekPlanner({
         >
           <PlanWeekGrid
             selected={selected}
-            days={
-              hideWeekends && agenda === "week"
-                ? days.filter((date) => planWeekday(date) < 6)
-                : days
-            }
+            days={visibleDays}
             today={today}
             slots={slots}
             goal={goal}

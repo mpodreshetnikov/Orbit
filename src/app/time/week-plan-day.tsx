@@ -307,10 +307,10 @@ export function PlanDayList({
   empty,
   showNotes,
   ...controls
-}: SlotControls & { slots: PlanSlot[]; empty?: string; showNotes?: boolean }) {
+}: SlotControls & { slots: PlanSlot[]; empty?: string | null; showNotes?: boolean }) {
   const t = useTranslations("time.planner");
   if (!slots.length)
-    return (
+    return empty === null ? null : (
       <p className="px-4 py-8 text-center text-sm text-muted-foreground">
         {empty ?? t("emptyDay")}
       </p>
