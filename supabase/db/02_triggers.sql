@@ -71,6 +71,7 @@ BEGIN;
 \i triggers/time_tracking_reports.sql
 \i triggers/time_work_entries.sql
 \i triggers/time_timer.sql
+\i triggers/time_drafts.sql
 
 -- ============================================================================
 -- Checkup triggers

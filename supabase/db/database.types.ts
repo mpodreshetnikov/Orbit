@@ -3040,6 +3040,294 @@ export type Database = {
           },
         ]
       }
+      time_draft_apply_contexts: {
+        Row: {
+          agent_member_id: string
+          confirmer_member_id: string
+          draft_id: string
+          group_id: string
+          transaction_id: unknown
+          workspace_id: string
+        }
+        Insert: {
+          agent_member_id: string
+          confirmer_member_id: string
+          draft_id: string
+          group_id: string
+          transaction_id: unknown
+          workspace_id: string
+        }
+        Update: {
+          agent_member_id?: string
+          confirmer_member_id?: string
+          draft_id?: string
+          group_id?: string
+          transaction_id?: unknown
+          workspace_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "time_draft_apply_contexts_workspace_id_agent_member_id_fkey"
+            columns: ["workspace_id", "agent_member_id"]
+            isOneToOne: false
+            referencedRelation: "time_members"
+            referencedColumns: ["workspace_id", "id"]
+          },
+          {
+            foreignKeyName: "time_draft_apply_contexts_workspace_id_confirmer_member_id_fkey"
+            columns: ["workspace_id", "confirmer_member_id"]
+            isOneToOne: false
+            referencedRelation: "time_members"
+            referencedColumns: ["workspace_id", "id"]
+          },
+          {
+            foreignKeyName: "time_draft_apply_contexts_workspace_id_draft_id_fkey"
+            columns: ["workspace_id", "draft_id"]
+            isOneToOne: false
+            referencedRelation: "time_drafts"
+            referencedColumns: ["workspace_id", "id"]
+          },
+        ]
+      }
+      time_draft_op_types: {
+        Row: {
+          attention: string
+          domain: string
+          enabled: boolean
+          needs_expected_revision: boolean
+          op_type: string
+          personal: boolean
+        }
+        Insert: {
+          attention: string
+          domain: string
+          enabled?: boolean
+          needs_expected_revision: boolean
+          op_type: string
+          personal: boolean
+        }
+        Update: {
+          attention?: string
+          domain?: string
+          enabled?: boolean
+          needs_expected_revision?: boolean
+          op_type?: string
+          personal?: boolean
+        }
+        Relationships: []
+      }
+      time_draft_ops: {
+        Row: {
+          activity_id: string | null
+          applied_at: string | null
+          args: Json
+          base_snapshot: Json
+          depends_on: string[]
+          draft_id: string
+          error_code: string | null
+          expected_revision: number | null
+          id: string
+          op_key: string
+          op_type: string
+          result: Json | null
+          seq: number
+          status: string
+          target_id: string | null
+          target_ref: string | null
+          team_id: string | null
+          workspace_id: string
+        }
+        Insert: {
+          activity_id?: string | null
+          applied_at?: string | null
+          args: Json
+          base_snapshot: Json
+          depends_on?: string[]
+          draft_id: string
+          error_code?: string | null
+          expected_revision?: number | null
+          id?: string
+          op_key: string
+          op_type: string
+          result?: Json | null
+          seq: number
+          status?: string
+          target_id?: string | null
+          target_ref?: string | null
+          team_id?: string | null
+          workspace_id: string
+        }
+        Update: {
+          activity_id?: string | null
+          applied_at?: string | null
+          args?: Json
+          base_snapshot?: Json
+          depends_on?: string[]
+          draft_id?: string
+          error_code?: string | null
+          expected_revision?: number | null
+          id?: string
+          op_key?: string
+          op_type?: string
+          result?: Json | null
+          seq?: number
+          status?: string
+          target_id?: string | null
+          target_ref?: string | null
+          team_id?: string | null
+          workspace_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "time_draft_ops_op_type_fkey"
+            columns: ["op_type"]
+            isOneToOne: false
+            referencedRelation: "time_draft_op_types"
+            referencedColumns: ["op_type"]
+          },
+          {
+            foreignKeyName: "time_draft_ops_workspace_id_activity_id_fkey"
+            columns: ["workspace_id", "activity_id"]
+            isOneToOne: false
+            referencedRelation: "time_activity"
+            referencedColumns: ["workspace_id", "id"]
+          },
+          {
+            foreignKeyName: "time_draft_ops_workspace_id_draft_id_fkey"
+            columns: ["workspace_id", "draft_id"]
+            isOneToOne: false
+            referencedRelation: "time_drafts"
+            referencedColumns: ["workspace_id", "id"]
+          },
+          {
+            foreignKeyName: "time_draft_ops_workspace_id_team_id_fkey"
+            columns: ["workspace_id", "team_id"]
+            isOneToOne: false
+            referencedRelation: "time_teams"
+            referencedColumns: ["workspace_id", "id"]
+          },
+        ]
+      }
+      time_drafts: {
+        Row: {
+          agent_member_id: string
+          apply_group_id: string | null
+          attention: string
+          client_token: string | null
+          confirm_preview_hash: string | null
+          confirm_request_id: string | null
+          created_at: string
+          decided_at: string | null
+          decided_by_member_id: string | null
+          decision_note: string | null
+          expires_at: string
+          grant_id: string | null
+          id: string
+          ops_applied: number
+          ops_skipped: number
+          ops_total: number
+          payload_hash: string
+          rationale: string | null
+          revision: number
+          sponsor_member_id: string
+          status: string
+          status_reason: string | null
+          supersedes_draft_id: string | null
+          title: string
+          workspace_id: string
+        }
+        Insert: {
+          agent_member_id: string
+          apply_group_id?: string | null
+          attention?: string
+          client_token?: string | null
+          confirm_preview_hash?: string | null
+          confirm_request_id?: string | null
+          created_at?: string
+          decided_at?: string | null
+          decided_by_member_id?: string | null
+          decision_note?: string | null
+          expires_at?: string
+          grant_id?: string | null
+          id?: string
+          ops_applied?: number
+          ops_skipped?: number
+          ops_total: number
+          payload_hash: string
+          rationale?: string | null
+          revision?: number
+          sponsor_member_id: string
+          status?: string
+          status_reason?: string | null
+          supersedes_draft_id?: string | null
+          title: string
+          workspace_id: string
+        }
+        Update: {
+          agent_member_id?: string
+          apply_group_id?: string | null
+          attention?: string
+          client_token?: string | null
+          confirm_preview_hash?: string | null
+          confirm_request_id?: string | null
+          created_at?: string
+          decided_at?: string | null
+          decided_by_member_id?: string | null
+          decision_note?: string | null
+          expires_at?: string
+          grant_id?: string | null
+          id?: string
+          ops_applied?: number
+          ops_skipped?: number
+          ops_total?: number
+          payload_hash?: string
+          rationale?: string | null
+          revision?: number
+          sponsor_member_id?: string
+          status?: string
+          status_reason?: string | null
+          supersedes_draft_id?: string | null
+          title?: string
+          workspace_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "time_drafts_grant_id_fkey"
+            columns: ["grant_id"]
+            isOneToOne: false
+            referencedRelation: "time_agent_grants"
+            referencedColumns: ["grant_id"]
+          },
+          {
+            foreignKeyName: "time_drafts_workspace_id_agent_member_id_fkey"
+            columns: ["workspace_id", "agent_member_id"]
+            isOneToOne: false
+            referencedRelation: "time_members"
+            referencedColumns: ["workspace_id", "id"]
+          },
+          {
+            foreignKeyName: "time_drafts_workspace_id_decided_by_member_id_fkey"
+            columns: ["workspace_id", "decided_by_member_id"]
+            isOneToOne: false
+            referencedRelation: "time_members"
+            referencedColumns: ["workspace_id", "id"]
+          },
+          {
+            foreignKeyName: "time_drafts_workspace_id_sponsor_member_id_fkey"
+            columns: ["workspace_id", "sponsor_member_id"]
+            isOneToOne: false
+            referencedRelation: "time_members"
+            referencedColumns: ["workspace_id", "id"]
+          },
+          {
+            foreignKeyName: "time_drafts_workspace_id_supersedes_draft_id_fkey"
+            columns: ["workspace_id", "supersedes_draft_id"]
+            isOneToOne: false
+            referencedRelation: "time_drafts"
+            referencedColumns: ["workspace_id", "id"]
+          },
+        ]
+      }
       time_event_types: {
         Row: {
           aliases: string[]
@@ -6723,6 +7011,89 @@ export type Database = {
         }
         Returns: string
       }
+      time_agent_create_draft: {
+        Args: {
+          p_client_token?: string
+          p_ops: Json
+          p_rationale?: string
+          p_supersedes_draft_id?: string
+          p_title: string
+          p_workspace_id: string
+        }
+        Returns: {
+          agent_member_id: string
+          apply_group_id: string | null
+          attention: string
+          client_token: string | null
+          confirm_preview_hash: string | null
+          confirm_request_id: string | null
+          created_at: string
+          decided_at: string | null
+          decided_by_member_id: string | null
+          decision_note: string | null
+          expires_at: string
+          grant_id: string | null
+          id: string
+          ops_applied: number
+          ops_skipped: number
+          ops_total: number
+          payload_hash: string
+          rationale: string | null
+          revision: number
+          sponsor_member_id: string
+          status: string
+          status_reason: string | null
+          supersedes_draft_id: string | null
+          title: string
+          workspace_id: string
+        }
+        SetofOptions: {
+          from: "*"
+          to: "time_drafts"
+          isOneToOne: true
+          isSetofReturn: false
+        }
+      }
+      time_agent_withdraw_draft: {
+        Args: {
+          p_draft_id: string
+          p_expected_revision: number
+          p_workspace_id: string
+        }
+        Returns: {
+          agent_member_id: string
+          apply_group_id: string | null
+          attention: string
+          client_token: string | null
+          confirm_preview_hash: string | null
+          confirm_request_id: string | null
+          created_at: string
+          decided_at: string | null
+          decided_by_member_id: string | null
+          decision_note: string | null
+          expires_at: string
+          grant_id: string | null
+          id: string
+          ops_applied: number
+          ops_skipped: number
+          ops_total: number
+          payload_hash: string
+          rationale: string | null
+          revision: number
+          sponsor_member_id: string
+          status: string
+          status_reason: string | null
+          supersedes_draft_id: string | null
+          title: string
+          workspace_id: string
+        }
+        SetofOptions: {
+          from: "*"
+          to: "time_drafts"
+          isOneToOne: true
+          isSetofReturn: false
+        }
+      }
       time_append_activity: {
         Args: {
           p_changes?: Json
@@ -6950,6 +7321,13 @@ export type Database = {
         Args: { p_owner_email?: string }
         Returns: string
       }
+      time_build_draft_preview: {
+        Args: {
+          p_draft: Database["public"]["Tables"]["time_drafts"]["Row"]
+          p_op_keys: string[]
+        }
+        Returns: Json
+      }
       time_can_edit_project: {
         Args: { p_project_id: string }
         Returns: boolean
@@ -6959,6 +7337,7 @@ export type Database = {
         Args: { p_id: string; p_kind: string }
         Returns: boolean
       }
+      time_can_read_draft: { Args: { p_draft_id: string }; Returns: boolean }
       time_can_read_label: { Args: { p_label_id: string }; Returns: boolean }
       time_can_read_live_task: { Args: { p_task_id: string }; Returns: boolean }
       time_can_read_notification: {
@@ -7122,6 +7501,17 @@ export type Database = {
           p_workspace_id: string
         }
         Returns: string
+      }
+      time_confirm_draft: {
+        Args: {
+          p_draft_id: string
+          p_expected_revision: number
+          p_op_keys: string[]
+          p_preview_hash: string
+          p_request_id: string
+          p_workspace_id: string
+        }
+        Returns: Json
       }
       time_create_direction: {
         Args: {
@@ -7340,6 +7730,51 @@ export type Database = {
         Args: { p_now?: string }
         Returns: number
       }
+      time_draft_live_grant: {
+        Args: {
+          p_agent_id: string
+          p_grant_id: string
+          p_sponsor_id: string
+          p_workspace_id: string
+        }
+        Returns: boolean
+      }
+      time_draft_operation_scope: {
+        Args: {
+          p_args: Json
+          p_current: Json
+          p_draft: Database["public"]["Tables"]["time_drafts"]["Row"]
+          p_type: string
+        }
+        Returns: string
+      }
+      time_draft_selection: {
+        Args: { p_draft_id: string; p_op_keys: string[] }
+        Returns: string[]
+      }
+      time_draft_summary: {
+        Args: { p_draft: Database["public"]["Tables"]["time_drafts"]["Row"] }
+        Returns: Json
+      }
+      time_draft_target_snapshot: {
+        Args: {
+          p_domain: string
+          p_id: string
+          p_owner: string
+          p_workspace_id: string
+        }
+        Returns: Json
+      }
+      time_draft_team_visible: {
+        Args: {
+          p_agent_id: string
+          p_grant_id: string
+          p_sponsor_id: string
+          p_team_id: string
+          p_workspace_id: string
+        }
+        Returns: boolean
+      }
       time_emit_notification: {
         Args: {
           p_class: string
@@ -7355,6 +7790,14 @@ export type Database = {
         }
         Returns: string
       }
+      time_execute_draft_op: {
+        Args: {
+          p_draft: Database["public"]["Tables"]["time_drafts"]["Row"]
+          p_op: Database["public"]["Tables"]["time_draft_ops"]["Row"]
+        }
+        Returns: Json
+      }
+      time_expire_drafts: { Args: { p_now?: string }; Returns: number }
       time_family_gate: { Args: never; Returns: boolean }
       time_fill_recurrence: {
         Args: {
@@ -7930,6 +8373,14 @@ export type Database = {
         }
         Returns: Json
       }
+      time_preview_draft: {
+        Args: {
+          p_draft_id: string
+          p_op_keys?: string[]
+          p_workspace_id: string
+        }
+        Returns: Json
+      }
       time_preview_goal_carry: {
         Args: { p_goal_id: string; p_workspace_id: string }
         Returns: {
@@ -8047,6 +8498,47 @@ export type Database = {
           p_through: string
         }
         Returns: string[]
+      }
+      time_reject_draft: {
+        Args: {
+          p_draft_id: string
+          p_expected_revision: number
+          p_note?: string
+          p_workspace_id: string
+        }
+        Returns: {
+          agent_member_id: string
+          apply_group_id: string | null
+          attention: string
+          client_token: string | null
+          confirm_preview_hash: string | null
+          confirm_request_id: string | null
+          created_at: string
+          decided_at: string | null
+          decided_by_member_id: string | null
+          decision_note: string | null
+          expires_at: string
+          grant_id: string | null
+          id: string
+          ops_applied: number
+          ops_skipped: number
+          ops_total: number
+          payload_hash: string
+          rationale: string | null
+          revision: number
+          sponsor_member_id: string
+          status: string
+          status_reason: string | null
+          supersedes_draft_id: string | null
+          title: string
+          workspace_id: string
+        }
+        SetofOptions: {
+          from: "*"
+          to: "time_drafts"
+          isOneToOne: true
+          isSetofReturn: false
+        }
       }
       time_relation_task: {
         Args: { p_task_id: string; p_workspace_id: string }
@@ -8191,6 +8683,27 @@ export type Database = {
         }
         Returns: Json
       }
+      time_require_draft_agent: {
+        Args: { p_workspace_id: string }
+        Returns: {
+          agent_member_id: string
+          created_at: string
+          grant_id: string
+          registered_by_member_id: string
+          revoke_reason: string | null
+          revoked_at: string | null
+          revoked_by_member_id: string | null
+          scopes: string[]
+          sponsor_member_id: string
+          workspace_id: string
+        }
+        SetofOptions: {
+          from: "*"
+          to: "time_agent_grants"
+          isOneToOne: true
+          isSetofReturn: false
+        }
+      }
       time_require_label_scope: {
         Args: { p_team_id: string; p_workspace_id: string }
         Returns: undefined
@@ -8211,6 +8724,10 @@ export type Database = {
       time_require_work_bounds: {
         Args: { p_end: string; p_start: string }
         Returns: undefined
+      }
+      time_resolve_draft_args: {
+        Args: { p_op: Database["public"]["Tables"]["time_draft_ops"]["Row"] }
+        Returns: Json
       }
       time_resolve_plan_schedule: {
         Args: {
@@ -8886,6 +9403,10 @@ export type Database = {
           p_patch: Json
           p_workspace_id: string
         }
+        Returns: undefined
+      }
+      time_validate_draft_args: {
+        Args: { p_args: Json; p_type: string }
         Returns: undefined
       }
       time_validate_plan_fields: {

@@ -65,6 +65,53 @@ CREATE TABLE "public"."med_regimens" (
 
 
 --
+-- Name: time_drafts; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE "public"."time_drafts" (
+    "id" "uuid" DEFAULT "gen_random_uuid"() NOT NULL,
+    "workspace_id" "uuid" NOT NULL,
+    "agent_member_id" "uuid" NOT NULL,
+    "sponsor_member_id" "uuid" NOT NULL,
+    "grant_id" "uuid",
+    "supersedes_draft_id" "uuid",
+    "title" "text" NOT NULL,
+    "rationale" "text",
+    "status" "text" DEFAULT 'proposed'::"text" NOT NULL,
+    "status_reason" "text",
+    "attention" "text" DEFAULT 'normal'::"text" NOT NULL,
+    "ops_total" integer NOT NULL,
+    "ops_applied" integer DEFAULT 0 NOT NULL,
+    "ops_skipped" integer DEFAULT 0 NOT NULL,
+    "client_token" "text",
+    "payload_hash" "bytea" NOT NULL,
+    "created_at" timestamp with time zone DEFAULT "statement_timestamp"() NOT NULL,
+    "expires_at" timestamp with time zone DEFAULT ("statement_timestamp"() + '7 days'::interval) NOT NULL,
+    "decided_at" timestamp with time zone,
+    "decided_by_member_id" "uuid",
+    "decision_note" "text",
+    "apply_group_id" "uuid",
+    "confirm_request_id" "uuid",
+    "confirm_preview_hash" "text",
+    "revision" integer DEFAULT 1 NOT NULL,
+    CONSTRAINT "time_drafts_attention_check" CHECK (("attention" = ANY (ARRAY['normal'::"text", 'attention'::"text"]))),
+    CONSTRAINT "time_drafts_check" CHECK ((("agent_member_id" <> "sponsor_member_id") AND ("expires_at" > "created_at"))),
+    CONSTRAINT "time_drafts_check1" CHECK ((("status" = ANY (ARRAY['confirmed'::"text", 'rejected'::"text", 'expired'::"text", 'withdrawn'::"text"])) = ("decided_at" IS NOT NULL))),
+    CONSTRAINT "time_drafts_check2" CHECK ((("status" = 'confirmed'::"text") = (("apply_group_id" IS NOT NULL) AND ("confirm_request_id" IS NOT NULL) AND ("confirm_preview_hash" IS NOT NULL) AND ("decided_by_member_id" IS NOT NULL) AND (("ops_applied" + "ops_skipped") = "ops_total")))),
+    CONSTRAINT "time_drafts_client_token_check" CHECK ((("char_length"("client_token") >= 1) AND ("char_length"("client_token") <= 64))),
+    CONSTRAINT "time_drafts_decision_note_check" CHECK (("char_length"("decision_note") <= 1000)),
+    CONSTRAINT "time_drafts_ops_applied_check" CHECK (("ops_applied" >= 0)),
+    CONSTRAINT "time_drafts_ops_skipped_check" CHECK (("ops_skipped" >= 0)),
+    CONSTRAINT "time_drafts_ops_total_check" CHECK ((("ops_total" >= 1) AND ("ops_total" <= 100))),
+    CONSTRAINT "time_drafts_rationale_check" CHECK (("char_length"("rationale") <= 2000)),
+    CONSTRAINT "time_drafts_revision_check" CHECK (("revision" > 0)),
+    CONSTRAINT "time_drafts_status_check" CHECK (("status" = ANY (ARRAY['proposed'::"text", 'stale'::"text", 'confirmed'::"text", 'rejected'::"text", 'expired'::"text", 'withdrawn'::"text"]))),
+    CONSTRAINT "time_drafts_status_reason_check" CHECK (("status_reason" = ANY (ARRAY['human_rejected'::"text", 'ttl'::"text", 'agent_withdrew'::"text", 'superseded'::"text", 'scope_revoked'::"text"]))),
+    CONSTRAINT "time_drafts_title_check" CHECK ((("title" ~ '[^[:space:]]'::"text") AND ("char_length"("title") <= 120)))
+);
+
+
+--
 -- Name: time_plans; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -344,6 +391,41 @@ CREATE TABLE "public"."time_work_sessions" (
 
 
 --
+-- Name: time_draft_ops; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE "public"."time_draft_ops" (
+    "id" "uuid" DEFAULT "gen_random_uuid"() NOT NULL,
+    "workspace_id" "uuid" NOT NULL,
+    "draft_id" "uuid" NOT NULL,
+    "seq" integer NOT NULL,
+    "op_key" "text" NOT NULL,
+    "op_type" "text" NOT NULL,
+    "team_id" "uuid",
+    "target_id" "uuid",
+    "target_ref" "text",
+    "args" "jsonb" NOT NULL,
+    "expected_revision" integer,
+    "base_snapshot" "jsonb" NOT NULL,
+    "depends_on" "text"[] DEFAULT '{}'::"text"[] NOT NULL,
+    "status" "text" DEFAULT 'pending'::"text" NOT NULL,
+    "error_code" "text",
+    "result" "jsonb",
+    "applied_at" timestamp with time zone,
+    "activity_id" "uuid",
+    CONSTRAINT "time_draft_ops_args_check" CHECK ((("jsonb_typeof"("args") = 'object'::"text") AND ("octet_length"(("args")::"text") <= 32768))),
+    CONSTRAINT "time_draft_ops_base_snapshot_check" CHECK (("jsonb_typeof"("base_snapshot") = 'object'::"text")),
+    CONSTRAINT "time_draft_ops_check" CHECK ((("target_id" IS NULL) OR ("target_ref" IS NULL))),
+    CONSTRAINT "time_draft_ops_check1" CHECK ((("status" = 'applied'::"text") = (("applied_at" IS NOT NULL) AND ("result" IS NOT NULL)))),
+    CONSTRAINT "time_draft_ops_expected_revision_check" CHECK (("expected_revision" > 0)),
+    CONSTRAINT "time_draft_ops_op_key_check" CHECK (("op_key" ~ '^[A-Za-z][A-Za-z0-9_-]{0,31}$'::"text")),
+    CONSTRAINT "time_draft_ops_result_check" CHECK (("jsonb_typeof"("result") = 'object'::"text")),
+    CONSTRAINT "time_draft_ops_seq_check" CHECK ((("seq" >= 1) AND ("seq" <= 100))),
+    CONSTRAINT "time_draft_ops_status_check" CHECK (("status" = ANY (ARRAY['pending'::"text", 'applied'::"text", 'skipped'::"text", 'stale'::"text", 'invalid'::"text"])))
+);
+
+
+--
 -- Name: time_activity; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -444,6 +526,24 @@ CREATE TABLE "public"."time_notifications" (
     CONSTRAINT "time_notifications_count_check" CHECK (("count" > 0)),
     CONSTRAINT "time_notifications_dedupe_key_check" CHECK (("dedupe_key" <> ''::"text")),
     CONSTRAINT "time_notifications_payload_check" CHECK (("jsonb_typeof"("payload") = 'object'::"text"))
+);
+
+
+--
+-- Name: time_agent_grants; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE "public"."time_agent_grants" (
+    "grant_id" "uuid" NOT NULL,
+    "workspace_id" "uuid" NOT NULL,
+    "agent_member_id" "uuid" NOT NULL,
+    "sponsor_member_id" "uuid" NOT NULL,
+    "scopes" "text"[] NOT NULL,
+    "registered_by_member_id" "uuid" NOT NULL,
+    "created_at" timestamp with time zone DEFAULT "now"() NOT NULL,
+    "revoked_at" timestamp with time zone,
+    "revoked_by_member_id" "uuid",
+    "revoke_reason" "text"
 );
 
 
@@ -1541,24 +1641,6 @@ ALTER TABLE "public"."time_activity" ALTER COLUMN "seq" ADD GENERATED ALWAYS AS 
 
 
 --
--- Name: time_agent_grants; Type: TABLE; Schema: public; Owner: -
---
-
-CREATE TABLE "public"."time_agent_grants" (
-    "grant_id" "uuid" NOT NULL,
-    "workspace_id" "uuid" NOT NULL,
-    "agent_member_id" "uuid" NOT NULL,
-    "sponsor_member_id" "uuid" NOT NULL,
-    "scopes" "text"[] NOT NULL,
-    "registered_by_member_id" "uuid" NOT NULL,
-    "created_at" timestamp with time zone DEFAULT "now"() NOT NULL,
-    "revoked_at" timestamp with time zone,
-    "revoked_by_member_id" "uuid",
-    "revoke_reason" "text"
-);
-
-
---
 -- Name: time_audit_events; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -1604,6 +1686,37 @@ CREATE TABLE "public"."time_directions" (
     CONSTRAINT "time_catalog_directions_name_check" CHECK (("name" ~ '[^[:space:]]'::"text")),
     CONSTRAINT "time_catalog_directions_parent_check" CHECK (("id" <> "parent_id")),
     CONSTRAINT "time_directions_revision_catalog" CHECK (("revision" > 0))
+);
+
+
+--
+-- Name: time_draft_apply_contexts; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE "public"."time_draft_apply_contexts" (
+    "transaction_id" "xid8" NOT NULL,
+    "workspace_id" "uuid" NOT NULL,
+    "draft_id" "uuid" NOT NULL,
+    "agent_member_id" "uuid" NOT NULL,
+    "confirmer_member_id" "uuid" NOT NULL,
+    "group_id" "uuid" NOT NULL
+);
+
+
+--
+-- Name: time_draft_op_types; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE "public"."time_draft_op_types" (
+    "op_type" "text" NOT NULL,
+    "domain" "text" NOT NULL,
+    "attention" "text" NOT NULL,
+    "personal" boolean NOT NULL,
+    "needs_expected_revision" boolean NOT NULL,
+    "enabled" boolean DEFAULT true NOT NULL,
+    CONSTRAINT "time_draft_op_types_attention_check" CHECK (("attention" = ANY (ARRAY['normal'::"text", 'attention'::"text"]))),
+    CONSTRAINT "time_draft_op_types_check" CHECK (("op_type" ~~ ("domain" || '.%'::"text"))),
+    CONSTRAINT "time_draft_op_types_domain_check" CHECK (("domain" = ANY (ARRAY['task'::"text", 'plan'::"text", 'interval'::"text", 'session'::"text"])))
 );
 
 
@@ -3013,6 +3126,78 @@ ALTER TABLE ONLY "public"."time_weekly_goals"
 
 ALTER TABLE ONLY "public"."time_directions"
     ADD CONSTRAINT "time_directions_pkey" PRIMARY KEY ("id");
+
+
+--
+-- Name: time_draft_apply_contexts time_draft_apply_contexts_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_draft_apply_contexts"
+    ADD CONSTRAINT "time_draft_apply_contexts_pkey" PRIMARY KEY ("transaction_id");
+
+
+--
+-- Name: time_draft_op_types time_draft_op_types_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_draft_op_types"
+    ADD CONSTRAINT "time_draft_op_types_pkey" PRIMARY KEY ("op_type");
+
+
+--
+-- Name: time_draft_ops time_draft_ops_draft_id_op_key_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_draft_ops"
+    ADD CONSTRAINT "time_draft_ops_draft_id_op_key_key" UNIQUE ("draft_id", "op_key");
+
+
+--
+-- Name: time_draft_ops time_draft_ops_draft_id_seq_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_draft_ops"
+    ADD CONSTRAINT "time_draft_ops_draft_id_seq_key" UNIQUE ("draft_id", "seq");
+
+
+--
+-- Name: time_draft_ops time_draft_ops_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_draft_ops"
+    ADD CONSTRAINT "time_draft_ops_pkey" PRIMARY KEY ("id");
+
+
+--
+-- Name: time_drafts time_drafts_agent_member_id_client_token_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_drafts"
+    ADD CONSTRAINT "time_drafts_agent_member_id_client_token_key" UNIQUE ("agent_member_id", "client_token");
+
+
+--
+-- Name: time_drafts time_drafts_apply_group_id_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_drafts"
+    ADD CONSTRAINT "time_drafts_apply_group_id_key" UNIQUE ("apply_group_id");
+
+
+--
+-- Name: time_drafts time_drafts_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_drafts"
+    ADD CONSTRAINT "time_drafts_pkey" PRIMARY KEY ("id");
+
+
+--
+-- Name: time_drafts time_drafts_workspace_id_id_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_drafts"
+    ADD CONSTRAINT "time_drafts_workspace_id_id_key" UNIQUE ("workspace_id", "id");
 
 
 --
@@ -4723,6 +4908,27 @@ CREATE INDEX "time_directions_sibling_order" ON "public"."time_directions" USING
 
 
 --
+-- Name: time_drafts_agent_created; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX "time_drafts_agent_created" ON "public"."time_drafts" USING "btree" ("agent_member_id", "created_at" DESC);
+
+
+--
+-- Name: time_drafts_pending; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX "time_drafts_pending" ON "public"."time_drafts" USING "btree" ("workspace_id", "expires_at") WHERE ("status" = ANY (ARRAY['proposed'::"text", 'stale'::"text"]));
+
+
+--
+-- Name: time_drafts_sponsor; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX "time_drafts_sponsor" ON "public"."time_drafts" USING "btree" ("workspace_id", "sponsor_member_id", "created_at" DESC, "id");
+
+
+--
 -- Name: time_entity_feed; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -5153,6 +5359,12 @@ CREATE INDEX "time_workspace_feed" ON "public"."time_activity" USING "btree" ("w
 -- Name: time_directions time_direction_check_ancestry; Type: TRIGGER; Schema: public; Owner: -
 --
 --
+-- Name: time_draft_ops time_draft_operation_guard; Type: TRIGGER; Schema: public; Owner: -
+--
+--
+-- Name: time_drafts time_draft_record_guard; Type: TRIGGER; Schema: public; Owner: -
+--
+--
 -- Name: time_weekly_goals time_goal_capture_work; Type: TRIGGER; Schema: public; Owner: -
 --
 --
@@ -5229,6 +5441,9 @@ CREATE INDEX "time_workspace_feed" ON "public"."time_activity" USING "btree" ("w
 --
 --
 -- Name: time_tasks time_task_auto_complete_parent; Type: TRIGGER; Schema: public; Owner: -
+--
+--
+-- Name: time_tasks time_task_draft_origin; Type: TRIGGER; Schema: public; Owner: -
 --
 --
 -- Name: time_tasks time_task_family_require_choice; Type: TRIGGER; Schema: public; Owner: -
@@ -5334,6 +5549,9 @@ CREATE CONSTRAINT TRIGGER "time_work_interval_timer_binding" AFTER INSERT OR DEL
 
 --
 -- Name: time_work_sessions time_work_session_activity; Type: TRIGGER; Schema: public; Owner: -
+--
+--
+-- Name: time_work_sessions time_work_session_draft_origin; Type: TRIGGER; Schema: public; Owner: -
 --
 --
 -- Name: time_work_sessions time_work_session_prepare; Type: TRIGGER; Schema: public; Owner: -
@@ -6297,6 +6515,102 @@ ALTER TABLE ONLY "public"."time_directions"
 
 ALTER TABLE ONLY "public"."time_directions"
     ADD CONSTRAINT "time_directions_updated_by_catalog" FOREIGN KEY ("workspace_id", "updated_by") REFERENCES "public"."time_members"("workspace_id", "id");
+
+
+--
+-- Name: time_draft_apply_contexts time_draft_apply_contexts_workspace_id_agent_member_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_draft_apply_contexts"
+    ADD CONSTRAINT "time_draft_apply_contexts_workspace_id_agent_member_id_fkey" FOREIGN KEY ("workspace_id", "agent_member_id") REFERENCES "public"."time_members"("workspace_id", "id");
+
+
+--
+-- Name: time_draft_apply_contexts time_draft_apply_contexts_workspace_id_confirmer_member_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_draft_apply_contexts"
+    ADD CONSTRAINT "time_draft_apply_contexts_workspace_id_confirmer_member_id_fkey" FOREIGN KEY ("workspace_id", "confirmer_member_id") REFERENCES "public"."time_members"("workspace_id", "id");
+
+
+--
+-- Name: time_draft_apply_contexts time_draft_apply_contexts_workspace_id_draft_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_draft_apply_contexts"
+    ADD CONSTRAINT "time_draft_apply_contexts_workspace_id_draft_id_fkey" FOREIGN KEY ("workspace_id", "draft_id") REFERENCES "public"."time_drafts"("workspace_id", "id");
+
+
+--
+-- Name: time_draft_ops time_draft_ops_op_type_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_draft_ops"
+    ADD CONSTRAINT "time_draft_ops_op_type_fkey" FOREIGN KEY ("op_type") REFERENCES "public"."time_draft_op_types"("op_type");
+
+
+--
+-- Name: time_draft_ops time_draft_ops_workspace_id_activity_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_draft_ops"
+    ADD CONSTRAINT "time_draft_ops_workspace_id_activity_id_fkey" FOREIGN KEY ("workspace_id", "activity_id") REFERENCES "public"."time_activity"("workspace_id", "id");
+
+
+--
+-- Name: time_draft_ops time_draft_ops_workspace_id_draft_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_draft_ops"
+    ADD CONSTRAINT "time_draft_ops_workspace_id_draft_id_fkey" FOREIGN KEY ("workspace_id", "draft_id") REFERENCES "public"."time_drafts"("workspace_id", "id");
+
+
+--
+-- Name: time_draft_ops time_draft_ops_workspace_id_team_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_draft_ops"
+    ADD CONSTRAINT "time_draft_ops_workspace_id_team_id_fkey" FOREIGN KEY ("workspace_id", "team_id") REFERENCES "public"."time_teams"("workspace_id", "id");
+
+
+--
+-- Name: time_drafts time_drafts_grant_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_drafts"
+    ADD CONSTRAINT "time_drafts_grant_id_fkey" FOREIGN KEY ("grant_id") REFERENCES "public"."time_agent_grants"("grant_id") ON DELETE SET NULL;
+
+
+--
+-- Name: time_drafts time_drafts_workspace_id_agent_member_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_drafts"
+    ADD CONSTRAINT "time_drafts_workspace_id_agent_member_id_fkey" FOREIGN KEY ("workspace_id", "agent_member_id") REFERENCES "public"."time_members"("workspace_id", "id");
+
+
+--
+-- Name: time_drafts time_drafts_workspace_id_decided_by_member_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_drafts"
+    ADD CONSTRAINT "time_drafts_workspace_id_decided_by_member_id_fkey" FOREIGN KEY ("workspace_id", "decided_by_member_id") REFERENCES "public"."time_members"("workspace_id", "id");
+
+
+--
+-- Name: time_drafts time_drafts_workspace_id_sponsor_member_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_drafts"
+    ADD CONSTRAINT "time_drafts_workspace_id_sponsor_member_id_fkey" FOREIGN KEY ("workspace_id", "sponsor_member_id") REFERENCES "public"."time_members"("workspace_id", "id");
+
+
+--
+-- Name: time_drafts time_drafts_workspace_id_supersedes_draft_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_drafts"
+    ADD CONSTRAINT "time_drafts_workspace_id_supersedes_draft_id_fkey" FOREIGN KEY ("workspace_id", "supersedes_draft_id") REFERENCES "public"."time_drafts"("workspace_id", "id");
 
 
 --

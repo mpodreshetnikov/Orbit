@@ -209,6 +209,7 @@
     "supabase/db/functions/time_project_strategy.sql": [
       "supabase/tests/functions/time_project_strategy_test.sql"
     ],
+    "supabase/db/functions/time_drafts.sql": ["supabase/tests/functions/time_drafts_test.sql"],
     "supabase/db/functions/time_report_exports.sql": [
       "supabase/tests/functions/time_report_exports_test.sql"
     ],
@@ -403,6 +404,7 @@
     "supabase/db/policies/time_project_strategy.sql": [
       "supabase/tests/functions/time_project_strategy_test.sql"
     ],
+    "supabase/db/policies/time_drafts.sql": ["supabase/tests/functions/time_drafts_test.sql"],
     "supabase/db/policies/time_report_exports.sql": [
       "supabase/tests/functions/time_report_exports_test.sql"
     ],

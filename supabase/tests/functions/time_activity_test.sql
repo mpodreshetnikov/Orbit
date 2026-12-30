@@ -127,7 +127,7 @@ SELECT throws_ok($$DELETE FROM time_activity WHERE entity_id=pg_temp.aid('task')
   '42501', NULL, 'history cannot be deleted');
 -- Include all referencing tables so PostgreSQL exercises the journal guard itself.
 SELECT throws_ok('TRUNCATE time_activity, time_activity_outbox, time_plans,
-  time_work_sessions, time_work_intervals, time_timer_state, time_focus_events',
+  time_work_sessions, time_work_intervals, time_timer_state, time_focus_events, time_draft_ops',
   '42501', NULL, 'truncating the journal is forbidden');
 SELECT throws_ok($$SELECT time_append_activity(pg_temp.aid('ws'),pg_temp.aid('team'),'task.purged',
   pg_temp.aid('task'),p_context:='{"title":{"description":"Private"}}')$$,
