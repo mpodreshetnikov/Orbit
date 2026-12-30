@@ -23,6 +23,7 @@ import {
 } from "@/hooks/use-time-workspace";
 import { TimeCatalog } from "./catalog";
 import { TimeTasksWithFeatures } from "./tasks";
+import { TeamProcessEntry } from "./team-process";
 import { TimeTrash } from "./trash";
 
 type Context = { data: TimeWorkspace };
@@ -257,6 +258,7 @@ function Directory({ data, teams = false }: Context & { teams?: boolean }) {
                         aria-hidden
                       />
                     </summary>
+                    <TeamProcessEntry data={data} team={team} />
                     <div className="grid gap-3 px-4 pb-4 sm:grid-cols-2 sm:pl-[4.25rem]">
                       {people.map((person) => (
                         <Member key={person.id} person={person} data={data} />
