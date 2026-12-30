@@ -99,11 +99,10 @@ CREATE TABLE "public"."time_plans" (
     "updated_at" timestamp with time zone DEFAULT "now"() NOT NULL,
     "created_by" "uuid",
     "updated_by" "uuid",
-    CONSTRAINT "time_plans_check" CHECK (
-CASE "kind"
-    WHEN 'task'::"text" THEN ("task_id" IS NOT NULL)
-    ELSE (("task_id" IS NULL) AND ("title" IS NOT NULL))
-END),
+    "series_id" "uuid",
+    "occurrence_date" "date",
+    "is_exception" boolean DEFAULT false NOT NULL,
+    "hidden_by_series" boolean DEFAULT false NOT NULL,
     CONSTRAINT "time_plans_check1" CHECK (
 CASE "time_mode"
     WHEN 'timed'::"text" THEN (("starts_at" IS NOT NULL) AND ("duration_minutes" IS NOT NULL))
@@ -115,18 +114,108 @@ END),
     CONSTRAINT "time_plans_duration_minutes_check" CHECK ((("duration_minutes" >= 1) AND ("duration_minutes" <= 1440))),
     CONSTRAINT "time_plans_estimate_minutes_check" CHECK ((("estimate_minutes" >= 1) AND ("estimate_minutes" <= 14400))),
     CONSTRAINT "time_plans_is_read_only_check" CHECK ((NOT "is_read_only")),
+    CONSTRAINT "time_plans_kind_binding" CHECK (
+CASE "kind"
+    WHEN 'task'::"text" THEN (("task_id" IS NOT NULL) OR (("series_id" IS NOT NULL) AND ("title" IS NOT NULL)))
+    ELSE (("task_id" IS NULL) AND ("title" IS NOT NULL))
+END),
     CONSTRAINT "time_plans_kind_check" CHECK (("kind" = ANY (ARRAY['task'::"text", 'meeting'::"text"]))),
     CONSTRAINT "time_plans_location_check" CHECK (("char_length"("location") <= 2000)),
     CONSTRAINT "time_plans_notes_check" CHECK (("char_length"("notes") <= 10000)),
+    CONSTRAINT "time_plans_occurrence_date_check" CHECK ("isfinite"("occurrence_date")),
     CONSTRAINT "time_plans_plan_date_check" CHECK ("isfinite"("plan_date")),
     CONSTRAINT "time_plans_priority_override_check" CHECK ((("priority_override" >= 1) AND ("priority_override" <= 4))),
     CONSTRAINT "time_plans_revision_check" CHECK (("revision" > 0)),
+    CONSTRAINT "time_plans_series_binding" CHECK (((("series_id" IS NULL) = ("occurrence_date" IS NULL)) AND (("series_id" IS NOT NULL) OR ((NOT "is_exception") AND (NOT "hidden_by_series"))))),
     CONSTRAINT "time_plans_source_check" CHECK (("source" = 'native'::"text")),
     CONSTRAINT "time_plans_span_days_check" CHECK (("span_days" = 1)),
     CONSTRAINT "time_plans_starts_at_check" CHECK ("isfinite"("starts_at")),
     CONSTRAINT "time_plans_time_mode_check" CHECK (("time_mode" = ANY (ARRAY['timed'::"text", 'date_only'::"text", 'all_day'::"text"]))),
     CONSTRAINT "time_plans_title_check" CHECK ((("title" ~ '[^[:space:]]'::"text") AND ("char_length"("title") <= 500))),
     CONSTRAINT "time_plans_visibility_check" CHECK (("visibility" = 'full'::"text"))
+);
+
+
+--
+-- Name: time_recurrence_series; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE "public"."time_recurrence_series" (
+    "id" "uuid" DEFAULT "gen_random_uuid"() NOT NULL,
+    "workspace_id" "uuid" NOT NULL,
+    "team_id" "uuid" NOT NULL,
+    "member_id" "uuid" NOT NULL,
+    "kind" "text" NOT NULL,
+    "title" "text" NOT NULL,
+    "project_id" "uuid",
+    "direction_id" "uuid",
+    "time_mode" "text" NOT NULL,
+    "start_time" time without time zone,
+    "duration_minutes" integer,
+    "estimate_minutes" integer,
+    "task_priority" smallint DEFAULT 0 NOT NULL,
+    "priority_override" smallint,
+    "location" "text",
+    "notes" "text",
+    "task_defaults" "jsonb" DEFAULT '{}'::"jsonb" NOT NULL,
+    "preset" "text" NOT NULL,
+    "frequency" "text" NOT NULL,
+    "interval" integer NOT NULL,
+    "weekdays" smallint[] NOT NULL,
+    "monthly_pattern" "text",
+    "month_ordinal" smallint,
+    "end_kind" "text" NOT NULL,
+    "end_date" "date",
+    "end_count" integer,
+    "anchor_date" "date" NOT NULL,
+    "time_zone" "text" NOT NULL,
+    "enabled" boolean DEFAULT true NOT NULL,
+    "materialized_through" "date",
+    "split_from_series_id" "uuid",
+    "deleted_at" timestamp with time zone,
+    "revision" integer DEFAULT 1 NOT NULL,
+    "created_at" timestamp with time zone DEFAULT "now"() NOT NULL,
+    "updated_at" timestamp with time zone DEFAULT "now"() NOT NULL,
+    "created_by" "uuid" NOT NULL,
+    "updated_by" "uuid" NOT NULL,
+    CONSTRAINT "time_recurrence_series_anchor_date_check" CHECK ("isfinite"("anchor_date")),
+    CONSTRAINT "time_recurrence_series_check" CHECK ((("direction_id" IS NULL) OR ("project_id" IS NOT NULL))),
+    CONSTRAINT "time_recurrence_series_check1" CHECK ((("kind" = 'task'::"text") OR (("project_id" IS NULL) AND ("direction_id" IS NULL) AND ("task_priority" = 0) AND ("task_defaults" = '{}'::"jsonb")))),
+    CONSTRAINT "time_recurrence_series_check2" CHECK (
+CASE "time_mode"
+    WHEN 'timed'::"text" THEN (("start_time" < '24:00:00'::time without time zone) AND ("start_time" IS NOT NULL) AND ("duration_minutes" IS NOT NULL))
+    ELSE (("start_time" IS NULL) AND ("duration_minutes" IS NULL))
+END),
+    CONSTRAINT "time_recurrence_series_check3" CHECK ((("time_mode" = 'date_only'::"text") OR ("estimate_minutes" IS NULL))),
+    CONSTRAINT "time_recurrence_series_check4" CHECK (((("end_kind" = 'on'::"text") = ("end_date" IS NOT NULL)) AND (("end_kind" = 'after'::"text") = ("end_count" IS NOT NULL)))),
+    CONSTRAINT "time_recurrence_series_check5" CHECK (
+CASE
+    WHEN ("frequency" = 'week'::"text") THEN ("cardinality"("weekdays") > 0)
+    WHEN ("monthly_pattern" = 'weekday_ordinal'::"text") THEN ("cardinality"("weekdays") = 1)
+    ELSE ("cardinality"("weekdays") = 0)
+END),
+    CONSTRAINT "time_recurrence_series_check6" CHECK ((("frequency" = 'month'::"text") = ("monthly_pattern" IS NOT NULL))),
+    CONSTRAINT "time_recurrence_series_check7" CHECK ((("month_ordinal" IS NOT NULL) = (NOT ("monthly_pattern" IS DISTINCT FROM 'weekday_ordinal'::"text")))),
+    CONSTRAINT "time_recurrence_series_duration_minutes_check" CHECK ((("duration_minutes" >= 1) AND ("duration_minutes" <= 1440))),
+    CONSTRAINT "time_recurrence_series_end_count_check" CHECK ((("end_count" >= 1) AND ("end_count" <= 1000000))),
+    CONSTRAINT "time_recurrence_series_end_date_check" CHECK ("isfinite"("end_date")),
+    CONSTRAINT "time_recurrence_series_end_kind_check" CHECK (("end_kind" = ANY (ARRAY['never'::"text", 'on'::"text", 'after'::"text"]))),
+    CONSTRAINT "time_recurrence_series_estimate_minutes_check" CHECK ((("estimate_minutes" >= 1) AND ("estimate_minutes" <= 14400))),
+    CONSTRAINT "time_recurrence_series_frequency_check" CHECK (("frequency" = ANY (ARRAY['day'::"text", 'week'::"text", 'month'::"text", 'year'::"text"]))),
+    CONSTRAINT "time_recurrence_series_interval_check" CHECK ((("interval" >= 1) AND ("interval" <= 99))),
+    CONSTRAINT "time_recurrence_series_kind_check" CHECK (("kind" = ANY (ARRAY['task'::"text", 'meeting'::"text"]))),
+    CONSTRAINT "time_recurrence_series_location_check" CHECK (("char_length"("location") <= 2000)),
+    CONSTRAINT "time_recurrence_series_month_ordinal_check" CHECK ((("month_ordinal" >= 1) AND ("month_ordinal" <= 5))),
+    CONSTRAINT "time_recurrence_series_monthly_pattern_check" CHECK (("monthly_pattern" = ANY (ARRAY['day_of_month'::"text", 'weekday_ordinal'::"text"]))),
+    CONSTRAINT "time_recurrence_series_notes_check" CHECK (("char_length"("notes") <= 10000)),
+    CONSTRAINT "time_recurrence_series_preset_check" CHECK (("preset" = ANY (ARRAY['daily'::"text", 'weekdays'::"text", 'weekly'::"text", 'monthly'::"text", 'yearly'::"text", 'custom'::"text"]))),
+    CONSTRAINT "time_recurrence_series_priority_override_check" CHECK ((("priority_override" >= 1) AND ("priority_override" <= 4))),
+    CONSTRAINT "time_recurrence_series_revision_check" CHECK (("revision" > 0)),
+    CONSTRAINT "time_recurrence_series_task_defaults_check" CHECK (("jsonb_typeof"("task_defaults") = 'object'::"text")),
+    CONSTRAINT "time_recurrence_series_task_priority_check" CHECK ((("task_priority" >= 0) AND ("task_priority" <= 4))),
+    CONSTRAINT "time_recurrence_series_time_mode_check" CHECK (("time_mode" = ANY (ARRAY['timed'::"text", 'date_only'::"text", 'all_day'::"text"]))),
+    CONSTRAINT "time_recurrence_series_title_check" CHECK ((("title" ~ '[^[:space:]]'::"text") AND ("char_length"("title") <= 500))),
+    CONSTRAINT "time_recurrence_series_weekdays_check" CHECK (("weekdays" <@ '{1,2,3,4,5,6,7}'::smallint[]))
 );
 
 
@@ -1595,6 +1684,37 @@ END))),
 
 
 --
+-- Name: time_recurrence_exceptions; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE "public"."time_recurrence_exceptions" (
+    "workspace_id" "uuid" NOT NULL,
+    "series_id" "uuid" NOT NULL,
+    "occurrence_date" "date" NOT NULL,
+    "kind" "text" NOT NULL,
+    "replacement" "jsonb",
+    "permanent" boolean DEFAULT false NOT NULL,
+    "updated_at" timestamp with time zone DEFAULT "now"() NOT NULL,
+    CONSTRAINT "time_recurrence_exceptions_kind_check" CHECK (("kind" = ANY (ARRAY['skip'::"text", 'replace'::"text"]))),
+    CONSTRAINT "time_recurrence_exceptions_occurrence_date_check" CHECK ("isfinite"("occurrence_date")),
+    CONSTRAINT "time_recurrence_exceptions_replacement_check" CHECK (("jsonb_typeof"("replacement") = 'object'::"text"))
+);
+
+
+--
+-- Name: time_recurrence_requests; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE "public"."time_recurrence_requests" (
+    "workspace_id" "uuid" NOT NULL,
+    "member_id" "uuid" NOT NULL,
+    "request_id" "uuid" NOT NULL,
+    "series_id" "uuid" NOT NULL,
+    "payload_digest" "bytea" NOT NULL
+);
+
+
+--
 -- Name: time_strategy_counters; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -2791,6 +2911,14 @@ ALTER TABLE ONLY "public"."time_plans"
 
 
 --
+-- Name: time_plans time_plans_series_date; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_plans"
+    ADD CONSTRAINT "time_plans_series_date" UNIQUE ("series_id", "occurrence_date");
+
+
+--
 -- Name: time_projects time_project_number_key; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -2820,6 +2948,38 @@ ALTER TABLE ONLY "public"."time_project_teams"
 
 ALTER TABLE ONLY "public"."time_projects"
     ADD CONSTRAINT "time_projects_pkey" PRIMARY KEY ("id");
+
+
+--
+-- Name: time_recurrence_exceptions time_recurrence_exceptions_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_recurrence_exceptions"
+    ADD CONSTRAINT "time_recurrence_exceptions_pkey" PRIMARY KEY ("series_id", "occurrence_date");
+
+
+--
+-- Name: time_recurrence_requests time_recurrence_requests_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_recurrence_requests"
+    ADD CONSTRAINT "time_recurrence_requests_pkey" PRIMARY KEY ("workspace_id", "member_id", "request_id");
+
+
+--
+-- Name: time_recurrence_series time_recurrence_series_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_recurrence_series"
+    ADD CONSTRAINT "time_recurrence_series_pkey" PRIMARY KEY ("id");
+
+
+--
+-- Name: time_recurrence_series time_recurrence_series_workspace_id_id_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_recurrence_series"
+    ADD CONSTRAINT "time_recurrence_series_workspace_id_id_key" UNIQUE ("workspace_id", "id");
 
 
 --
@@ -4241,6 +4401,13 @@ CREATE INDEX "time_plans_by_task" ON "public"."time_plans" USING "btree" ("task_
 
 
 --
+-- Name: time_plans_recurrence_tasks; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX "time_plans_recurrence_tasks" ON "public"."time_plans" USING "btree" ("series_id", "plan_date") WHERE (("kind" = 'task'::"text") AND ("task_id" IS NULL) AND ("deleted_at" IS NULL) AND ("completed_at" IS NULL) AND ("canceled_at" IS NULL));
+
+
+--
 -- Name: time_project_teams_by_team; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -4273,6 +4440,13 @@ CREATE INDEX "time_projects_lead_team" ON "public"."time_projects" USING "btree"
 --
 
 CREATE INDEX "time_projects_visible_order" ON "public"."time_projects" USING "btree" ("workspace_id", "sort_order", "id") WHERE ("deleted_at" IS NULL);
+
+
+--
+-- Name: time_recurrences_owner; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX "time_recurrences_owner" ON "public"."time_recurrence_series" USING "btree" ("workspace_id", "member_id", "anchor_date", "id");
 
 
 --
@@ -4495,6 +4669,9 @@ CREATE INDEX "time_workspace_feed" ON "public"."time_activity" USING "btree" ("w
 -- Name: time_members time_member_revision; Type: TRIGGER; Schema: public; Owner: -
 --
 --
+-- Name: time_plans time_plan_occurrence_change; Type: TRIGGER; Schema: public; Owner: -
+--
+--
 -- Name: time_plans time_plan_prepare; Type: TRIGGER; Schema: public; Owner: -
 --
 --
@@ -4523,6 +4700,12 @@ CREATE INDEX "time_workspace_feed" ON "public"."time_activity" USING "btree" ("w
 --
 --
 -- Name: time_activity time_queue_activity; Type: TRIGGER; Schema: public; Owner: -
+--
+--
+-- Name: time_recurrence_series time_recurrence_prepare; Type: TRIGGER; Schema: public; Owner: -
+--
+--
+-- Name: time_recurrence_series time_recurrence_publish; Type: TRIGGER; Schema: public; Owner: -
 --
 --
 -- Name: time_member_settings time_settings_revision; Type: TRIGGER; Schema: public; Owner: -
@@ -5747,6 +5930,14 @@ ALTER TABLE ONLY "public"."time_planner_preferences"
 
 
 --
+-- Name: time_plans time_plans_series_fk; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_plans"
+    ADD CONSTRAINT "time_plans_series_fk" FOREIGN KEY ("workspace_id", "series_id") REFERENCES "public"."time_recurrence_series"("workspace_id", "id");
+
+
+--
 -- Name: time_plans time_plans_workspace_id_closed_by_event_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -5848,6 +6039,86 @@ ALTER TABLE ONLY "public"."time_projects"
 
 ALTER TABLE ONLY "public"."time_projects"
     ADD CONSTRAINT "time_projects_updated_by_catalog" FOREIGN KEY ("workspace_id", "updated_by") REFERENCES "public"."time_members"("workspace_id", "id");
+
+
+--
+-- Name: time_recurrence_exceptions time_recurrence_exceptions_workspace_id_series_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_recurrence_exceptions"
+    ADD CONSTRAINT "time_recurrence_exceptions_workspace_id_series_id_fkey" FOREIGN KEY ("workspace_id", "series_id") REFERENCES "public"."time_recurrence_series"("workspace_id", "id");
+
+
+--
+-- Name: time_recurrence_requests time_recurrence_requests_workspace_id_member_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_recurrence_requests"
+    ADD CONSTRAINT "time_recurrence_requests_workspace_id_member_id_fkey" FOREIGN KEY ("workspace_id", "member_id") REFERENCES "public"."time_members"("workspace_id", "id");
+
+
+--
+-- Name: time_recurrence_requests time_recurrence_requests_workspace_id_series_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_recurrence_requests"
+    ADD CONSTRAINT "time_recurrence_requests_workspace_id_series_id_fkey" FOREIGN KEY ("workspace_id", "series_id") REFERENCES "public"."time_recurrence_series"("workspace_id", "id");
+
+
+--
+-- Name: time_recurrence_series time_recurrence_series_workspace_id_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_recurrence_series"
+    ADD CONSTRAINT "time_recurrence_series_workspace_id_created_by_fkey" FOREIGN KEY ("workspace_id", "created_by") REFERENCES "public"."time_members"("workspace_id", "id");
+
+
+--
+-- Name: time_recurrence_series time_recurrence_series_workspace_id_member_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_recurrence_series"
+    ADD CONSTRAINT "time_recurrence_series_workspace_id_member_id_fkey" FOREIGN KEY ("workspace_id", "member_id") REFERENCES "public"."time_members"("workspace_id", "id");
+
+
+--
+-- Name: time_recurrence_series time_recurrence_series_workspace_id_project_id_direction_i_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_recurrence_series"
+    ADD CONSTRAINT "time_recurrence_series_workspace_id_project_id_direction_i_fkey" FOREIGN KEY ("workspace_id", "project_id", "direction_id") REFERENCES "public"."time_directions"("workspace_id", "project_id", "id") ON DELETE SET NULL ("direction_id");
+
+
+--
+-- Name: time_recurrence_series time_recurrence_series_workspace_id_project_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_recurrence_series"
+    ADD CONSTRAINT "time_recurrence_series_workspace_id_project_id_fkey" FOREIGN KEY ("workspace_id", "project_id") REFERENCES "public"."time_projects"("workspace_id", "id") ON DELETE SET NULL ("project_id");
+
+
+--
+-- Name: time_recurrence_series time_recurrence_series_workspace_id_split_from_series_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_recurrence_series"
+    ADD CONSTRAINT "time_recurrence_series_workspace_id_split_from_series_id_fkey" FOREIGN KEY ("workspace_id", "split_from_series_id") REFERENCES "public"."time_recurrence_series"("workspace_id", "id");
+
+
+--
+-- Name: time_recurrence_series time_recurrence_series_workspace_id_team_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_recurrence_series"
+    ADD CONSTRAINT "time_recurrence_series_workspace_id_team_id_fkey" FOREIGN KEY ("workspace_id", "team_id") REFERENCES "public"."time_teams"("workspace_id", "id");
+
+
+--
+-- Name: time_recurrence_series time_recurrence_series_workspace_id_updated_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_recurrence_series"
+    ADD CONSTRAINT "time_recurrence_series_workspace_id_updated_by_fkey" FOREIGN KEY ("workspace_id", "updated_by") REFERENCES "public"."time_members"("workspace_id", "id");
 
 
 --
@@ -6136,6 +6407,14 @@ ALTER TABLE ONLY "public"."time_tasks"
 
 ALTER TABLE ONLY "public"."time_tasks"
     ADD CONSTRAINT "time_tasks_state_fk" FOREIGN KEY ("workspace_id", "team_id", "state_id") REFERENCES "public"."time_workflow_states"("workspace_id", "team_id", "id");
+
+
+--
+-- Name: time_tasks time_tasks_workspace_id_source_series_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_tasks"
+    ADD CONSTRAINT "time_tasks_workspace_id_source_series_id_fkey" FOREIGN KEY ("workspace_id", "source_series_id") REFERENCES "public"."time_recurrence_series"("workspace_id", "id");
 
 
 --

@@ -19,6 +19,16 @@ SELECT cron.schedule(
   $$SELECT * FROM public.run_med_event_generation_for_all_users(28)$$
 );
 
+-- Replenish the planning horizon without competing with the top-of-hour jobs.
+SELECT cron.unschedule('time-recurrences-hourly')
+WHERE EXISTS (SELECT 1 FROM cron.job WHERE jobname = 'time-recurrences-hourly');
+
+SELECT cron.schedule(
+  'time-recurrences-hourly',
+  '5 * * * *',
+  $$SELECT public.time_generate_recurrences()$$
+);
+
 -- ============================================================================
 -- Job: notifications
 -- Call notifications-cron Edge Function via pg_net

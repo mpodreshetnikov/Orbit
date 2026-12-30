@@ -31,9 +31,13 @@ RETURNS integer LANGUAGE sql STABLE SET search_path = '' AS $$
 $$;
 
 CREATE OR REPLACE FUNCTION public.time_plan_append_order(p_member_id uuid,p_plan_date date)
-RETURNS numeric LANGUAGE sql STABLE SET search_path = '' AS $$
-  SELECT coalesce(max(sort_order),0) + 1024 FROM public.time_plans
-  WHERE member_id = p_member_id AND plan_date = p_plan_date;
+RETURNS numeric LANGUAGE plpgsql SET search_path = '' AS $$
+BEGIN
+  -- Generation and interactive creation both reserve positions for this planner.
+  PERFORM pg_advisory_xact_lock(hashtextextended('time_plan_member:' || p_member_id::text,0));
+  RETURN (SELECT coalesce(max(sort_order),0) + 1024 FROM public.time_plans
+    WHERE member_id = p_member_id AND plan_date = p_plan_date);
+END;
 $$;
 
 CREATE OR REPLACE FUNCTION public.time_planner_member_zone(p_workspace_id uuid,p_member_id uuid)
@@ -94,7 +98,7 @@ DECLARE
   v_clock time := coalesce((p_patch->>'start_time')::time,(p_plan.starts_at AT TIME ZONE p_plan.time_zone)::time);
   v_zone text := p_plan.time_zone;
 BEGIN
-  IF v_zone IS NULL OR p_patch ?| ARRAY['plan_date','start_time'] THEN
+  IF v_zone IS NULL OR (p_plan.series_id IS NULL AND p_patch ?| ARRAY['plan_date','start_time']) THEN
     -- A moved task can leave its owner outside the new team. An editor of
     -- the destination team still schedules in that owner's zone.
     SELECT coalesce(s.time_zone,w.time_zone) INTO v_zone FROM public.time_workspaces w
@@ -408,11 +412,12 @@ BEGIN
     FROM jsonb_each(to_jsonb(v_plan)) f(key,value)
     WHERE f.key IN ('team_id','member_id','task_id','kind','title','plan_date','time_zone','time_mode','starts_at',
       'duration_minutes','estimate_minutes','priority_override','location','notes','completed_at','canceled_at',
-      'closed_by_event_id','sort_order','deleted_at') AND v_before->f.key IS DISTINCT FROM f.value;
+      'closed_by_event_id','sort_order','deleted_at','series_id','occurrence_date','is_exception')
+      AND v_before->f.key IS DISTINCT FROM f.value;
     IF v_changes = '[]' THEN RETURN NULL; END IF;
   END IF;
   -- Keep source-team history behind both the old and current team boundaries.
-  IF public.time_is_human_actor() AND public.time_is_team_member(v_team_id) THEN
+  IF v_plan.updated_by IS NOT NULL AND public.time_is_human_actor() AND public.time_is_team_member(v_team_id) THEN
     PERFORM public.time_append_activity(v_plan.workspace_id,v_team_id,v_code,v_plan.id,v_changes,v_context,v_plan.revision);
   ELSE
     INSERT INTO public.time_activity (workspace_id,team_id,event_type,entity_id,changes,context,revision_after,

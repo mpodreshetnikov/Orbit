@@ -145,6 +145,8 @@ DECLARE
   v_undo_of_id uuid;
   v_system_change boolean := TG_OP = 'UPDATE' AND public.time_task_system_change(to_jsonb(OLD),to_jsonb(NEW));
 BEGIN
+  -- Recurrence generation supplies its own system task.created event.
+  IF TG_OP = 'INSERT' AND NEW.source_series_id IS NOT NULL AND NEW.created_by IS NULL THEN RETURN NULL; END IF;
   IF NOT v_system_change AND (v_actor IS NULL OR NOT public.time_is_human_actor()) THEN RETURN NULL; END IF;
   SELECT g.group_id,g.group_kind,g.undo_of_id INTO v_group,v_group_kind,v_undo_of_id
   FROM public.time_task_activity_group(NEW.id) g;

@@ -65,6 +65,7 @@ BEGIN;
 \i triggers/time_task_batches.sql
 \i triggers/time_goal_periods.sql
 \i triggers/time_plans.sql
+\i triggers/time_recurrences.sql
 
 -- ============================================================================
 -- Checkup triggers

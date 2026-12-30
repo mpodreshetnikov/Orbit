@@ -3551,15 +3551,19 @@ export type Database = {
           deleted_at: string | null
           duration_minutes: number | null
           estimate_minutes: number | null
+          hidden_by_series: boolean
           id: string
+          is_exception: boolean
           is_read_only: boolean
           kind: string
           location: string | null
           member_id: string
           notes: string | null
+          occurrence_date: string | null
           plan_date: string
           priority_override: number | null
           revision: number
+          series_id: string | null
           sort_order: number
           source: string
           span_days: number
@@ -3583,15 +3587,19 @@ export type Database = {
           deleted_at?: string | null
           duration_minutes?: number | null
           estimate_minutes?: number | null
+          hidden_by_series?: boolean
           id?: string
+          is_exception?: boolean
           is_read_only?: boolean
           kind: string
           location?: string | null
           member_id: string
           notes?: string | null
+          occurrence_date?: string | null
           plan_date: string
           priority_override?: number | null
           revision?: number
+          series_id?: string | null
           sort_order: number
           source?: string
           span_days?: number
@@ -3615,15 +3623,19 @@ export type Database = {
           deleted_at?: string | null
           duration_minutes?: number | null
           estimate_minutes?: number | null
+          hidden_by_series?: boolean
           id?: string
+          is_exception?: boolean
           is_read_only?: boolean
           kind?: string
           location?: string | null
           member_id?: string
           notes?: string | null
+          occurrence_date?: string | null
           plan_date?: string
           priority_override?: number | null
           revision?: number
+          series_id?: string | null
           sort_order?: number
           source?: string
           span_days?: number
@@ -3639,6 +3651,13 @@ export type Database = {
           workspace_id?: string
         }
         Relationships: [
+          {
+            foreignKeyName: "time_plans_series_fk"
+            columns: ["workspace_id", "series_id"]
+            isOneToOne: false
+            referencedRelation: "time_recurrence_series"
+            referencedColumns: ["workspace_id", "id"]
+          },
           {
             foreignKeyName: "time_plans_workspace_id_closed_by_event_id_fkey"
             columns: ["workspace_id", "closed_by_event_id"]
@@ -3870,6 +3889,253 @@ export type Database = {
           },
           {
             foreignKeyName: "time_projects_updated_by_catalog"
+            columns: ["workspace_id", "updated_by"]
+            isOneToOne: false
+            referencedRelation: "time_members"
+            referencedColumns: ["workspace_id", "id"]
+          },
+        ]
+      }
+      time_recurrence_exceptions: {
+        Row: {
+          kind: string
+          occurrence_date: string
+          permanent: boolean
+          replacement: Json | null
+          series_id: string
+          updated_at: string
+          workspace_id: string
+        }
+        Insert: {
+          kind: string
+          occurrence_date: string
+          permanent?: boolean
+          replacement?: Json | null
+          series_id: string
+          updated_at?: string
+          workspace_id: string
+        }
+        Update: {
+          kind?: string
+          occurrence_date?: string
+          permanent?: boolean
+          replacement?: Json | null
+          series_id?: string
+          updated_at?: string
+          workspace_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "time_recurrence_exceptions_workspace_id_series_id_fkey"
+            columns: ["workspace_id", "series_id"]
+            isOneToOne: false
+            referencedRelation: "time_recurrence_series"
+            referencedColumns: ["workspace_id", "id"]
+          },
+        ]
+      }
+      time_recurrence_requests: {
+        Row: {
+          member_id: string
+          payload_digest: string
+          request_id: string
+          series_id: string
+          workspace_id: string
+        }
+        Insert: {
+          member_id: string
+          payload_digest: string
+          request_id: string
+          series_id: string
+          workspace_id: string
+        }
+        Update: {
+          member_id?: string
+          payload_digest?: string
+          request_id?: string
+          series_id?: string
+          workspace_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "time_recurrence_requests_workspace_id_member_id_fkey"
+            columns: ["workspace_id", "member_id"]
+            isOneToOne: false
+            referencedRelation: "time_members"
+            referencedColumns: ["workspace_id", "id"]
+          },
+          {
+            foreignKeyName: "time_recurrence_requests_workspace_id_series_id_fkey"
+            columns: ["workspace_id", "series_id"]
+            isOneToOne: false
+            referencedRelation: "time_recurrence_series"
+            referencedColumns: ["workspace_id", "id"]
+          },
+        ]
+      }
+      time_recurrence_series: {
+        Row: {
+          anchor_date: string
+          created_at: string
+          created_by: string
+          deleted_at: string | null
+          direction_id: string | null
+          duration_minutes: number | null
+          enabled: boolean
+          end_count: number | null
+          end_date: string | null
+          end_kind: string
+          estimate_minutes: number | null
+          frequency: string
+          id: string
+          interval: number
+          kind: string
+          location: string | null
+          materialized_through: string | null
+          member_id: string
+          month_ordinal: number | null
+          monthly_pattern: string | null
+          notes: string | null
+          preset: string
+          priority_override: number | null
+          project_id: string | null
+          revision: number
+          split_from_series_id: string | null
+          start_time: string | null
+          task_defaults: Json
+          task_priority: number
+          team_id: string
+          time_mode: string
+          time_zone: string
+          title: string
+          updated_at: string
+          updated_by: string
+          weekdays: number[]
+          workspace_id: string
+        }
+        Insert: {
+          anchor_date: string
+          created_at?: string
+          created_by: string
+          deleted_at?: string | null
+          direction_id?: string | null
+          duration_minutes?: number | null
+          enabled?: boolean
+          end_count?: number | null
+          end_date?: string | null
+          end_kind: string
+          estimate_minutes?: number | null
+          frequency: string
+          id?: string
+          interval: number
+          kind: string
+          location?: string | null
+          materialized_through?: string | null
+          member_id: string
+          month_ordinal?: number | null
+          monthly_pattern?: string | null
+          notes?: string | null
+          preset: string
+          priority_override?: number | null
+          project_id?: string | null
+          revision?: number
+          split_from_series_id?: string | null
+          start_time?: string | null
+          task_defaults?: Json
+          task_priority?: number
+          team_id: string
+          time_mode: string
+          time_zone: string
+          title: string
+          updated_at?: string
+          updated_by: string
+          weekdays: number[]
+          workspace_id: string
+        }
+        Update: {
+          anchor_date?: string
+          created_at?: string
+          created_by?: string
+          deleted_at?: string | null
+          direction_id?: string | null
+          duration_minutes?: number | null
+          enabled?: boolean
+          end_count?: number | null
+          end_date?: string | null
+          end_kind?: string
+          estimate_minutes?: number | null
+          frequency?: string
+          id?: string
+          interval?: number
+          kind?: string
+          location?: string | null
+          materialized_through?: string | null
+          member_id?: string
+          month_ordinal?: number | null
+          monthly_pattern?: string | null
+          notes?: string | null
+          preset?: string
+          priority_override?: number | null
+          project_id?: string | null
+          revision?: number
+          split_from_series_id?: string | null
+          start_time?: string | null
+          task_defaults?: Json
+          task_priority?: number
+          team_id?: string
+          time_mode?: string
+          time_zone?: string
+          title?: string
+          updated_at?: string
+          updated_by?: string
+          weekdays?: number[]
+          workspace_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "time_recurrence_series_workspace_id_created_by_fkey"
+            columns: ["workspace_id", "created_by"]
+            isOneToOne: false
+            referencedRelation: "time_members"
+            referencedColumns: ["workspace_id", "id"]
+          },
+          {
+            foreignKeyName: "time_recurrence_series_workspace_id_member_id_fkey"
+            columns: ["workspace_id", "member_id"]
+            isOneToOne: false
+            referencedRelation: "time_members"
+            referencedColumns: ["workspace_id", "id"]
+          },
+          {
+            foreignKeyName: "time_recurrence_series_workspace_id_project_id_direction_i_fkey"
+            columns: ["workspace_id", "project_id", "direction_id"]
+            isOneToOne: false
+            referencedRelation: "time_directions"
+            referencedColumns: ["workspace_id", "project_id", "id"]
+          },
+          {
+            foreignKeyName: "time_recurrence_series_workspace_id_project_id_fkey"
+            columns: ["workspace_id", "project_id"]
+            isOneToOne: false
+            referencedRelation: "time_projects"
+            referencedColumns: ["workspace_id", "id"]
+          },
+          {
+            foreignKeyName: "time_recurrence_series_workspace_id_split_from_series_id_fkey"
+            columns: ["workspace_id", "split_from_series_id"]
+            isOneToOne: false
+            referencedRelation: "time_recurrence_series"
+            referencedColumns: ["workspace_id", "id"]
+          },
+          {
+            foreignKeyName: "time_recurrence_series_workspace_id_team_id_fkey"
+            columns: ["workspace_id", "team_id"]
+            isOneToOne: false
+            referencedRelation: "time_teams"
+            referencedColumns: ["workspace_id", "id"]
+          },
+          {
+            foreignKeyName: "time_recurrence_series_workspace_id_updated_by_fkey"
             columns: ["workspace_id", "updated_by"]
             isOneToOne: false
             referencedRelation: "time_members"
@@ -4690,6 +4956,13 @@ export type Database = {
             isOneToOne: false
             referencedRelation: "time_workflow_states"
             referencedColumns: ["workspace_id", "team_id", "id"]
+          },
+          {
+            foreignKeyName: "time_tasks_workspace_id_source_series_id_fkey"
+            columns: ["workspace_id", "source_series_id"]
+            isOneToOne: false
+            referencedRelation: "time_recurrence_series"
+            referencedColumns: ["workspace_id", "id"]
           },
         ]
       }
@@ -5893,15 +6166,19 @@ export type Database = {
           deleted_at: string | null
           duration_minutes: number | null
           estimate_minutes: number | null
+          hidden_by_series: boolean
           id: string
+          is_exception: boolean
           is_read_only: boolean
           kind: string
           location: string | null
           member_id: string
           notes: string | null
+          occurrence_date: string | null
           plan_date: string
           priority_override: number | null
           revision: number
+          series_id: string | null
           sort_order: number
           source: string
           span_days: number
@@ -5919,6 +6196,59 @@ export type Database = {
         SetofOptions: {
           from: "*"
           to: "time_plans"
+          isOneToOne: true
+          isSetofReturn: false
+        }
+      }
+      time_apply_series_action: {
+        Args: {
+          p_action: Json
+          p_expected_revision: number
+          p_series_id: string
+          p_workspace_id: string
+        }
+        Returns: {
+          anchor_date: string
+          created_at: string
+          created_by: string
+          deleted_at: string | null
+          direction_id: string | null
+          duration_minutes: number | null
+          enabled: boolean
+          end_count: number | null
+          end_date: string | null
+          end_kind: string
+          estimate_minutes: number | null
+          frequency: string
+          id: string
+          interval: number
+          kind: string
+          location: string | null
+          materialized_through: string | null
+          member_id: string
+          month_ordinal: number | null
+          monthly_pattern: string | null
+          notes: string | null
+          preset: string
+          priority_override: number | null
+          project_id: string | null
+          revision: number
+          split_from_series_id: string | null
+          start_time: string | null
+          task_defaults: Json
+          task_priority: number
+          team_id: string
+          time_mode: string
+          time_zone: string
+          title: string
+          updated_at: string
+          updated_by: string
+          weekdays: number[]
+          workspace_id: string
+        }
+        SetofOptions: {
+          from: "*"
+          to: "time_recurrence_series"
           isOneToOne: true
           isSetofReturn: false
         }
@@ -5941,6 +6271,10 @@ export type Database = {
           p_workspace_id: string
         }
         Returns: undefined
+      }
+      time_backfill_series: {
+        Args: { p_through: string; p_workspace_id: string }
+        Returns: number
       }
       time_batch_tasks: {
         Args: { p_action: Json; p_items: Json; p_workspace_id: string }
@@ -6078,6 +6412,13 @@ export type Database = {
         }
         Returns: undefined
       }
+      time_check_recurrence_template: {
+        Args: {
+          p_actor: string
+          p_series: Database["public"]["Tables"]["time_recurrence_series"]["Row"]
+        }
+        Returns: undefined
+      }
       time_complete_task: {
         Args: {
           p_expected_revision: number
@@ -6120,15 +6461,19 @@ export type Database = {
           deleted_at: string | null
           duration_minutes: number | null
           estimate_minutes: number | null
+          hidden_by_series: boolean
           id: string
+          is_exception: boolean
           is_read_only: boolean
           kind: string
           location: string | null
           member_id: string
           notes: string | null
+          occurrence_date: string | null
           plan_date: string
           priority_override: number | null
           revision: number
+          series_id: string | null
           sort_order: number
           source: string
           span_days: number
@@ -6158,6 +6503,58 @@ export type Database = {
           p_workspace_id: string
         }
         Returns: string
+      }
+      time_create_recurrence_task: {
+        Args: { p_plan: Database["public"]["Tables"]["time_plans"]["Row"] }
+        Returns: string
+      }
+      time_create_series: {
+        Args: { p_fields: Json; p_request_id: string; p_workspace_id: string }
+        Returns: {
+          anchor_date: string
+          created_at: string
+          created_by: string
+          deleted_at: string | null
+          direction_id: string | null
+          duration_minutes: number | null
+          enabled: boolean
+          end_count: number | null
+          end_date: string | null
+          end_kind: string
+          estimate_minutes: number | null
+          frequency: string
+          id: string
+          interval: number
+          kind: string
+          location: string | null
+          materialized_through: string | null
+          member_id: string
+          month_ordinal: number | null
+          monthly_pattern: string | null
+          notes: string | null
+          preset: string
+          priority_override: number | null
+          project_id: string | null
+          revision: number
+          split_from_series_id: string | null
+          start_time: string | null
+          task_defaults: Json
+          task_priority: number
+          team_id: string
+          time_mode: string
+          time_zone: string
+          title: string
+          updated_at: string
+          updated_by: string
+          weekdays: number[]
+          workspace_id: string
+        }
+        SetofOptions: {
+          from: "*"
+          to: "time_recurrence_series"
+          isOneToOne: true
+          isSetofReturn: false
+        }
       }
       time_create_task: {
         Args: {
@@ -6210,6 +6607,15 @@ export type Database = {
         Returns: undefined
       }
       time_family_gate: { Args: never; Returns: boolean }
+      time_fill_recurrence: {
+        Args: {
+          p_from: string
+          p_limit?: number
+          p_series: Database["public"]["Tables"]["time_recurrence_series"]["Row"]
+          p_through: string
+        }
+        Returns: number
+      }
       time_find_project: {
         Args: { p_reference: string; p_workspace_id: string }
         Returns: string
@@ -6218,6 +6624,7 @@ export type Database = {
         Args: { p_reference: string; p_workspace_id: string }
         Returns: string
       }
+      time_generate_recurrences: { Args: { p_now?: string }; Returns: number }
       time_get_project_assignments: {
         Args: { p_project_id: string; p_workspace_id: string }
         Returns: {
@@ -6302,6 +6709,66 @@ export type Database = {
       time_has_team_role: {
         Args: { p_role: string; p_team_id: string }
         Returns: boolean
+      }
+      time_hide_series_plans: {
+        Args: {
+          p_cut: string
+          p_reset: boolean
+          p_series: Database["public"]["Tables"]["time_recurrence_series"]["Row"]
+          p_today: string
+        }
+        Returns: undefined
+      }
+      time_insert_recurrence: {
+        Args: {
+          p_actor: string
+          p_series: Database["public"]["Tables"]["time_recurrence_series"]["Row"]
+        }
+        Returns: {
+          anchor_date: string
+          created_at: string
+          created_by: string
+          deleted_at: string | null
+          direction_id: string | null
+          duration_minutes: number | null
+          enabled: boolean
+          end_count: number | null
+          end_date: string | null
+          end_kind: string
+          estimate_minutes: number | null
+          frequency: string
+          id: string
+          interval: number
+          kind: string
+          location: string | null
+          materialized_through: string | null
+          member_id: string
+          month_ordinal: number | null
+          monthly_pattern: string | null
+          notes: string | null
+          preset: string
+          priority_override: number | null
+          project_id: string | null
+          revision: number
+          split_from_series_id: string | null
+          start_time: string | null
+          task_defaults: Json
+          task_priority: number
+          team_id: string
+          time_mode: string
+          time_zone: string
+          title: string
+          updated_at: string
+          updated_by: string
+          weekdays: number[]
+          workspace_id: string
+        }
+        SetofOptions: {
+          from: "*"
+          to: "time_recurrence_series"
+          isOneToOne: true
+          isSetofReturn: false
+        }
       }
       time_is_human_actor: { Args: never; Returns: boolean }
       time_is_member: { Args: { p_workspace_id: string }; Returns: boolean }
@@ -6434,6 +6901,106 @@ export type Database = {
         Args: { p_workspace_id: string }
         Returns: undefined
       }
+      time_materialize_plan_task: {
+        Args: {
+          p_expected_revision: number
+          p_plan_id: string
+          p_workspace_id: string
+        }
+        Returns: {
+          canceled_at: string | null
+          closed_by_event_id: string | null
+          completed_at: string | null
+          created_at: string
+          created_by: string | null
+          deleted_at: string | null
+          duration_minutes: number | null
+          estimate_minutes: number | null
+          hidden_by_series: boolean
+          id: string
+          is_exception: boolean
+          is_read_only: boolean
+          kind: string
+          location: string | null
+          member_id: string
+          notes: string | null
+          occurrence_date: string | null
+          plan_date: string
+          priority_override: number | null
+          revision: number
+          series_id: string | null
+          sort_order: number
+          source: string
+          span_days: number
+          starts_at: string | null
+          task_id: string | null
+          team_id: string
+          time_mode: string
+          time_zone: string
+          title: string | null
+          updated_at: string
+          updated_by: string | null
+          visibility: string
+          workspace_id: string
+        }
+        SetofOptions: {
+          from: "*"
+          to: "time_plans"
+          isOneToOne: true
+          isSetofReturn: false
+        }
+      }
+      time_merge_recurrence: {
+        Args: {
+          p_before: Database["public"]["Tables"]["time_recurrence_series"]["Row"]
+          p_fields: Json
+        }
+        Returns: {
+          anchor_date: string
+          created_at: string
+          created_by: string
+          deleted_at: string | null
+          direction_id: string | null
+          duration_minutes: number | null
+          enabled: boolean
+          end_count: number | null
+          end_date: string | null
+          end_kind: string
+          estimate_minutes: number | null
+          frequency: string
+          id: string
+          interval: number
+          kind: string
+          location: string | null
+          materialized_through: string | null
+          member_id: string
+          month_ordinal: number | null
+          monthly_pattern: string | null
+          notes: string | null
+          preset: string
+          priority_override: number | null
+          project_id: string | null
+          revision: number
+          split_from_series_id: string | null
+          start_time: string | null
+          task_defaults: Json
+          task_priority: number
+          team_id: string
+          time_mode: string
+          time_zone: string
+          title: string
+          updated_at: string
+          updated_by: string
+          weekdays: number[]
+          workspace_id: string
+        }
+        SetofOptions: {
+          from: "*"
+          to: "time_recurrence_series"
+          isOneToOne: true
+          isSetofReturn: false
+        }
+      }
       time_move_direction: {
         Args: {
           p_before_id?: string
@@ -6528,6 +7095,15 @@ export type Database = {
           revision: number
         }[]
       }
+      time_preview_series_action: {
+        Args: {
+          p_occurrence_date: string
+          p_reset_exceptions?: boolean
+          p_series_id: string
+          p_workspace_id: string
+        }
+        Returns: Json
+      }
       time_project_lead_is_eligible: {
         Args: {
           p_member_id: string
@@ -6602,6 +7178,14 @@ export type Database = {
         }
         Returns: undefined
       }
+      time_recurrence_dates: {
+        Args: {
+          p_from: string
+          p_series: Database["public"]["Tables"]["time_recurrence_series"]["Row"]
+          p_through: string
+        }
+        Returns: string[]
+      }
       time_relation_task: {
         Args: { p_task_id: string; p_workspace_id: string }
         Returns: {
@@ -6672,15 +7256,19 @@ export type Database = {
           deleted_at: string | null
           duration_minutes: number | null
           estimate_minutes: number | null
+          hidden_by_series: boolean
           id: string
+          is_exception: boolean
           is_read_only: boolean
           kind: string
           location: string | null
           member_id: string
           notes: string | null
+          occurrence_date: string | null
           plan_date: string
           priority_override: number | null
           revision: number
+          series_id: string | null
           sort_order: number
           source: string
           span_days: number
@@ -6762,15 +7350,19 @@ export type Database = {
           deleted_at: string | null
           duration_minutes: number | null
           estimate_minutes: number | null
+          hidden_by_series: boolean
           id: string
+          is_exception: boolean
           is_read_only: boolean
           kind: string
           location: string | null
           member_id: string
           notes: string | null
+          occurrence_date: string | null
           plan_date: string
           priority_override: number | null
           revision: number
+          series_id: string | null
           sort_order: number
           source: string
           span_days: number
@@ -6819,6 +7411,13 @@ export type Database = {
         }
         Returns: undefined
       }
+      time_resume_series_plans: {
+        Args: {
+          p_series: Database["public"]["Tables"]["time_recurrence_series"]["Row"]
+          p_today: string
+        }
+        Returns: undefined
+      }
       time_save_planner_preferences: {
         Args: { p_patch: Json; p_workspace_id: string }
         Returns: {
@@ -6851,6 +7450,59 @@ export type Database = {
       time_seed_workflow_states: {
         Args: { p_team_id: string }
         Returns: undefined
+      }
+      time_series_for_update: {
+        Args: {
+          p_actor: string
+          p_expected_revision: number
+          p_series_id: string
+          p_workspace_id: string
+        }
+        Returns: {
+          anchor_date: string
+          created_at: string
+          created_by: string
+          deleted_at: string | null
+          direction_id: string | null
+          duration_minutes: number | null
+          enabled: boolean
+          end_count: number | null
+          end_date: string | null
+          end_kind: string
+          estimate_minutes: number | null
+          frequency: string
+          id: string
+          interval: number
+          kind: string
+          location: string | null
+          materialized_through: string | null
+          member_id: string
+          month_ordinal: number | null
+          monthly_pattern: string | null
+          notes: string | null
+          preset: string
+          priority_override: number | null
+          project_id: string | null
+          revision: number
+          split_from_series_id: string | null
+          start_time: string | null
+          task_defaults: Json
+          task_priority: number
+          team_id: string
+          time_mode: string
+          time_zone: string
+          title: string
+          updated_at: string
+          updated_by: string
+          weekdays: number[]
+          workspace_id: string
+        }
+        SetofOptions: {
+          from: "*"
+          to: "time_recurrence_series"
+          isOneToOne: true
+          isSetofReturn: false
+        }
       }
       time_set_catalog_trash: {
         Args: {
@@ -7049,6 +7701,15 @@ export type Database = {
       time_task_system_state_change: {
         Args: { p_after: Json; p_before: Json }
         Returns: boolean
+      }
+      time_transfer_series_plans: {
+        Args: {
+          p_next: Database["public"]["Tables"]["time_recurrence_series"]["Row"]
+          p_old: Database["public"]["Tables"]["time_recurrence_series"]["Row"]
+          p_reset: boolean
+          p_today: string
+        }
+        Returns: undefined
       }
       time_trash_catalog_item: {
         Args: {
