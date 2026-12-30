@@ -6927,6 +6927,17 @@ export type Database = {
         }
         Returns: undefined
       }
+      time_audit_report_export: {
+        Args: {
+          p_filter: Json
+          p_format: string
+          p_from: string
+          p_row_count: number
+          p_to: string
+          p_workspace_id: string
+        }
+        Returns: string
+      }
       time_backfill_series: {
         Args: { p_through: string; p_workspace_id: string }
         Returns: number

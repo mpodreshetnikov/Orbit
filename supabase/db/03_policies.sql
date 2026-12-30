@@ -244,6 +244,7 @@ BEGIN;
 \i policies/time_recurrences.sql
 \i policies/time_notifications.sql
 \i policies/time_tracking.sql
+\i policies/time_report_exports.sql
 COMMIT;
 
 -- ============================================================================
