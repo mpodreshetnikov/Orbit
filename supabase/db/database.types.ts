@@ -3569,6 +3569,44 @@ export type Database = {
           },
         ]
       }
+      time_calendar_range_requests: {
+        Row: {
+          calendar_id: string
+          completed_at: string | null
+          days: unknown
+          id: string
+          member_time_zone: string
+          page_token: string | null
+          requested_at: string
+        }
+        Insert: {
+          calendar_id: string
+          completed_at?: string | null
+          days: unknown
+          id?: string
+          member_time_zone: string
+          page_token?: string | null
+          requested_at?: string
+        }
+        Update: {
+          calendar_id?: string
+          completed_at?: string | null
+          days?: unknown
+          id?: string
+          member_time_zone?: string
+          page_token?: string | null
+          requested_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "time_calendar_range_requests_calendar_id_fkey"
+            columns: ["calendar_id"]
+            isOneToOne: false
+            referencedRelation: "time_calendar_calendars"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       time_calendar_sync_log: {
         Row: {
           account_id: string
@@ -8141,6 +8179,10 @@ export type Database = {
         Args: { p_workspace_id: string }
         Returns: Json
       }
+      time_calendar_loaded_ranges: {
+        Args: { p_calendar_id: string }
+        Returns: Json
+      }
       time_calendar_mark_remote_deleted: {
         Args: { p_link_id: string }
         Returns: undefined
@@ -8254,6 +8296,16 @@ export type Database = {
         }
         Returns: Json
       }
+      time_calendar_range_eligible: {
+        Args: {
+          p_calendar: Database["public"]["Tables"]["time_calendar_calendars"]["Row"]
+        }
+        Returns: boolean
+      }
+      time_calendar_range_horizon: {
+        Args: { p_zone: string }
+        Returns: unknown
+      }
       time_calendar_read_level: {
         Args: { p_plan: Database["public"]["Tables"]["time_plans"]["Row"] }
         Returns: string
@@ -8269,6 +8321,10 @@ export type Database = {
           p_reason: string
         }
         Returns: undefined
+      }
+      time_calendar_request_range: {
+        Args: { p_from: string; p_to: string; p_workspace_id: string }
+        Returns: Json
       }
       time_calendar_resolve_conflict: {
         Args: {
@@ -8406,6 +8462,16 @@ export type Database = {
         }
         Returns: Json
       }
+      time_calendar_worker_ingest_range: {
+        Args: {
+          p_events: Json
+          p_next_page_token: string
+          p_request_id: string
+          p_warning_count?: number
+          p_worker_id: string
+        }
+        Returns: undefined
+      }
       time_calendar_worker_operation: {
         Args: { p_outbox_id: string }
         Returns: Json
@@ -8414,8 +8480,34 @@ export type Database = {
         Args: { p_event: Json; p_outbox_id: string; p_worker_id: string }
         Returns: Json
       }
+      time_calendar_worker_range_for_update: {
+        Args: { p_request_id: string; p_worker_id: string }
+        Returns: {
+          calendar_id: string
+          completed_at: string | null
+          days: unknown
+          id: string
+          member_time_zone: string
+          page_token: string | null
+          requested_at: string
+        }
+        SetofOptions: {
+          from: "*"
+          to: "time_calendar_range_requests"
+          isOneToOne: true
+          isSetofReturn: false
+        }
+      }
+      time_calendar_worker_ranges: {
+        Args: { p_account_id: string; p_worker_id: string }
+        Returns: Json
+      }
       time_calendar_worker_reset_cursor: {
         Args: { p_calendar_id: string; p_worker_id: string }
+        Returns: undefined
+      }
+      time_calendar_worker_reset_range: {
+        Args: { p_request_id: string; p_worker_id: string }
         Returns: undefined
       }
       time_calendar_worker_series: {

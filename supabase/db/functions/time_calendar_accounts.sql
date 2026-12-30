@@ -140,6 +140,8 @@ BEGIN
   IF v_status = 'active' THEN
     UPDATE public.time_calendar_calendars SET sync_token = NULL,page_token = NULL,full_sync_time_min = NULL
     WHERE account_id = v_account_id;
+    UPDATE public.time_calendar_range_requests r SET completed_at = NULL,page_token = NULL
+    FROM public.time_calendar_calendars c WHERE c.id = r.calendar_id AND c.account_id = v_account_id;
   END IF;
   RETURN jsonb_build_object('id',v_account_id,'status',v_status);
 END;
@@ -183,6 +185,10 @@ BEGIN
     (v_account.settings->'backfill_days',v_account.settings->'import_declined') THEN
     UPDATE public.time_calendar_calendars SET sync_token = NULL,page_token = NULL,full_sync_time_min = NULL
       WHERE account_id = v_account.id;
+  END IF;
+  IF v_settings->'import_declined' IS DISTINCT FROM v_account.settings->'import_declined' THEN
+    DELETE FROM public.time_calendar_range_requests r USING public.time_calendar_calendars c
+    WHERE c.id = r.calendar_id AND c.account_id = v_account.id;
   END IF;
   UPDATE public.time_calendar_accounts SET settings = v_settings,next_attempt_at = now() WHERE id = v_account.id;
   RETURN v_settings;

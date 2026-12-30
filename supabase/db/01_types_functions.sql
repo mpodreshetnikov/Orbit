@@ -151,6 +151,7 @@ BEGIN;
 \i functions/time_live_updates.sql
 \i functions/time_calendar_accounts.sql
 \i functions/time_calendar_sync.sql
+\i functions/time_calendar_ranges.sql
 \i functions/time_calendar_outbox.sql
 \i functions/time_calendar_watch.sql
 \i functions/time_drafts.sql

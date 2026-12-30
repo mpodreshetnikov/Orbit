@@ -474,6 +474,8 @@ BEGIN
     WHERE e.calendar_id = c.id AND c.member_id = NEW.id;
   DELETE FROM public.time_calendar_pending_deletions d USING public.time_calendar_calendars c
     WHERE d.calendar_id = c.id AND c.member_id = NEW.id;
+  DELETE FROM public.time_calendar_range_requests r USING public.time_calendar_calendars c
+    WHERE r.calendar_id = c.id AND c.member_id = NEW.id;
   UPDATE public.time_calendar_links SET baseline = '{}',conflict = NULL,state = 'paused' WHERE member_id = NEW.id
     AND state <> 'detached';
   UPDATE public.time_calendar_outbox q SET status = 'dead',worker_id = NULL,payload = '{}',done_at = now()

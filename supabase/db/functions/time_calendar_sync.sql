@@ -48,7 +48,8 @@ BEGIN
       'member_time_zone',public.time_calendar_member_zone(a.workspace_id,a.member_id),
       'last_calendar_list_at',a.last_calendar_list_at,'calendar_list_sync_token',a.calendar_list_sync_token,
       'credentials',to_jsonb(k) - ARRAY['account_id','issued_at'],
-      'calendars',(SELECT coalesce(jsonb_agg(to_jsonb(c) - ARRAY['workspace_id','member_id','summary'] ORDER BY c.id),'[]')
+      'calendars',(SELECT coalesce(jsonb_agg((to_jsonb(c) - ARRAY['workspace_id','member_id','summary']) ||
+        jsonb_build_object('loaded_ranges',public.time_calendar_loaded_ranges(c.id)) ORDER BY c.id),'[]')
         FROM public.time_calendar_calendars c WHERE c.account_id = a.id AND c.read_enabled AND c.state = 'active')
     ) ORDER BY a.next_attempt_at,a.id),'[]')
     INTO v_claimed
@@ -102,7 +103,8 @@ BEGIN
   WHERE l.plan_id = p.id AND c.account_id = v_account.id AND p.source = 'calendar' AND NOT p.is_read_only
     AND (c.state <> 'active' OR c.access_role NOT IN ('owner','writer') OR v_account.access_mode = 'read_only');
   UPDATE public.time_calendar_accounts SET last_calendar_list_at = clock_timestamp() WHERE id = v_account.id;
-  RETURN (SELECT coalesce(jsonb_agg(to_jsonb(c) - ARRAY['workspace_id','member_id','summary'] ORDER BY c.id),'[]')
+  RETURN (SELECT coalesce(jsonb_agg((to_jsonb(c) - ARRAY['workspace_id','member_id','summary']) ||
+    jsonb_build_object('loaded_ranges',public.time_calendar_loaded_ranges(c.id)) ORDER BY c.id),'[]')
     FROM public.time_calendar_calendars c WHERE c.account_id = v_account.id AND c.read_enabled AND c.state = 'active');
 END;
 $$;
@@ -115,6 +117,8 @@ BEGIN
   DELETE FROM public.time_calendar_pending_deletions WHERE calendar_id = p_calendar_id AND NOT held;
   UPDATE public.time_calendar_calendars SET sync_token = NULL,page_token = NULL,full_sync_time_min = NULL
     WHERE id = p_calendar_id;
+  UPDATE public.time_calendar_range_requests SET completed_at = NULL,page_token = NULL
+    WHERE calendar_id = p_calendar_id;
 END;
 $$;
 

@@ -440,6 +440,24 @@ CREATE TABLE "public"."time_calendar_links" (
 
 
 --
+-- Name: time_calendar_range_requests; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE "public"."time_calendar_range_requests" (
+    "id" "uuid" DEFAULT "gen_random_uuid"() NOT NULL,
+    "calendar_id" "uuid" NOT NULL,
+    "days" "daterange" NOT NULL,
+    "member_time_zone" "text" NOT NULL,
+    "requested_at" timestamp with time zone DEFAULT "clock_timestamp"() NOT NULL,
+    "completed_at" timestamp with time zone,
+    "page_token" "text",
+    CONSTRAINT "time_calendar_range_requests_check" CHECK ((("completed_at" IS NULL) OR ("page_token" IS NULL))),
+    CONSTRAINT "time_calendar_range_requests_days_check" CHECK (((NOT "isempty"("days")) AND "isfinite"("lower"("days")) AND "isfinite"("upper"("days")) AND (NOT "lower_inf"("days")) AND (NOT "upper_inf"("days")))),
+    CONSTRAINT "time_calendar_range_requests_page_token_check" CHECK ((("char_length"("page_token") >= 1) AND ("char_length"("page_token") <= 8192)))
+);
+
+
+--
 -- Name: time_calendar_events; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -3559,6 +3577,14 @@ ALTER TABLE ONLY "public"."time_calendar_pending_deletions"
 
 
 --
+-- Name: time_calendar_range_requests time_calendar_range_requests_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_calendar_range_requests"
+    ADD CONSTRAINT "time_calendar_range_requests_pkey" PRIMARY KEY ("id");
+
+
+--
 -- Name: time_calendar_sync_log time_calendar_sync_log_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -5466,6 +5492,13 @@ CREATE INDEX "time_calendar_outbox_due" ON "public"."time_calendar_outbox" USING
 
 
 --
+-- Name: time_calendar_range_requests_by_calendar; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX "time_calendar_range_requests_by_calendar" ON "public"."time_calendar_range_requests" USING "btree" ("calendar_id");
+
+
+--
 -- Name: time_calendar_recurring_links; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -5922,6 +5955,9 @@ CREATE INDEX "time_workspace_feed" ON "public"."time_activity" USING "btree" ("w
 --
 --
 -- Name: time_audit_events time_audit_append_only; Type: TRIGGER; Schema: public; Owner: -
+--
+--
+-- Name: time_calendar_calendars time_calendar_clear_range_requests; Type: TRIGGER; Schema: public; Owner: -
 --
 --
 -- Name: time_plans time_calendar_plan_change; Type: TRIGGER; Schema: public; Owner: -
@@ -7225,6 +7261,14 @@ ALTER TABLE ONLY "public"."time_calendar_outbox"
 
 ALTER TABLE ONLY "public"."time_calendar_pending_deletions"
     ADD CONSTRAINT "time_calendar_pending_deletions_calendar_id_fkey" FOREIGN KEY ("calendar_id") REFERENCES "public"."time_calendar_calendars"("id") ON DELETE CASCADE;
+
+
+--
+-- Name: time_calendar_range_requests time_calendar_range_requests_calendar_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_calendar_range_requests"
+    ADD CONSTRAINT "time_calendar_range_requests_calendar_id_fkey" FOREIGN KEY ("calendar_id") REFERENCES "public"."time_calendar_calendars"("id") ON DELETE CASCADE;
 
 
 --
