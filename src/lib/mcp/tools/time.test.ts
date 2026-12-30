@@ -104,7 +104,7 @@ describe("time_list_plans", () => {
       total: 1,
       offset: 0,
     });
-    expect(result.structuredContent?.items).toEqual([
+    expect(result.structuredContent).toHaveProperty("items", [
       { ...projected, identifier: busyId, uuid: busyId },
     ]);
     expect(result.content[0]).toMatchObject({ text: expect.not.stringContaining("revision") });

@@ -44,12 +44,12 @@ describe("POST /api/time/calendar/webhook", () => {
   });
 
   it.each([
-    { "X-Goog-Channel-Token": "a".repeat(64) },
-    { "X-Goog-Resource-State": "sync" },
-    { "X-Goog-Message-Number": "-1" },
-    { "Content-Length": "1048576" },
-  ])("ignores invalid and initial deliveries", async (headers) => {
-    const response = await POST(await notification(headers));
+    ["X-Goog-Channel-Token", "a".repeat(64)],
+    ["X-Goog-Resource-State", "sync"],
+    ["X-Goog-Message-Number", "-1"],
+    ["Content-Length", "1048576"],
+  ])("ignores invalid and initial deliveries with %s", async (name, value) => {
+    const response = await POST(await notification({ [name]: value }));
     expect(response.status).toBe(204);
     expect(rpc).not.toHaveBeenCalled();
   });
