@@ -137,3 +137,126 @@ describe("Time owner fixture", () => {
     expect(deps.env.E2E_TIME_OWNER_EMAIL).toBe("");
   });
 });
+
+describe("Time owner fixture failure boundaries", () => {
+  it.each(["", "bad/project", "project;other"])(
+    "rejects an invalid local project id %j",
+    async (projectId) => {
+      const deps = fixture();
+      await expect(seedTimeOwner(stack, projectId, deps)).rejects.toThrow(/local E2E stack/);
+      expect(deps.connect).not.toHaveBeenCalled();
+      expect(deps.spawn).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    "https://127.0.0.1:54321",
+    "http://user@127.0.0.1:54321",
+    "http://:password@127.0.0.1:54321",
+    "http://example.test:54321",
+    "not a URL",
+    "",
+  ])("rejects unsafe API and browser URLs %j before connecting", async (url) => {
+    for (const target of ["api", "browser"]) {
+      const deps = fixture();
+      const vars = target === "api" ? { ...stack, API_URL: url } : stack;
+      deps.env.NEXT_PUBLIC_SUPABASE_URL = vars.API_URL;
+      if (target === "browser") deps.env.E2E_BASE_URL = url;
+      await expect(seedTimeOwner(vars, "orbit", deps)).rejects.toThrow(/local E2E stack/);
+      expect(deps.connect).not.toHaveBeenCalled();
+      expect(deps.spawn).not.toHaveBeenCalled();
+    }
+  });
+
+  it("accepts localhost with matching local credentials", async () => {
+    const deps = fixture();
+    const vars = { ...stack, API_URL: "http://localhost:54321" };
+    deps.env.NEXT_PUBLIC_SUPABASE_URL = vars.API_URL;
+    deps.env.E2E_BASE_URL = "http://localhost:3100";
+    await seedTimeOwner(vars, "orbit", deps);
+    expect(deps.env.E2E_TIME_OWNER_EMAIL).toBe(EMAIL);
+    expect(deps.spawn).toHaveBeenCalledOnce();
+  });
+
+  it.each(["ANON_KEY", "SERVICE_ROLE_KEY"] as const)(
+    "rejects an absent %s even when aliases agree",
+    async (key) => {
+      const deps = fixture();
+      const vars = { ...stack, [key]: "" };
+      deps.env.NEXT_PUBLIC_SUPABASE_ANON_KEY = vars.ANON_KEY;
+      deps.env.SUPABASE_SERVICE_ROLE_KEY = vars.SERVICE_ROLE_KEY;
+      await expect(seedTimeOwner(vars, "orbit", deps)).rejects.toThrow(/local E2E stack/);
+      expect(deps.connect).not.toHaveBeenCalled();
+    },
+  );
+
+  it("rejects a mismatched anonymous alias before connecting", async () => {
+    const deps = fixture();
+    deps.env.NEXT_PUBLIC_SUPABASE_ANON_KEY = "different-local-key";
+    await expect(seedTimeOwner(stack, "orbit", deps)).rejects.toThrow(/local E2E stack/);
+    expect(deps.connect).not.toHaveBeenCalled();
+  });
+
+  it("accepts the second documented duplicate-account response", async () => {
+    const deps = fixture();
+    deps.createUser.mockResolvedValue({ error: { code: "user_already_exists" } });
+    await seedTimeOwner(stack, "orbit", deps);
+    expect(deps.env.E2E_TIME_OWNER_EMAIL).toBe(EMAIL);
+    expect(deps.verifyOtp).toHaveBeenCalledOnce();
+    expect(deps.spawn).toHaveBeenCalledOnce();
+  });
+
+  it("stops after an unexpected Auth creation failure", async () => {
+    const deps = fixture();
+    deps.createUser.mockResolvedValue({ error: { code: "unexpected", message: "private detail" } });
+    await expect(seedTimeOwner(stack, "orbit", deps)).rejects.toThrow(
+      /^Could not create the synthetic Time owner in local Auth$/,
+    );
+    expect(deps.generateLink).not.toHaveBeenCalled();
+    expect(deps.spawn).not.toHaveBeenCalled();
+    expect(deps.env.E2E_TIME_OWNER_EMAIL).toBe("");
+  });
+
+  it.each([
+    { error: { message: "private detail" }, data: { properties: { hashed_token: "token" } } },
+    { error: null, data: {} },
+    { error: null, data: { properties: {} } },
+    { error: null, data: { properties: { hashed_token: "" } } },
+  ])("stops before OTP verification for an unusable sign-in link %j", async (result) => {
+    const deps = fixture();
+    deps.generateLink.mockResolvedValue(result);
+    await expect(seedTimeOwner(stack, "orbit", deps)).rejects.toThrow(
+      /^Could not create the synthetic Time owner's local sign-in link$/,
+    );
+    expect(deps.verifyOtp).not.toHaveBeenCalled();
+    expect(deps.spawn).not.toHaveBeenCalled();
+    expect(deps.env.E2E_TIME_OWNER_EMAIL).toBe("");
+  });
+
+  it.each([
+    {
+      error: { message: "private detail" },
+      data: { user: { id: OWNER_ID, email: EMAIL }, session: {} },
+    },
+    { error: null, data: { user: { id: OWNER_ID, email: EMAIL }, session: null } },
+    { error: null, data: { user: null, session: {} } },
+    { error: null, data: { user: { id: OWNER_ID, email: "different@example.test" }, session: {} } },
+    { error: null, data: { user: { id: "not-a-uuid", email: EMAIL }, session: {} } },
+  ])("does not run SQL after an invalid sign-in result %j", async (result) => {
+    const deps = fixture();
+    deps.verifyOtp.mockResolvedValue(result);
+    await expect(seedTimeOwner(stack, "orbit", deps)).rejects.toThrow(
+      /^Could not sign in as the synthetic Time owner in local Auth$/,
+    );
+    expect(deps.spawn).not.toHaveBeenCalled();
+    expect(deps.env.E2E_TIME_OWNER_EMAIL).toBe("");
+  });
+});
+
+it("accepts the reserved owner address when it is already configured", async () => {
+  const deps = fixture();
+  deps.env.E2E_TIME_OWNER_EMAIL = EMAIL;
+  await seedTimeOwner(stack, "orbit", deps);
+  expect(deps.env.E2E_TIME_OWNER_EMAIL).toBe(EMAIL);
+  expect(deps.spawn).toHaveBeenCalledOnce();
+});
