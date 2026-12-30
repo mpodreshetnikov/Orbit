@@ -78,6 +78,8 @@ describe("Work timer", () => {
     await user.click(within(dialog).getByRole("radio", { name: "Morning review" }));
     await user.click(within(dialog).getByText("Start earlier"));
     await user.type(within(dialog).getByLabelText("Minutes ago"), "12");
+    expect(within(dialog).getByRole("radio", { name: "Morning review" })).toBeChecked();
+    expect(within(dialog).getByLabelText("Minutes ago")).toHaveValue(12);
     await user.click(within(dialog).getByRole("button", { name: "Start timer" }));
     expect(mock.command).toHaveBeenLastCalledWith({
       revision: 0,

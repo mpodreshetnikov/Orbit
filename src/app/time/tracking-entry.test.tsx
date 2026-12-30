@@ -75,6 +75,11 @@ describe("Manual time entry", () => {
     await user.clear(dialog.getByLabelText("Start"));
     await user.type(dialog.getByLabelText("Start"), "2230");
     await user.clear(dialog.getByLabelText("Duration"));
+    await user.type(dialog.getByLabelText("Duration"), "25h");
+    await user.click(dialog.getByRole("button", { name: "Save" }));
+    expect(dialog.getByText(/Enter a valid start and a duration/)).toBeVisible();
+    expect(mock.mutate).not.toHaveBeenCalled();
+    await user.clear(dialog.getByLabelText("Duration"));
     await user.type(dialog.getByLabelText("Duration"), "2h");
     await user.click(dialog.getByRole("button", { name: "Save" }));
     expect(mock.mutate).toHaveBeenLastCalledWith({
