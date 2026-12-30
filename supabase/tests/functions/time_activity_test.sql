@@ -28,8 +28,11 @@ INSERT INTO public.time_event_types
   (code, entity_type, owner_section, category, i18n_key, template_ru, template_en, quiet_in_grace, aliases)
 VALUES
   ('task.fixture_created','task','S3','create','testCreate','Создано','Created',false,'{}'),
-  ('task.fixture_updated','task','S3','update','testUpdate','Изменено','Changed',true,'{}'),
-  ('plan.trashed','plan','S4','trash','testTrash','В корзине','Trashed',false,'{plan.deleted}');
+  ('task.fixture_updated','task','S3','update','testUpdate','Изменено','Changed',true,'{}');
+
+-- The planner migration now registers plan.trashed and its plan.deleted alias.
+SELECT ok((SELECT 'plan.deleted' = ANY(aliases) FROM public.time_event_types WHERE code = 'plan.trashed'),
+  'the planner registers its compatibility alias');
 
 CREATE FUNCTION pg_temp.aid(label text) RETURNS uuid LANGUAGE sql IMMUTABLE AS $$
   SELECT md5('activity-' || label)::uuid
@@ -122,7 +125,8 @@ SELECT throws_ok($$UPDATE time_activity SET context='{}', changes='[]', redacted
   WHERE entity_id=pg_temp.aid('task')$$, '42501', NULL, 'even a redaction-shaped update is forbidden');
 SELECT throws_ok($$DELETE FROM time_activity WHERE entity_id=pg_temp.aid('task')$$,
   '42501', NULL, 'history cannot be deleted');
-SELECT throws_ok('TRUNCATE time_activity, time_activity_outbox',
+-- Include all referencing tables so PostgreSQL exercises the journal guard itself.
+SELECT throws_ok('TRUNCATE time_activity, time_activity_outbox, time_plans',
   '42501', NULL, 'truncating the journal is forbidden');
 SELECT throws_ok($$SELECT time_append_activity(pg_temp.aid('ws'),pg_temp.aid('team'),'task.purged',
   pg_temp.aid('task'),p_context:='{"title":{"description":"Private"}}')$$,

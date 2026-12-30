@@ -209,6 +209,7 @@
     "supabase/db/functions/time_project_strategy.sql": [
       "supabase/tests/functions/time_project_strategy_test.sql"
     ],
+    "supabase/db/functions/time_plans.sql": ["supabase/tests/functions/time_plans_test.sql"],
     "supabase/db/functions/time_goal_periods.sql": [
       "supabase/tests/functions/time_goal_periods_test.sql"
     ],
@@ -385,6 +386,7 @@
     "supabase/db/policies/time_project_strategy.sql": [
       "supabase/tests/functions/time_project_strategy_test.sql"
     ],
+    "supabase/db/policies/time_plans.sql": ["supabase/tests/functions/time_plans_test.sql"],
     "supabase/db/policies/time_goal_periods.sql": [
       "supabase/tests/functions/time_goal_periods_test.sql"
     ],

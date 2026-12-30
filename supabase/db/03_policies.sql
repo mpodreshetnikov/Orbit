@@ -240,6 +240,7 @@ BEGIN;
 \i policies/time_task_fields.sql
 \i policies/time_task_links.sql
 \i policies/time_goal_periods.sql
+\i policies/time_plans.sql
 COMMIT;
 
 -- ============================================================================

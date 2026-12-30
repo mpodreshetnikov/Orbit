@@ -65,6 +65,72 @@ CREATE TABLE "public"."med_regimens" (
 
 
 --
+-- Name: time_plans; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE "public"."time_plans" (
+    "id" "uuid" DEFAULT "gen_random_uuid"() NOT NULL,
+    "workspace_id" "uuid" NOT NULL,
+    "team_id" "uuid" NOT NULL,
+    "member_id" "uuid" NOT NULL,
+    "task_id" "uuid",
+    "kind" "text" NOT NULL,
+    "title" "text",
+    "plan_date" "date" NOT NULL,
+    "time_zone" "text" NOT NULL,
+    "time_mode" "text" NOT NULL,
+    "starts_at" timestamp with time zone,
+    "duration_minutes" integer,
+    "estimate_minutes" integer,
+    "priority_override" smallint,
+    "location" "text",
+    "notes" "text",
+    "completed_at" timestamp with time zone,
+    "canceled_at" timestamp with time zone,
+    "closed_by_event_id" "uuid",
+    "source" "text" DEFAULT 'native'::"text" NOT NULL,
+    "is_read_only" boolean DEFAULT false NOT NULL,
+    "visibility" "text" DEFAULT 'full'::"text" NOT NULL,
+    "span_days" smallint DEFAULT 1 NOT NULL,
+    "sort_order" numeric NOT NULL,
+    "deleted_at" timestamp with time zone,
+    "revision" integer DEFAULT 1 NOT NULL,
+    "created_at" timestamp with time zone DEFAULT "now"() NOT NULL,
+    "updated_at" timestamp with time zone DEFAULT "now"() NOT NULL,
+    "created_by" "uuid",
+    "updated_by" "uuid",
+    CONSTRAINT "time_plans_check" CHECK (
+CASE "kind"
+    WHEN 'task'::"text" THEN ("task_id" IS NOT NULL)
+    ELSE (("task_id" IS NULL) AND ("title" IS NOT NULL))
+END),
+    CONSTRAINT "time_plans_check1" CHECK (
+CASE "time_mode"
+    WHEN 'timed'::"text" THEN (("starts_at" IS NOT NULL) AND ("duration_minutes" IS NOT NULL))
+    ELSE (("starts_at" IS NULL) AND ("duration_minutes" IS NULL))
+END),
+    CONSTRAINT "time_plans_check2" CHECK ((("time_mode" = 'date_only'::"text") OR ("estimate_minutes" IS NULL))),
+    CONSTRAINT "time_plans_check3" CHECK ((("completed_at" IS NULL) OR ("canceled_at" IS NULL))),
+    CONSTRAINT "time_plans_check4" CHECK ((("closed_by_event_id" IS NULL) OR (("completed_at" IS NOT NULL) OR ("canceled_at" IS NOT NULL)))),
+    CONSTRAINT "time_plans_duration_minutes_check" CHECK ((("duration_minutes" >= 1) AND ("duration_minutes" <= 1440))),
+    CONSTRAINT "time_plans_estimate_minutes_check" CHECK ((("estimate_minutes" >= 1) AND ("estimate_minutes" <= 14400))),
+    CONSTRAINT "time_plans_is_read_only_check" CHECK ((NOT "is_read_only")),
+    CONSTRAINT "time_plans_kind_check" CHECK (("kind" = ANY (ARRAY['task'::"text", 'meeting'::"text"]))),
+    CONSTRAINT "time_plans_location_check" CHECK (("char_length"("location") <= 2000)),
+    CONSTRAINT "time_plans_notes_check" CHECK (("char_length"("notes") <= 10000)),
+    CONSTRAINT "time_plans_plan_date_check" CHECK ("isfinite"("plan_date")),
+    CONSTRAINT "time_plans_priority_override_check" CHECK ((("priority_override" >= 1) AND ("priority_override" <= 4))),
+    CONSTRAINT "time_plans_revision_check" CHECK (("revision" > 0)),
+    CONSTRAINT "time_plans_source_check" CHECK (("source" = 'native'::"text")),
+    CONSTRAINT "time_plans_span_days_check" CHECK (("span_days" = 1)),
+    CONSTRAINT "time_plans_starts_at_check" CHECK ("isfinite"("starts_at")),
+    CONSTRAINT "time_plans_time_mode_check" CHECK (("time_mode" = ANY (ARRAY['timed'::"text", 'date_only'::"text", 'all_day'::"text"]))),
+    CONSTRAINT "time_plans_title_check" CHECK ((("title" ~ '[^[:space:]]'::"text") AND ("char_length"("title") <= 500))),
+    CONSTRAINT "time_plans_visibility_check" CHECK (("visibility" = 'full'::"text"))
+);
+
+
+--
 -- Name: time_tasks; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -218,6 +284,35 @@ CREATE TABLE "public"."time_labels" (
     CONSTRAINT "time_labels_color_check" CHECK (("color" ~ '^#[0-9A-Fa-f]{6}$'::"text")),
     CONSTRAINT "time_labels_name_check" CHECK ((("name" ~ '[^[:space:]]'::"text") AND ("char_length"("name") <= 200))),
     CONSTRAINT "time_labels_revision_check" CHECK (("revision" > 0))
+);
+
+
+--
+-- Name: time_planner_preferences; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE "public"."time_planner_preferences" (
+    "member_id" "uuid" NOT NULL,
+    "workspace_id" "uuid" NOT NULL,
+    "goal_minutes" integer DEFAULT 240 NOT NULL,
+    "work_weekdays" smallint[] DEFAULT '{1,2,3,4,5}'::smallint[] NOT NULL,
+    "planner_sort" "text" DEFAULT 'manual'::"text" NOT NULL,
+    "planner_agenda" "text" DEFAULT 'week_grid'::"text" NOT NULL,
+    "default_slot_minutes" integer DEFAULT 30 NOT NULL,
+    "goals_grouping" "text" DEFAULT 'project'::"text" NOT NULL,
+    "today_goals_collapsed" boolean DEFAULT false NOT NULL,
+    "revision" integer DEFAULT 1 NOT NULL,
+    "created_at" timestamp with time zone DEFAULT "now"() NOT NULL,
+    "updated_at" timestamp with time zone DEFAULT "now"() NOT NULL,
+    "created_by" "uuid" NOT NULL,
+    "updated_by" "uuid" NOT NULL,
+    CONSTRAINT "time_planner_preferences_default_slot_minutes_check" CHECK ((("default_slot_minutes" >= 1) AND ("default_slot_minutes" <= 1440))),
+    CONSTRAINT "time_planner_preferences_goal_minutes_check" CHECK ((("goal_minutes" >= 60) AND ("goal_minutes" <= 960))),
+    CONSTRAINT "time_planner_preferences_goals_grouping_check" CHECK (("goals_grouping" = ANY (ARRAY['project'::"text", 'manual'::"text"]))),
+    CONSTRAINT "time_planner_preferences_planner_agenda_check" CHECK (("planner_agenda" = ANY (ARRAY['week_grid'::"text", 'by_day'::"text"]))),
+    CONSTRAINT "time_planner_preferences_planner_sort_check" CHECK (("planner_sort" = ANY (ARRAY['manual'::"text", 'project'::"text", 'priority'::"text", 'time'::"text"]))),
+    CONSTRAINT "time_planner_preferences_revision_check" CHECK (("revision" > 0)),
+    CONSTRAINT "time_planner_preferences_work_weekdays_check" CHECK (((COALESCE("array_ndims"("work_weekdays"), 1) = 1) AND ("cardinality"("work_weekdays") <= 7) AND ("work_weekdays" <@ '{1,2,3,4,5,6,7}'::smallint[]) AND ("array_position"("work_weekdays", NULL::smallint) IS NULL)))
 );
 
 
@@ -1397,6 +1492,19 @@ END),
     CONSTRAINT "time_members_origin_check" CHECK (("origin" = ANY (ARRAY['manual'::"text", 'invitation'::"text", 'agent'::"text", 'migration'::"text"]))),
     CONSTRAINT "time_members_role_check" CHECK (("role" = ANY (ARRAY['owner'::"text", 'admin'::"text", 'member'::"text", 'guest'::"text", 'agent'::"text"]))),
     CONSTRAINT "time_members_status_check" CHECK (("status" = ANY (ARRAY['active'::"text", 'deactivated'::"text"])))
+);
+
+
+--
+-- Name: time_plan_create_requests; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE "public"."time_plan_create_requests" (
+    "workspace_id" "uuid" NOT NULL,
+    "actor_member_id" "uuid" NOT NULL,
+    "request_id" "uuid" NOT NULL,
+    "plan_id" "uuid" NOT NULL,
+    "payload_digest" "bytea" NOT NULL
 );
 
 
@@ -2648,6 +2756,38 @@ ALTER TABLE ONLY "public"."time_members"
 
 ALTER TABLE ONLY "public"."time_members"
     ADD CONSTRAINT "time_members_workspace_id_person_id_key" UNIQUE ("workspace_id", "person_id");
+
+
+--
+-- Name: time_plan_create_requests time_plan_create_requests_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_plan_create_requests"
+    ADD CONSTRAINT "time_plan_create_requests_pkey" PRIMARY KEY ("workspace_id", "actor_member_id", "request_id");
+
+
+--
+-- Name: time_planner_preferences time_planner_preferences_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_planner_preferences"
+    ADD CONSTRAINT "time_planner_preferences_pkey" PRIMARY KEY ("member_id");
+
+
+--
+-- Name: time_plans time_plans_member_id_plan_date_sort_order_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_plans"
+    ADD CONSTRAINT "time_plans_member_id_plan_date_sort_order_key" UNIQUE ("member_id", "plan_date", "sort_order") DEFERRABLE;
+
+
+--
+-- Name: time_plans time_plans_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_plans"
+    ADD CONSTRAINT "time_plans_pkey" PRIMARY KEY ("id");
 
 
 --
@@ -4094,6 +4234,13 @@ CREATE UNIQUE INDEX "time_one_family" ON "public"."time_workspaces" USING "btree
 
 
 --
+-- Name: time_plans_by_task; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX "time_plans_by_task" ON "public"."time_plans" USING "btree" ("task_id") WHERE ("task_id" IS NOT NULL);
+
+
+--
 -- Name: time_project_teams_by_team; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -4348,6 +4495,12 @@ CREATE INDEX "time_workspace_feed" ON "public"."time_activity" USING "btree" ("w
 -- Name: time_members time_member_revision; Type: TRIGGER; Schema: public; Owner: -
 --
 --
+-- Name: time_plans time_plan_prepare; Type: TRIGGER; Schema: public; Owner: -
+--
+--
+-- Name: time_plans time_plan_publish_change; Type: TRIGGER; Schema: public; Owner: -
+--
+--
 -- Name: time_activity time_prepare_activity; Type: TRIGGER; Schema: public; Owner: -
 --
 --
@@ -4409,6 +4562,9 @@ CREATE INDEX "time_workspace_feed" ON "public"."time_activity" USING "btree" ("w
 --
 --
 -- Name: time_tasks time_task_restore_completion_dates; Type: TRIGGER; Schema: public; Owner: -
+--
+--
+-- Name: time_tasks time_task_sync_plans; Type: TRIGGER; Schema: public; Owner: -
 --
 --
 -- Name: time_tasks time_task_tree_insert; Type: TRIGGER; Schema: public; Owner: -
@@ -5556,6 +5712,86 @@ ALTER TABLE ONLY "public"."time_members"
 
 ALTER TABLE ONLY "public"."time_members"
     ADD CONSTRAINT "time_members_workspace_id_updated_by_fkey" FOREIGN KEY ("workspace_id", "updated_by") REFERENCES "public"."time_members"("workspace_id", "id");
+
+
+--
+-- Name: time_plan_create_requests time_plan_create_requests_workspace_id_actor_member_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_plan_create_requests"
+    ADD CONSTRAINT "time_plan_create_requests_workspace_id_actor_member_id_fkey" FOREIGN KEY ("workspace_id", "actor_member_id") REFERENCES "public"."time_members"("workspace_id", "id");
+
+
+--
+-- Name: time_planner_preferences time_planner_preferences_workspace_id_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_planner_preferences"
+    ADD CONSTRAINT "time_planner_preferences_workspace_id_created_by_fkey" FOREIGN KEY ("workspace_id", "created_by") REFERENCES "public"."time_members"("workspace_id", "id");
+
+
+--
+-- Name: time_planner_preferences time_planner_preferences_workspace_id_member_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_planner_preferences"
+    ADD CONSTRAINT "time_planner_preferences_workspace_id_member_id_fkey" FOREIGN KEY ("workspace_id", "member_id") REFERENCES "public"."time_members"("workspace_id", "id");
+
+
+--
+-- Name: time_planner_preferences time_planner_preferences_workspace_id_updated_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_planner_preferences"
+    ADD CONSTRAINT "time_planner_preferences_workspace_id_updated_by_fkey" FOREIGN KEY ("workspace_id", "updated_by") REFERENCES "public"."time_members"("workspace_id", "id");
+
+
+--
+-- Name: time_plans time_plans_workspace_id_closed_by_event_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_plans"
+    ADD CONSTRAINT "time_plans_workspace_id_closed_by_event_id_fkey" FOREIGN KEY ("workspace_id", "closed_by_event_id") REFERENCES "public"."time_activity"("workspace_id", "id");
+
+
+--
+-- Name: time_plans time_plans_workspace_id_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_plans"
+    ADD CONSTRAINT "time_plans_workspace_id_created_by_fkey" FOREIGN KEY ("workspace_id", "created_by") REFERENCES "public"."time_members"("workspace_id", "id");
+
+
+--
+-- Name: time_plans time_plans_workspace_id_member_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_plans"
+    ADD CONSTRAINT "time_plans_workspace_id_member_id_fkey" FOREIGN KEY ("workspace_id", "member_id") REFERENCES "public"."time_members"("workspace_id", "id");
+
+
+--
+-- Name: time_plans time_plans_workspace_id_task_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_plans"
+    ADD CONSTRAINT "time_plans_workspace_id_task_id_fkey" FOREIGN KEY ("workspace_id", "task_id") REFERENCES "public"."time_tasks"("workspace_id", "id") ON DELETE CASCADE;
+
+
+--
+-- Name: time_plans time_plans_workspace_id_team_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_plans"
+    ADD CONSTRAINT "time_plans_workspace_id_team_id_fkey" FOREIGN KEY ("workspace_id", "team_id") REFERENCES "public"."time_teams"("workspace_id", "id");
+
+
+--
+-- Name: time_plans time_plans_workspace_id_updated_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_plans"
+    ADD CONSTRAINT "time_plans_workspace_id_updated_by_fkey" FOREIGN KEY ("workspace_id", "updated_by") REFERENCES "public"."time_members"("workspace_id", "id");
 
 
 --
