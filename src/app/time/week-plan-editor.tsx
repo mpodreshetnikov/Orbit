@@ -1,0 +1,508 @@
+"use client";
+
+import React, { useRef, useState, type FormEvent, type ReactNode } from "react";
+import { useTranslations } from "next-intl";
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
+import { useTimeCatalog } from "@/hooks/use-time-catalog";
+import {
+  plannerDefaults,
+  TimePlanError,
+  useTimePlannerPreferences,
+  useTimePlanMutation,
+  type PlanMode,
+  type PlannerPreferences,
+  type TimePlan,
+  type TimePlanAction,
+} from "@/hooks/use-time-plans";
+import { useTimeTasks } from "@/hooks/use-time-tasks";
+import type { TimeWorkspace } from "@/hooks/use-time-workspace";
+import { localDateTimeUtc } from "@/lib/mcp/local-day";
+import { localDay } from "./task-views";
+import { planClock, planWeekday, shiftPlanDate } from "./week-plan-model";
+
+export const plannerSelectClass =
+  "h-10 w-full min-w-0 rounded-md border bg-background px-2 font-normal";
+
+export type PlanEditorTarget = {
+  date: string;
+  memberId?: string;
+  taskId?: string;
+  plan?: TimePlan;
+  startTime?: string;
+  intent?: "edit" | "move";
+};
+
+type EditorProps = {
+  data: TimeWorkspace;
+  target: PlanEditorTarget;
+  onClose: () => void;
+  onSaved?: (date: string) => void;
+};
+
+export function WeekPlanEditor(props: EditorProps) {
+  const { data, target, onClose } = props;
+  const t = useTranslations("time.planner");
+  const common = useTranslations("common");
+  const tasks = useTimeTasks(data.workspace.id);
+  const catalog = useTimeCatalog(data.workspace.id);
+  const preferences = useTimePlannerPreferences(data.workspace.id, data.me.id);
+  const name = target.intent === "move" ? "move" : target.plan ? "edit" : "add";
+  const pending = tasks.isPending || catalog.isPending || preferences.isPending;
+  const failed = tasks.isError || catalog.isError || preferences.isError;
+  return (
+    <Dialog open onOpenChange={(open) => !open && onClose()}>
+      <DialogContent className="max-h-[90dvh] w-full overflow-y-auto motion-reduce:animate-none max-sm:bottom-0 max-sm:top-auto max-sm:translate-y-0 max-sm:rounded-t-2xl sm:w-[calc(100%-2rem)]">
+        <DialogHeader>
+          <DialogTitle>{t(name)}</DialogTitle>
+          <DialogDescription>{t("editorHint")}</DialogDescription>
+        </DialogHeader>
+        {pending && <p role="status">{common("loading")}</p>}
+        {failed && (
+          <div className="flex items-center justify-between gap-3">
+            <p role="alert" className="text-sm text-destructive">
+              {t("loadError")}
+            </p>
+            <Button
+              variant="outline"
+              onClick={() =>
+                void Promise.all([tasks.refetch(), catalog.refetch(), preferences.refetch()])
+              }
+            >
+              {common("retry")}
+            </Button>
+          </div>
+        )}
+        {tasks.data && catalog.data && !pending && !failed && (
+          <PlanForm
+            {...props}
+            tasks={tasks.data}
+            catalog={catalog.data}
+            preferences={preferences.data ?? plannerDefaults}
+          />
+        )}
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function Field({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <label className="grid min-w-0 gap-1.5 text-sm font-medium">
+      {label}
+      {children}
+    </label>
+  );
+}
+
+type FormProps = EditorProps & {
+  tasks: NonNullable<ReturnType<typeof useTimeTasks>["data"]>;
+  catalog: NonNullable<ReturnType<typeof useTimeCatalog>["data"]>;
+  preferences: PlannerPreferences;
+};
+
+function PlanForm({ data, target, onClose, onSaved, tasks, catalog, preferences }: FormProps) {
+  const t = useTranslations("time.planner");
+  const common = useTranslations("common");
+  const taskText = useTranslations("time.task");
+  const mutation = useTimePlanMutation(data.workspace.id);
+  const { plan } = target;
+  const moving = target.intent === "move" && Boolean(plan);
+  const memberId = target.memberId ?? plan?.member_id ?? data.me.id;
+  const zone = plan?.time_zone ?? data.settings.time_zone ?? data.workspace.time_zone;
+  const today = localDay(new Date(), zone);
+  const allowedTeams = new Set(
+    data.links.filter((link) => link.member_id === data.me.id).map((link) => link.team_id),
+  );
+  const teams = data.teams.filter((team) => allowedTeams.has(team.id) && !team.archived_at);
+  const [source, setSource] = useState<"existing" | "new" | "meeting">(
+    plan?.kind === "meeting" ? "meeting" : "existing",
+  );
+  const [taskId, setTaskId] = useState(target.taskId ?? plan?.task_id ?? "");
+  const [teamId, setTeamId] = useState(
+    teams.find((team) => team.id === data.settings.default_team_id)?.id ?? teams[0]?.id ?? "",
+  );
+  const [projectId, setProjectId] = useState("");
+  const [search, setSearch] = useState("");
+  const [date, setDate] = useState(target.date);
+  const [mode, setMode] = useState<PlanMode>(
+    (plan?.time_mode as PlanMode | undefined) ?? (target.startTime ? "timed" : "date_only"),
+  );
+  const [startTime, setStartTime] = useState(
+    target.startTime ?? (plan?.starts_at ? planClock(plan.starts_at, zone) : "09:00"),
+  );
+  const [duration, setDuration] = useState(plan?.duration_minutes?.toString());
+  const [estimate, setEstimate] = useState(
+    plan ? (plan.estimate_minutes?.toString() ?? "") : undefined,
+  );
+  const [title, setTitle] = useState(plan?.title ?? "");
+  const [location, setLocation] = useState(plan?.location ?? "");
+  const [notes, setNotes] = useState(plan?.notes ?? "");
+  const [priority, setPriority] = useState(plan?.priority_override?.toString() ?? "");
+  const [confirm, setConfirm] = useState(false);
+  const [error, setError] = useState<"saveError" | "stale" | "invalidTime">();
+  const request = useRef<{ payload: string; id: string }>(null);
+
+  const selected = tasks.tasks.find((task) => task.id === taskId);
+  const taskEstimate =
+    source === "existing" &&
+    tasks.teams.some((team) => team.id === selected?.team_id && team.estimate_unit === "minutes")
+      ? selected?.estimate
+      : null;
+  const durationValue =
+    duration ??
+    (taskEstimate && taskEstimate <= 1440
+      ? taskEstimate
+      : preferences.default_slot_minutes
+    ).toString();
+  const estimateValue = estimate ?? taskEstimate?.toString() ?? "";
+  const identifiers = new Map(
+    tasks.identifiers
+      .filter((identifier) => identifier.is_current)
+      .map((identifier) => [identifier.task_id, identifier.identifier]),
+  );
+  const searchTerm = search.trim().toLocaleLowerCase();
+  const choices = tasks.tasks.filter(
+    (task) =>
+      task.id === taskId ||
+      (allowedTeams.has(task.team_id) &&
+        !task.archived_at &&
+        !task.completed_at &&
+        !task.canceled_at &&
+        `${identifiers.get(task.id) ?? ""} ${task.title}`.toLocaleLowerCase().includes(searchTerm)),
+  );
+  const dateChanged = !plan || plan.plan_date !== date;
+  const warnings =
+    date && dateChanged
+      ? [
+          date < today && "pastWarning",
+          selected?.due_date && date > selected.due_date && "dueWarning",
+          !preferences.work_weekdays.includes(planWeekday(date)) && "dayOffWarning",
+        ].filter((warning): warning is string => Boolean(warning))
+      : [];
+  const canSave =
+    moving ||
+    Boolean(plan) ||
+    (source === "existing" ? Boolean(selected) : Boolean(teamId && title.trim()));
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!canSave || mutation.isPending) return;
+    if (mode === "timed" && !localDateTimeUtc(`${date}T${startTime}`, zone)) {
+      setError("invalidTime");
+      return;
+    }
+    if (warnings.length && !confirm) {
+      setConfirm(true);
+      setError(undefined);
+      return;
+    }
+
+    const fields = {
+      plan_date: date,
+      time_mode: mode,
+      start_time: mode === "timed" ? startTime : undefined,
+      duration_minutes: mode === "timed" ? Number(durationValue) : null,
+      estimate_minutes: mode === "timed" || !estimateValue ? null : Number(estimateValue),
+      priority_override: priority ? Number(priority) : null,
+      location: location.trim() || null,
+      notes: notes.trim() || null,
+      title: title.trim() || null,
+    };
+    let action: TimePlanAction;
+    if (plan) {
+      action = {
+        type: "apply",
+        plan,
+        change: moving
+          ? { type: "move", plan_date: date, start_time: fields.start_time }
+          : { type: "update", ...fields },
+      };
+    } else {
+      const placement = { ...fields, member_id: memberId };
+      const newFields =
+        source === "existing"
+          ? { ...placement, kind: "task" as const, task_id: taskId }
+          : source === "meeting"
+            ? { ...placement, kind: "meeting" as const, team_id: teamId, title: title.trim() }
+            : {
+                ...placement,
+                kind: "task" as const,
+                team_id: teamId,
+                title: null,
+                new_task: { title: title.trim(), fields: { project_id: projectId || null } },
+              };
+      const payload = JSON.stringify(newFields);
+      if (request.current?.payload !== payload)
+        request.current = { payload, id: crypto.randomUUID() };
+      action = { type: "create", requestId: request.current.id, fields: newFields };
+    }
+    setError(undefined);
+    try {
+      await mutation.mutateAsync(action);
+      onSaved?.(date);
+      onClose();
+    } catch (failure) {
+      setError(
+        failure instanceof TimePlanError && failure.code === "PT409" ? "stale" : "saveError",
+      );
+    }
+  }
+
+  return (
+    <form
+      className="grid gap-3"
+      onSubmit={(event) => void submit(event)}
+      onChange={() => {
+        setConfirm(false);
+        setError(undefined);
+      }}
+    >
+      {!plan && !target.taskId && (
+        <Field label={t("slotType")}>
+          <select
+            className={plannerSelectClass}
+            value={source}
+            onChange={(event) => setSource(event.target.value as typeof source)}
+          >
+            <option value="existing">{t("existingTask")}</option>
+            <option value="new">{t("newTask")}</option>
+            <option value="meeting">{t("meeting")}</option>
+          </select>
+        </Field>
+      )}
+      {!plan && source === "existing" && !target.taskId && (
+        <>
+          <Field label={t("searchTask")}>
+            <Input
+              type="search"
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+            />
+          </Field>
+          <Field label={t("chooseTask")}>
+            <select
+              className={plannerSelectClass}
+              value={taskId}
+              onChange={(event) => {
+                setTaskId(event.target.value);
+                setDuration(undefined);
+                setEstimate(undefined);
+              }}
+              required
+            >
+              <option value="">{t(choices.length ? "chooseTask" : "noTasks")}</option>
+              {choices.map((task) => (
+                <option key={task.id} value={task.id}>
+                  {identifiers.get(task.id)} · {task.title}
+                </option>
+              ))}
+            </select>
+          </Field>
+        </>
+      )}
+      {(target.taskId || plan?.task_id) && selected && (
+        <p className="break-words text-sm text-muted-foreground">
+          {identifiers.get(selected.id)} · {selected.title}
+        </p>
+      )}
+      {!plan && source !== "existing" && (
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Field label={t("team")}>
+            <select
+              className={plannerSelectClass}
+              value={teamId}
+              onChange={(event) => setTeamId(event.target.value)}
+              required
+            >
+              <option value="">{t("chooseTeam")}</option>
+              {teams.map((team) => (
+                <option key={team.id} value={team.id}>
+                  {team.name}
+                </option>
+              ))}
+            </select>
+          </Field>
+          {source === "new" && (
+            <Field label={t("project")}>
+              <select
+                className={plannerSelectClass}
+                value={projectId}
+                onChange={(event) => setProjectId(event.target.value)}
+              >
+                <option value="">{t("noProject")}</option>
+                {catalog.projects
+                  .filter(
+                    (project) =>
+                      !project.deleted_at && !["completed", "canceled"].includes(project.status),
+                  )
+                  .map((project) => (
+                    <option key={project.id} value={project.id}>
+                      {project.name}
+                    </option>
+                  ))}
+              </select>
+            </Field>
+          )}
+        </div>
+      )}
+      {!moving && (
+        <Field label={source === "existing" ? t("ownTitle") : t("slotTitle")}>
+          <Input
+            value={title}
+            onChange={(event) => setTitle(event.target.value)}
+            maxLength={240}
+            required={source !== "existing"}
+          />
+        </Field>
+      )}
+      <div className="grid grid-cols-2 gap-3">
+        <Field label={t("date")}>
+          <Input
+            type="date"
+            value={date}
+            onChange={(event) => setDate(event.target.value)}
+            required
+          />
+        </Field>
+        {!moving && (
+          <Field label={t("timeMode")}>
+            <select
+              className={plannerSelectClass}
+              value={mode}
+              onChange={(event) => setMode(event.target.value as PlanMode)}
+            >
+              <option value="date_only">{t("noTime")}</option>
+              <option value="timed">{t("timed")}</option>
+              <option value="all_day">{t("allDay")}</option>
+            </select>
+          </Field>
+        )}
+        {mode === "timed" && (
+          <Field label={t("startTime")}>
+            <Input
+              type="time"
+              value={startTime}
+              onChange={(event) => setStartTime(event.target.value)}
+              required
+            />
+          </Field>
+        )}
+        {!moving &&
+          (mode === "timed" ? (
+            <Field label={t("duration")}>
+              <Input
+                type="number"
+                min="1"
+                max="1440"
+                value={durationValue}
+                onChange={(event) => setDuration(event.target.value)}
+                required
+              />
+            </Field>
+          ) : (
+            <Field label={t("estimate")}>
+              <Input
+                type="number"
+                min="1"
+                max="14400"
+                value={estimateValue}
+                onChange={(event) => setEstimate(event.target.value)}
+              />
+            </Field>
+          ))}
+      </div>
+      {moving && (
+        <div className="flex flex-wrap gap-2">
+          {(
+            [
+              [today, "today"],
+              [shiftPlanDate(today, 1), "tomorrow"],
+              [shiftPlanDate(plan!.plan_date, 7), "nextWeek"],
+            ] as const
+          ).map(([destination, label]) => (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              key={label}
+              onClick={() => {
+                setDate(destination);
+                setConfirm(false);
+                setError(undefined);
+              }}
+            >
+              {t(label)}
+            </Button>
+          ))}
+        </div>
+      )}
+      {!moving && (
+        <details open={source === "meeting" || undefined} className="rounded-lg border p-3">
+          <summary className="cursor-pointer text-sm font-medium">{t("details")}</summary>
+          <div className="mt-3 grid gap-3">
+            <Field label={t("location")}>
+              <Input
+                value={location}
+                onChange={(event) => setLocation(event.target.value)}
+                maxLength={2000}
+              />
+            </Field>
+            <Field label={t("notes")}>
+              <Textarea
+                value={notes}
+                onChange={(event) => setNotes(event.target.value)}
+                maxLength={8000}
+              />
+            </Field>
+            <Field label={t("priority")}>
+              <select
+                className={plannerSelectClass}
+                value={priority}
+                onChange={(event) => setPriority(event.target.value)}
+              >
+                <option value="">{t("defaultPriority")}</option>
+                {[1, 2, 3, 4].map((value) => (
+                  <option value={value} key={value}>
+                    {taskText(`priorities.p${value}`)}
+                  </option>
+                ))}
+              </select>
+            </Field>
+          </div>
+        </details>
+      )}
+      {!!warnings.length && (
+        <ul
+          aria-live="polite"
+          className="grid gap-1 rounded-lg border border-amber-500/60 bg-amber-50 p-3 text-sm text-amber-950 dark:bg-amber-950/40 dark:text-amber-100"
+        >
+          {warnings.map((warning) => (
+            <li key={warning}>{t(warning)}</li>
+          ))}
+        </ul>
+      )}
+      {error && (
+        <p role="alert" className="text-sm text-destructive">
+          {t(error)}
+        </p>
+      )}
+      <div className="flex justify-end gap-2">
+        <Button type="button" variant="outline" onClick={onClose}>
+          {common("cancel")}
+        </Button>
+        <Button type="submit" disabled={!canSave || mutation.isPending}>
+          {confirm ? t("saveAnyway") : t(moving ? "move" : "save")}
+        </Button>
+      </div>
+    </form>
+  );
+}

@@ -1,0 +1,157 @@
+import type { TimeCatalogData } from "@/hooks/use-time-catalog";
+import type { PlannerSort, TimePlan } from "@/hooks/use-time-plans";
+import type { TimeTask, TimeTasksData } from "@/hooks/use-time-tasks";
+import type { TimeWorkspace } from "@/hooks/use-time-workspace";
+import { localDay, taskIdentifier } from "./task-views";
+
+export function shiftPlanDate(date: string, days: number) {
+  const day = new Date(`${date}T00:00:00Z`);
+  day.setUTCDate(day.getUTCDate() + days);
+  return day.toISOString().slice(0, 10);
+}
+
+export function planWeekday(date: string) {
+  return new Date(`${date}T00:00:00Z`).getUTCDay() || 7;
+}
+
+export function weekDates(date: string) {
+  const monday = shiftPlanDate(date, 1 - planWeekday(date));
+  return Array.from({ length: 7 }, (_, index) => shiftPlanDate(monday, index));
+}
+
+export function planClock(instant: string | number, timeZone: string) {
+  return new Intl.DateTimeFormat("en-GB", {
+    timeZone,
+    hourCycle: "h23",
+    hour: "2-digit",
+    minute: "2-digit",
+  }).format(new Date(instant));
+}
+
+export function planMinute(clock: string) {
+  const [hours, minutes] = clock.split(":").map(Number);
+  return hours * 60 + minutes;
+}
+
+export function effortMinutes(plan: TimePlan) {
+  if (plan.time_mode === "timed") return plan.duration_minutes ?? 0;
+  return plan.time_mode === "date_only" ? (plan.estimate_minutes ?? 0) : 0;
+}
+
+export function planTotals(plans: TimePlan[]) {
+  return plans.reduce(
+    (total, plan) => {
+      if (plan.canceled_at) return total;
+      total.total++;
+      total.done += Number(Boolean(plan.completed_at));
+      total.minutes += effortMinutes(plan);
+      if (!plan.duration_minutes && !plan.estimate_minutes) total.unestimated++;
+      return total;
+    },
+    { minutes: 0, unestimated: 0, done: 0, total: 0 },
+  );
+}
+
+type Positioned = {
+  id: string;
+  start: number;
+  end: number;
+  continues: boolean;
+  lane: number;
+  lanes: number;
+};
+
+export function packTimedSlots(plans: TimePlan[], timeZone?: string) {
+  const positioned = plans.flatMap<Positioned>((plan) => {
+    if (!plan.starts_at || !plan.duration_minutes) return [];
+    const zone = timeZone ?? plan.time_zone;
+    const start = planMinute(planClock(plan.starts_at, zone));
+    const endInstant = Date.parse(plan.starts_at) + plan.duration_minutes * 60_000;
+    const endClock = planMinute(planClock(endInstant, zone));
+    const nextDay = localDay(new Date(endInstant), zone) > plan.plan_date;
+    const end = nextDay
+      ? 1440
+      : endClock > start
+        ? endClock
+        : Math.min(1440, start + plan.duration_minutes);
+    return [{ id: plan.id, start, end, continues: nextDay && endClock > 0, lane: 0, lanes: 1 }];
+  });
+  positioned.sort((a, b) => a.start - b.start || b.end - a.end);
+  let laneEnds: number[] = [];
+  let groupStart = 0;
+  let groupEnd = 0;
+  for (const [index, slot] of positioned.entries()) {
+    if (index > 0 && slot.start >= groupEnd) {
+      for (const previous of positioned.slice(groupStart, index)) previous.lanes = laneEnds.length;
+      laneEnds = [];
+      groupStart = index;
+    }
+    const available = laneEnds.findIndex((end) => end <= slot.start);
+    slot.lane = available < 0 ? laneEnds.length : available;
+    const occupiedUntil = Math.max(slot.end, slot.start + 20);
+    laneEnds[slot.lane] = occupiedUntil;
+    groupEnd = Math.max(groupEnd, occupiedUntil);
+  }
+  for (const slot of positioned.slice(groupStart)) slot.lanes = laneEnds.length;
+  return positioned;
+}
+
+export type PlanSlot = {
+  plan: TimePlan;
+  task?: TimeTask;
+  title?: string;
+  teamName?: string;
+  projectName?: string;
+  identifier?: string;
+  color?: number;
+  editable: boolean;
+};
+
+export function makePlanSlots(
+  plans: TimePlan[],
+  data: TimeWorkspace,
+  tasks?: TimeTasksData,
+  catalog?: TimeCatalogData,
+): PlanSlot[] {
+  const tasksById = new Map(tasks?.tasks.map((task) => [task.id, task]));
+  const projects = new Map(catalog?.projects.map((project) => [project.id, project]));
+  const teams = new Map(data.teams.map((team) => [team.id, team]));
+  const adminTeams = new Set(
+    data.links
+      .filter((link) => link.member_id === data.me.id && link.team_role === "team_admin")
+      .map((link) => link.team_id),
+  );
+  return plans.map((plan) => {
+    const task = tasksById.get(plan.task_id ?? "");
+    const project = projects.get(task?.project_id ?? "");
+    const team = teams.get(plan.team_id);
+    return {
+      plan,
+      task,
+      title: plan.title || task?.title,
+      teamName: team?.name,
+      projectName: project?.name,
+      identifier: task && taskIdentifier(task, team?.key),
+      color: project?.color_index ?? team?.color_index,
+      editable:
+        !plan.is_read_only && (plan.member_id === data.me.id || adminTeams.has(plan.team_id)),
+    };
+  });
+}
+
+export function sortPlanSlots(slots: PlanSlot[], sort: PlannerSort, locale: string) {
+  const rank = ({ plan, task }: PlanSlot) => (plan.priority_override ?? task?.priority) || 5;
+  return [...slots].sort((a, b) => {
+    if (sort === "project" && a.projectName !== b.projectName) {
+      if (!a.projectName) return 1;
+      if (!b.projectName) return -1;
+      const comparison = a.projectName.localeCompare(b.projectName, locale);
+      if (comparison) return comparison;
+    }
+    if (sort === "priority" && rank(a) !== rank(b)) return rank(a) - rank(b);
+    if (sort === "time" && a.plan.starts_at !== b.plan.starts_at) {
+      return (a.plan.starts_at ?? "").localeCompare(b.plan.starts_at ?? "");
+    }
+    return a.plan.sort_order - b.plan.sort_order || a.plan.id.localeCompare(b.plan.id);
+  });
+}
