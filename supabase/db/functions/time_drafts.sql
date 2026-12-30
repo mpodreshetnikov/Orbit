@@ -57,6 +57,10 @@ RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $$
     AND NOT EXISTS (SELECT FROM public.time_draft_ops op WHERE op.draft_id = d.id
       AND op.team_id IS NOT NULL AND NOT public.time_is_team_member(op.team_id))
     AND (public.time_is_human_actor() OR NOT EXISTS (SELECT FROM public.time_draft_ops op
+      WHERE op.draft_id = d.id AND op.base_snapshot->>'source' = 'calendar'
+        AND NOT EXISTS (SELECT FROM public.time_plans p WHERE p.id = op.target_id AND p.workspace_id = d.workspace_id
+          AND p.deleted_at IS NULL AND public.time_calendar_read_level(p) = 'full')))
+    AND (public.time_is_human_actor() OR NOT EXISTS (SELECT FROM public.time_draft_ops op
       JOIN public.time_workspaces w ON w.id = op.workspace_id WHERE op.draft_id = d.id AND op.target_id IS NOT NULL
         AND (op.op_type LIKE 'interval.%' OR op.op_type = 'session.reassign')
         AND (op.team_id IS NULL OR w.member_time_visibility <> 'everyone' OR op.op_type = 'interval.restore'))));

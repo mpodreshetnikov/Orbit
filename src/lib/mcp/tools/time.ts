@@ -23,14 +23,17 @@ const unavailable = () => fail("The requested Time item is unavailable.");
 
 function page(
   label: string,
-  rows: { id: string; identifier: string; revision: number }[],
+  rows: { id: string; identifier: string; revision?: number }[],
   count: number | null,
   { offset }: Paging,
 ) {
   const size = count ?? rows.length;
   const next = offset + rows.length;
   const serverTime = new Date().toISOString();
-  const summary = rows.map((row) => `- ${row.identifier} | ${row.id} | revision ${row.revision}`);
+  const summary = rows.map(
+    (row) =>
+      `- ${row.identifier} | ${row.id}${row.revision === undefined ? "" : ` | revision ${row.revision}`}`,
+  );
   return ok([`Found ${rows.length} ${label} at ${serverTime}.`, ...summary].join("\n"), {
     items: rows,
     total: size,
@@ -45,6 +48,23 @@ function reviewLink(auth: McpAuthExtra, draftId: string) {
   const path = `/time?section=drafts&draft=${encodeURIComponent(draftId)}`;
   return auth.appOrigin ? new URL(path, auth.appOrigin).href : path;
 }
+
+const planSlot = z.object({
+  id,
+  team_id: id,
+  kind: z.enum(["task", "meeting"]),
+  title: z.string().nullable(),
+  plan_date: z.iso.date(),
+  time_mode: z.enum(["timed", "date_only", "all_day"]),
+  starts_at: z.string().nullable(),
+  duration_minutes: z.number().int().nullable(),
+  span_days: z.number().int().optional(),
+  task_id: id.nullable().optional(),
+  estimate_minutes: z.number().int().nullable().optional(),
+  completed_at: z.string().nullable().optional(),
+  canceled_at: z.string().nullable().optional(),
+  revision: z.number().int().optional(),
+});
 
 const draftFields =
   "id,title,status,status_reason,revision,created_at,expires_at,decided_at,ops_total,ops_applied,ops_skipped";
@@ -355,27 +375,20 @@ export function registerTimeTools(target: McpToolServer, allowDraft: boolean) {
     },
     withUserClient(async (db, args, auth) => {
       const { workspaceId, teamId } = requireTimeMcpAuthority(auth);
-      const { data, error, count } = await db
-        .from("time_plans")
-        .select(
-          "id,task_id,kind,title,plan_date,time_mode,starts_at,duration_minutes,estimate_minutes,completed_at,canceled_at,revision",
-          { count: "exact" },
-        )
-        .eq("workspace_id", workspaceId)
-        .eq("team_id", teamId)
-        .eq("plan_date", args.date)
-        .is("deleted_at", null)
-        .order("sort_order")
-        .order("id")
-        .range(args.offset, args.offset + args.limit - 1);
-      return error || !data
-        ? dbError()
-        : page(
-            "plan slots",
-            data.map((slot) => ({ ...slot, uuid: slot.id, identifier: slot.id })),
-            count,
-            args,
-          );
+      const { data, error } = await db.rpc("time_calendar_range", {
+        p_workspace_id: workspaceId,
+        p_from: args.date,
+        p_to: args.date,
+      });
+      if (error) return dbError();
+      const projected = z.array(planSlot).safeParse(data);
+      if (!projected.success) return dbError();
+
+      const selectedTeam = projected.data.filter((slot) => slot.team_id === teamId);
+      const items = selectedTeam
+        .slice(args.offset, args.offset + args.limit)
+        .map(({ team_id: _, ...slot }) => ({ ...slot, uuid: slot.id, identifier: slot.id }));
+      return page("plan slots", items, selectedTeam.length, args);
     }, read),
   );
   server.registerTool(

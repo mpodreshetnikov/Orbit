@@ -203,7 +203,9 @@ BEGIN
 
   IF v_old.team_id <> v_new.team_id OR v_old.share_mode <> v_new.share_mode THEN
     UPDATE public.time_plans p SET team_id = v_new.team_id,
-      visibility = public.time_calendar_visibility(v_new.share_mode,e.payload->>'visibility'),updated_by = NULL
+      visibility = public.time_calendar_visibility(v_new.share_mode,
+        coalesce(e.payload->>'visibility',CASE WHEN e.id IS NULL OR e.status = 'cancelled' THEN 'private' END)),
+      updated_by = NULL
     FROM public.time_calendar_links l
     LEFT JOIN public.time_calendar_events e ON e.calendar_id = l.calendar_id AND e.provider_event_id = l.provider_event_id
     WHERE p.id = l.plan_id AND l.calendar_id = p_calendar_id AND l.origin = 'google';

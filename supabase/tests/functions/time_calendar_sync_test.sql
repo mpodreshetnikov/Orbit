@@ -8,6 +8,11 @@ CREATE FUNCTION pg_temp.s6_sign_in(label text) RETURNS void LANGUAGE sql AS $$
   SELECT set_config('request.jwt.claims',jsonb_build_object('sub',pg_temp.s6('user-' || label),
     'email','s6-sync-' || label || '@example.test','role','authenticated','session_id',pg_temp.s6('session'))::text,true)
 $$;
+CREATE FUNCTION pg_temp.s6_agent() RETURNS void LANGUAGE sql AS $$
+  SELECT set_config('request.jwt.claims',jsonb_build_object('sub',pg_temp.s6('user-member'),
+    'email','s6-sync-member@example.test','role','authenticated','time_actor',pg_temp.s6('agent'),
+    'time_grant',pg_temp.s6('agent-grant'),'time_scopes',ARRAY['time:read','time:draft'])::text,true)
+$$;
 CREATE FUNCTION pg_temp.s6_event(p_id text,p_title text,p_start text,p_end text,p_visibility text DEFAULT 'default',
   p_orbit_id uuid DEFAULT NULL,p_etag text DEFAULT 'etag1') RETURNS jsonb LANGUAGE sql IMMUTABLE AS $$
   SELECT jsonb_build_object('provider_event_id',p_id,'status','confirmed','kind','single','etag',p_etag,
@@ -31,6 +36,27 @@ INSERT INTO public.time_teams(id,workspace_id,key,name) VALUES (pg_temp.s6('team
 INSERT INTO public.time_team_members(workspace_id,team_id,member_id,team_role)
 SELECT pg_temp.s6('workspace'),pg_temp.s6('team'),pg_temp.s6(label),
   CASE WHEN label = 'owner' THEN 'team_admin' ELSE 'member' END FROM unnest(ARRAY['owner','member']) label;
+INSERT INTO public.mcp_oauth_clients(client_id,redirect_uris,scope)
+VALUES ('s6-sync-agent-fixture',ARRAY['https://example.test/never-call'],'time:read time:draft');
+INSERT INTO public.time_members(id,workspace_id,display_name,handle,kind,role,origin,agent_client_id,sponsor_member_id)
+VALUES (pg_temp.s6('agent'),pg_temp.s6('workspace'),'Assistant','s6-sync-assistant','agent','agent','agent',
+  's6-sync-agent-fixture',pg_temp.s6('member'));
+INSERT INTO public.time_teams(id,workspace_id,key,name) VALUES (pg_temp.s6('other-team'),pg_temp.s6('workspace'),'GSO','Other team');
+INSERT INTO public.time_team_members(workspace_id,team_id,member_id,team_role)
+SELECT pg_temp.s6('workspace'),pg_temp.s6(team),pg_temp.s6(member),'member'
+FROM unnest(ARRAY['team','other-team']) team CROSS JOIN unnest(ARRAY['member','agent']) member
+WHERE (team,member) <> ('team','member');
+INSERT INTO public.time_member_settings(workspace_id,member_id,default_team_id)
+VALUES (pg_temp.s6('workspace'),pg_temp.s6('member'),pg_temp.s6('team'));
+INSERT INTO public.mcp_oauth_grants(id,client_id,auth_user_id,user_email,scope,access_token_hash,access_token_expires_at)
+VALUES (pg_temp.s6('agent-grant'),'s6-sync-agent-fixture',pg_temp.s6('user-member'),'s6-sync-member@example.test',
+  'time:read time:draft','s6-sync-token-placeholder',now() + interval '1 hour');
+INSERT INTO public.time_agent_grants(grant_id,workspace_id,agent_member_id,sponsor_member_id,scopes,registered_by_member_id,consented_team_id)
+VALUES (pg_temp.s6('agent-grant'),pg_temp.s6('workspace'),pg_temp.s6('agent'),pg_temp.s6('member'),
+  ARRAY['time:read','time:draft'],pg_temp.s6('member'),pg_temp.s6('team'));
+INSERT INTO public.time_plans (workspace_id,team_id,member_id,kind,title,plan_date,time_zone,time_mode,sort_order)
+VALUES (pg_temp.s6('workspace'),pg_temp.s6('other-team'),pg_temp.s6('member'),'meeting','other-team-marker',
+  '2030-03-31','Europe/Berlin','date_only',1024);
 UPDATE public.time_calendar_accounts SET next_attempt_at = 'infinity';
 INSERT INTO public.time_calendar_accounts(id,workspace_id,member_id,provider_account_id,label,access_mode,granted_scopes)
 VALUES (pg_temp.s6('account'),pg_temp.s6('workspace'),pg_temp.s6('member'),'google-user','Remote account','read_write','{}');
@@ -74,6 +100,39 @@ SELECT ok((SELECT time_mode = 'all_day' AND starts_at IS NULL AND span_days = 4
 SELECT ok((SELECT page_token IS NULL AND sync_token = 'sync1' FROM public.time_calendar_calendars
   WHERE id = current_setting('test.s6.calendar')::uuid),'the terminal page advances the increment cursor');
 SELECT set_config('test.s6.plan',(SELECT id::text FROM public.time_plans WHERE workspace_id = pg_temp.s6('workspace') AND title = 'private-title-marker'),true);
+
+SET LOCAL ROLE authenticated;
+SELECT pg_temp.s6_agent();
+SELECT is((SELECT count(*) FROM jsonb_array_elements(public.time_calendar_range(pg_temp.s6('workspace'),
+  '2030-03-31','2030-03-31')) slot WHERE slot->>'title' = 'Busy'),2::bigint,
+  'a sponsor’s default agent scope returns only masked owned calendar windows in the consented team');
+SELECT ok(public.time_calendar_range(pg_temp.s6('workspace'),'2030-03-31','2030-03-31')::text
+  !~ '(private-title-marker|private-note-marker|private-location-marker|other-team-marker)',
+  'a consented agent cannot see private text or the other team’s plans');
+SELECT pg_temp.s6_sign_in('member');
+SELECT public.time_calendar_update_account(pg_temp.s6('workspace'),pg_temp.s6('account'),'{"agent_read":"off"}');
+SELECT pg_temp.s6_agent();
+SELECT is(public.time_calendar_range(pg_temp.s6('workspace'),'2030-03-31','2030-03-31'),'[]'::jsonb,
+  'turning agent calendar reads off takes effect for an existing grant');
+SELECT pg_temp.s6_sign_in('member');
+SELECT public.time_calendar_update_account(pg_temp.s6('workspace'),pg_temp.s6('account'),'{"agent_read":"details"}');
+SELECT pg_temp.s6_agent();
+SELECT is((SELECT slot->>'title' FROM jsonb_array_elements(public.time_calendar_range(pg_temp.s6('workspace'),
+  '2030-03-31','2030-03-31')) slot WHERE slot->>'id' = current_setting('test.s6.plan')),
+  'private-title-marker','the sponsor can explicitly grant their agent calendar details');
+SELECT throws_ok(format('SELECT public.time_calendar_update_account(%L,%L,%L)',
+  pg_temp.s6('workspace'),pg_temp.s6('account'),'{"agent_read":"off"}'),'42501',NULL,'an agent cannot change calendar settings');
+SELECT set_config('test.s6.draft',(public.time_agent_create_draft(pg_temp.s6('workspace'),'Calendar proposal',
+  jsonb_build_array(jsonb_build_object('op_key','edit','type','plan.update','target',current_setting('test.s6.plan'),
+    'expected_revision',1,'args',jsonb_build_object('title','Proposed update'))))).id::text,true);
+SELECT is((SELECT base_snapshot->>'title' FROM public.time_draft_ops WHERE draft_id = current_setting('test.s6.draft')::uuid),
+  'private-title-marker','a detail-authorized agent may propose an edit to the private meeting');
+SELECT pg_temp.s6_sign_in('member');
+SELECT public.time_calendar_update_account(pg_temp.s6('workspace'),pg_temp.s6('account'),'{"agent_read":"busy"}');
+SELECT pg_temp.s6_agent();
+SELECT is((SELECT count(*) FROM public.time_draft_ops WHERE draft_id = current_setting('test.s6.draft')::uuid),0::bigint,
+  'reducing calendar access also hides formerly authorized draft snapshots from the agent');
+RESET ROLE;
 
 SET LOCAL ROLE authenticated;
 SELECT pg_temp.s6_sign_in('owner');
