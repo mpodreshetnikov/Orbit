@@ -74,6 +74,11 @@ describe("calendar OAuth helpers", () => {
     }
   });
 
+  it("returns unavailable for malformed token key configuration", () => {
+    vi.stubEnv("TIME_CALENDAR_TOKEN_KEYS", "not-json");
+    expect(calendarOAuthConfig()).toBeNull();
+  });
+
   it("normalizes a valid HTTPS origin and builds the exact callback URI", () => {
     const result = calendarOAuthConfig();
     expect(result).not.toBeNull();
@@ -91,6 +96,7 @@ describe("calendar OAuth helpers", () => {
   it("allows HTTP only for loopback and rejects origins with paths or credentials", () => {
     for (const origin of [
       "http://public.example.test",
+      "ftp://localhost",
       "https://orbit.example.test/app",
       "https://orbit.example.test/?next=/app",
       "https://orbit.example.test/#fragment",
@@ -232,8 +238,31 @@ describe("calendar OAuth helpers", () => {
 
     mockFetch(
       Response.json({ access_token: "access-token", token_type: "Bearer" }),
+      Response.json(
+        { sub: "sub", email: "person@example.test", email_verified: true },
+        { status: 401 },
+      ),
+    );
+    await expect(exchangeCalendarConsent(config(), "code", "verifier")).rejects.toMatchObject({
+      status: "error",
+    });
+
+    mockFetch(
+      Response.json({ access_token: "access-token", token_type: "Bearer" }),
       Response.json(null),
     );
+    await expect(exchangeCalendarConsent(config(), "code", "verifier")).rejects.toMatchObject({
+      status: "error",
+    });
+  });
+
+  it("rejects null token JSON for both error and successful HTTP responses", async () => {
+    mockFetch(Response.json(null, { status: 400 }));
+    await expect(exchangeCalendarConsent(config(), "code", "verifier")).rejects.toMatchObject({
+      status: "error",
+    });
+
+    mockFetch(Response.json(null));
     await expect(exchangeCalendarConsent(config(), "code", "verifier")).rejects.toMatchObject({
       status: "error",
     });
@@ -242,6 +271,8 @@ describe("calendar OAuth helpers", () => {
   it.each([
     ["unverified email", { sub: "sub", email: "person@example.test", email_verified: false }],
     ["invalid email", { sub: "sub", email: "not-an-email", email_verified: true }],
+    ["non-string email", { sub: "sub", email: 7, email_verified: true }],
+    ["array email", { sub: "sub", email: ["person@example.test"], email_verified: true }],
     [
       "prefix text in email",
       { sub: "sub", email: "prefix person@example.test", email_verified: true },

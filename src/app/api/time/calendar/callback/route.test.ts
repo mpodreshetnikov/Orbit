@@ -154,10 +154,49 @@ describe("GET /api/time/calendar/callback", () => {
     expect(serviceClient).not.toHaveBeenCalled();
   });
 
+  it("rejects a database error even when it also returns consent-shaped data", async () => {
+    userRpc.mockResolvedValueOnce({
+      data: { consent_id: consent, pkce_verifier: verifier, access_mode: "read_write" },
+      error: { code: "42501" },
+    });
+    const response = await GET(callback());
+    expect(response.headers.get("location")).toBe(callbackLocation("denied"));
+    expect(provider).not.toHaveBeenCalled();
+  });
+
+  it("denies an empty consent response without a database error", async () => {
+    userRpc.mockResolvedValueOnce({ data: null, error: null });
+    const response = await GET(callback());
+    expect(response.headers.get("location")).toBe(callbackLocation("denied"));
+    expect(provider).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["consent ID", { consent_id: [consent], pkce_verifier: verifier, access_mode: "read_write" }],
+    [
+      "PKCE verifier",
+      { consent_id: consent, pkce_verifier: [verifier], access_mode: "read_write" },
+    ],
+  ])(
+    "rejects an array-valued %s even when its string coercion looks valid",
+    async (_label, data) => {
+      userRpc.mockResolvedValueOnce({ data, error: null });
+      const response = await GET(callback());
+      expect(response.headers.get("location")).toBe(callbackLocation("denied"));
+      expect(provider).not.toHaveBeenCalled();
+    },
+  );
+
   it("consumes state when the person denies permission", async () => {
     const response = await GET(new Request(`${redirectUri}?state=${state}&error=access_denied`));
     expect(response.headers.get("location")).toBe(callbackLocation("denied"));
     expect(userRpc).toHaveBeenCalledOnce();
+    expect(provider).not.toHaveBeenCalled();
+  });
+
+  it("maps provider errors other than access denial to the generic error status", async () => {
+    const response = await GET(new Request(`${redirectUri}?state=${state}&error=server_error`));
+    expect(response.headers.get("location")).toBe(callbackLocation("error"));
     expect(provider).not.toHaveBeenCalled();
   });
 
@@ -239,6 +278,7 @@ describe("GET /api/time/calendar/callback", () => {
 
   it.each([
     ["missing state", `code=${code}`],
+    ["malformed state", `state=bad-state&code=${code}`],
     ["duplicate state", `state=${state}&state=${state}&code=${code}`],
     ["duplicate code", `state=${state}&code=${code}&code=${code}`],
     ["empty code", `state=${state}&code=`],
@@ -246,6 +286,7 @@ describe("GET /api/time/calendar/callback", () => {
     ["leading code whitespace", `state=${state}&code=%20${code}`],
     ["trailing code whitespace", `state=${state}&code=${code}%20`],
     ["provider error and code", `state=${state}&error=access_denied&code=${code}`],
+    ["duplicate provider errors", `state=${state}&error=access_denied&error=server_error`],
   ])("rejects malformed callback query: %s", async (_label, query) => {
     const response = await GET(new Request(`${redirectUri}?${query}`));
     expect(response.headers.get("location")).toBe(callbackLocation("error"));
@@ -257,5 +298,17 @@ describe("GET /api/time/calendar/callback", () => {
     serviceRpc.mockResolvedValueOnce({ data: { status: "needs_reauth" }, error: null });
     const response = await GET(callback());
     expect(response.headers.get("location")).toBe(callbackLocation("needs_reauth"));
+  });
+
+  it("does not map an unknown completed account status to a recognized state", async () => {
+    serviceRpc.mockResolvedValueOnce({ data: { status: "paused" }, error: null });
+    const response = await GET(callback());
+    expect(response.headers.get("location")).toBe(callbackLocation("error"));
+  });
+
+  it("redirects a completion RPC error to the generic error state", async () => {
+    serviceRpc.mockResolvedValueOnce({ data: { status: "active" }, error: { code: "57014" } });
+    const response = await GET(callback());
+    expect(response.headers.get("location")).toBe(callbackLocation("error"));
   });
 });

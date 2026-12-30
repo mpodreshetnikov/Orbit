@@ -54,6 +54,8 @@ describe("calendar OAuth availability and consent start", () => {
       start({ workspaceId, accessMode: "read_only" }, "https://evil.test"),
     );
     expect(response.status).toBe(403);
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
+    await expect(response.json()).resolves.toEqual({ error: "calendar_connect_denied" });
     expect(getUser).not.toHaveBeenCalled();
   });
 
@@ -61,6 +63,8 @@ describe("calendar OAuth availability and consent start", () => {
     getUser.mockResolvedValueOnce({ data: { user: null }, error: null });
     const response = await POST(start({ workspaceId, accessMode: "read_only" }));
     expect(response.status).toBe(401);
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
+    await expect(response.json()).resolves.toEqual({ error: "calendar_sign_in_required" });
     expect(rpc).not.toHaveBeenCalled();
   });
 
@@ -129,6 +133,8 @@ describe("calendar OAuth availability and consent start", () => {
       }),
     );
     expect(wrongType.status).toBe(400);
+    expect(wrongType.headers.get("Cache-Control")).toBe("no-store");
+    await expect(wrongType.json()).resolves.toEqual({ error: "invalid_calendar_request" });
     const malformed = await POST(
       new Request("https://orbit.test/api/time/calendar/connect", {
         method: "POST",
@@ -137,6 +143,7 @@ describe("calendar OAuth availability and consent start", () => {
       }),
     );
     expect(malformed.status).toBe(400);
+    await expect(malformed.json()).resolves.toEqual({ error: "invalid_calendar_request" });
     expect(getUser).not.toHaveBeenCalled();
     expect(rpc).not.toHaveBeenCalled();
   });
@@ -149,16 +156,40 @@ describe("calendar OAuth availability and consent start", () => {
     expect(rpc).toHaveBeenCalledOnce();
   });
 
+  it("trims whitespace before a JSON media-type parameter", async () => {
+    const response = await POST(
+      start({ workspaceId, accessMode: "read_only" }, origin, "application/json ; charset=utf-8"),
+    );
+    expect(response.status).toBe(200);
+    expect(rpc).toHaveBeenCalledOnce();
+  });
+
   it.each([
     ["array body", []],
     ["unknown field", { workspaceId, accessMode: "read_only", callbackUrl: origin }],
     ["invalid workspace", { workspaceId: "workspace", accessMode: "read_only" }],
+    ["array workspace ID", { workspaceId: [workspaceId], accessMode: "read_only" }],
     ["invalid mode", { workspaceId, accessMode: "write" }],
     ["invalid account", { workspaceId, accessMode: "read_write", accountId: "account" }],
+    ["array account ID", { workspaceId, accessMode: "read_write", accountId: [accountId] }],
   ])("rejects %s without creating consent", async (_label, input) => {
     const response = await POST(start(input));
     expect(response.status).toBe(400);
+    await expect(response.json()).resolves.toEqual({ error: "invalid_calendar_request" });
     expect(rpc).not.toHaveBeenCalled();
+  });
+
+  it("rejects a request without a Content-Type header", async () => {
+    const request = new Request("https://orbit.test/api/time/calendar/connect", {
+      method: "POST",
+      headers: { Origin: origin, "Content-Type": "application/json" },
+      body: JSON.stringify({ workspaceId, accessMode: "read_only" }),
+    });
+    request.headers.delete("Content-Type");
+    const response = await POST(request);
+    expect(response.status).toBe(400);
+    await expect(response.json()).resolves.toEqual({ error: "invalid_calendar_request" });
+    expect(getUser).not.toHaveBeenCalled();
   });
 
   it("omits an absent account ID from a new consent request", async () => {

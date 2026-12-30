@@ -10474,10 +10474,6 @@ export type Database = {
         Args: { p_after: Json; p_before: Json }
         Returns: boolean
       }
-      time_task_system_state_change: {
-        Args: { p_after: Json; p_before: Json }
-        Returns: boolean
-      }
       time_timer_add_session: {
         Args: {
           p_action: Json
