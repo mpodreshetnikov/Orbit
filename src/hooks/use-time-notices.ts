@@ -201,8 +201,9 @@ export function useTimeNoticeMutation(workspaceId: string) {
                 p_action: action.type,
                 p_snoozed_until: action.type === "snooze" ? action.until : undefined,
               });
-      const { error } = await request.setHeader("Authorization", auth);
+      const { data, error } = await request.setHeader("Authorization", auth);
       if (error) throw new Error("Could not update Time notifications");
+      return action.type === "test" && typeof data === "string" ? data : undefined;
     },
     onSettled: async (_data, _error, action) => {
       await cache.invalidateQueries(

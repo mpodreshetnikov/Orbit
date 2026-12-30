@@ -90,6 +90,7 @@ export function timePush(delivery: TimeDelivery, now: Date) {
     body,
     url,
     tag,
+    isTest: delivery.notification_type === "system.test_notification",
     scheduledAt: now.toISOString(),
   };
 }
@@ -103,32 +104,27 @@ function removedSubscription(error: unknown) {
   );
 }
 
-export async function deliverTimePushes(
+async function deliverTimePush(
   db: SupabaseClient<Database>,
   push: PushClient,
-  now: Date,
-  clock: () => Date = () => new Date(),
+  delivery: TimeDelivery,
+  clock: () => Date,
 ) {
-  const { data: deliveries, error } = await db.rpc("time_claim_notification_deliveries", {
-    p_now: now.toISOString(),
-  });
-  if (error) throw new Error("Time notification claim failed");
-  for (const delivery of deliveries ?? []) {
-    const { data: subscriptions, error: subscriptionsError } = await db
-      .from("push_subscriptions")
-      .select("endpoint,p256dh,auth")
-      .eq("auth_user_id", delivery.auth_user_id);
-    const sentAt = clock();
-    const ttl = delivery.expires_at
-      ? Math.ceil((Date.parse(delivery.expires_at) - sentAt.getTime()) / 1000)
-      : 3600;
-    let sent = false;
-    let failed = Boolean(subscriptionsError) || ttl <= 0;
-    if (ttl > 0) {
-      const payload = JSON.stringify({
-        notifications: [timePush(delivery, sentAt)],
-      });
-      for (const subscription of subscriptions ?? []) {
+  const { data: subscriptions, error: subscriptionsError } = await db
+    .from("push_subscriptions")
+    .select("id,endpoint,p256dh,auth")
+    .eq("auth_user_id", delivery.auth_user_id);
+  const sentAt = clock();
+  const ttl = delivery.expires_at
+    ? Math.ceil((Date.parse(delivery.expires_at) - sentAt.getTime()) / 1000)
+    : 3600;
+  let outcome = "expired";
+  if (ttl > 0) {
+    const payload = JSON.stringify({
+      notifications: [timePush(delivery, sentAt)],
+    });
+    const results = await Promise.all(
+      (subscriptions ?? []).map(async (subscription) => {
         try {
           await push.sendNotification(
             {
@@ -136,28 +132,54 @@ export async function deliverTimePushes(
               keys: { p256dh: subscription.p256dh, auth: subscription.auth },
             },
             payload,
-            { TTL: Math.min(ttl, 3600) },
+            { TTL: Math.min(ttl, 3600), timeout: 8000 },
           );
-          sent = true;
+          return "sent";
         } catch (error) {
-          if (removedSubscription(error)) {
-            await db.from("push_subscriptions").delete().eq("endpoint", subscription.endpoint);
-          } else {
-            failed = true;
-          }
+          if (!removedSubscription(error)) return "failed";
+          const { error: deleteError } = await db
+            .from("push_subscriptions")
+            .delete()
+            .eq("id", subscription.id);
+          return deleteError ? "failed" : "removed";
         }
-      }
-    }
-    const outcome =
+      }),
+    );
+    const sent = results.includes("sent");
+    const failed = Boolean(subscriptionsError) || results.includes("failed");
+    outcome =
       failed && (delivery.attempt < 3 || !sent) ? "failed" : sent ? "sent" : "no_subscription";
-    const { error: finishError } = await db.rpc("time_finish_notification_delivery", {
-      p_delivery_id: delivery.delivery_id,
-      p_attempt: delivery.attempt,
-      p_outcome: outcome,
-      p_now: clock().toISOString(),
-    });
-    if (finishError) {
-      throw new Error("Time notification delivery status could not be saved");
-    }
   }
+  const { error: finishError } = await db.rpc("time_finish_notification_delivery", {
+    p_delivery_id: delivery.delivery_id,
+    p_attempt: delivery.attempt,
+    p_outcome: outcome,
+    p_now: clock().toISOString(),
+  });
+  if (finishError) {
+    throw new Error("Time notification delivery status could not be saved");
+  }
+}
+
+export async function deliverTimePushes(
+  db: SupabaseClient<Database>,
+  push: PushClient,
+  now: Date,
+  clock: () => Date = () => new Date(),
+) {
+  const batchSize = 25;
+  let failed = false;
+  for (let batch = 0; batch < 2; batch++) {
+    const { data: deliveries, error } = await db.rpc("time_claim_notification_deliveries", {
+      p_now: now.toISOString(),
+      p_limit: batchSize,
+    });
+    if (error) throw new Error("Time notification claim failed");
+    const results = await Promise.allSettled(
+      (deliveries ?? []).map((delivery) => deliverTimePush(db, push, delivery, clock)),
+    );
+    failed ||= results.some((result) => result.status === "rejected");
+    if (results.length < batchSize) break;
+  }
+  if (failed) throw new Error("Time notification delivery could not finish");
 }

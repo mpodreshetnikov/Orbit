@@ -26,6 +26,7 @@ function stubPushBrowser({
     return subscription;
   });
   const registration = {
+    active: {},
     pushManager: { getSubscription: async () => activeSubscription, subscribe },
   };
   let registeredWorker = hasRegistration ? registration : null;
@@ -123,6 +124,17 @@ describe("use-ensure-push-subscription", () => {
     expect(browser.getRegistration).not.toHaveBeenCalled();
     expect(browser.getRegisteredWorker()).toBeNull();
     expect(browser.requests).toEqual([]);
+  });
+
+  it("asks for permission only when the user explicitly enables browser push", async () => {
+    vi.stubEnv("NEXT_PUBLIC_VAPID_PUBLIC_KEY", "test-vapid");
+    const browser = stubPushBrowser({ permission: "default" });
+    const { registerPushSubscription, useEnsurePushSubscription } =
+      await import("./use-ensure-push-subscription");
+    renderHook(() => useEnsurePushSubscription());
+    expect(browser.requestPermission).not.toHaveBeenCalled();
+    await expect(registerPushSubscription()).resolves.toBe("registered");
+    expect(browser.requestPermission).toHaveBeenCalledOnce();
   });
 
   it("keeps the existing worker and skips the API sync when subscription fails", async () => {

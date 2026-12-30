@@ -8,6 +8,28 @@ vi.mock("@/lib/supabase-server", () => ({
   createServerSupabaseClient: createServerSupabaseClientMock,
 }));
 
+it("removes only the signed-in user’s current browser endpoint", async () => {
+  const deleteEndpoint = vi.fn().mockResolvedValue({ error: null });
+  const forUser = vi.fn().mockReturnValue({ eq: deleteEndpoint });
+  const from = vi.fn().mockReturnValue({ delete: () => ({ eq: forUser }) });
+  createServerSupabaseClientMock.mockResolvedValue({
+    auth: { getUser: async () => ({ data: { user: { id: "user-1" } }, error: null }) },
+    from,
+  });
+  const { DELETE } = await import("./route");
+  const endpoint = "https://push.example/current-browser";
+  const response = await DELETE(
+    new Request("http://localhost/api/push-subscribe", {
+      method: "DELETE",
+      body: JSON.stringify({ endpoint }),
+    }),
+  );
+  expect(response.status).toBe(204);
+  expect(from).toHaveBeenCalledWith("push_subscriptions");
+  expect(forUser).toHaveBeenCalledWith("auth_user_id", "user-1");
+  expect(deleteEndpoint).toHaveBeenCalledWith("endpoint", endpoint);
+});
+
 describe("POST /api/push-subscribe", () => {
   beforeEach(() => {
     createServerSupabaseClientMock.mockReset();

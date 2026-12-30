@@ -383,13 +383,14 @@ DECLARE
   v_delivery public.time_notification_deliveries;
   v_retry boolean;
 BEGIN
-  IF p_outcome IS NULL OR p_outcome NOT IN ('sent','failed','no_subscription') THEN
+  IF p_outcome IS NULL OR p_outcome NOT IN ('sent','failed','no_subscription','expired') THEN
     RAISE invalid_parameter_value USING MESSAGE = 'Invalid delivery outcome';
   END IF;
   SELECT * INTO v_delivery FROM public.time_notification_deliveries WHERE id = p_delivery_id
     AND finished_at IS NULL AND attempt_count = p_attempt AND lease_until IS NOT NULL FOR UPDATE;
   IF NOT FOUND THEN RETURN; END IF;
-  v_retry := p_outcome = 'failed' AND p_attempt < 3;
+  v_retry := p_outcome = 'failed' AND p_attempt < 3
+    AND p_now + make_interval(mins => p_attempt) < v_delivery.scheduled_at + interval '10 minutes';
   UPDATE public.time_notification_deliveries SET next_attempt_at = p_now + make_interval(mins => p_attempt),
     finished_at = CASE WHEN NOT v_retry THEN p_now END,lease_until = NULL,
     suppressed_reason = CASE WHEN NOT v_retry AND p_outcome <> 'sent' THEN p_outcome END,

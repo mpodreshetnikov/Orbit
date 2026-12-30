@@ -8,6 +8,10 @@ interface ServiceWorkerHarness {
   getActiveNotificationTags: () => string[];
   getShownTitles: () => string[];
   getActiveNotificationBodies: () => string[];
+  clickNotification: () => Promise<void>;
+  getOpenedUrls: () => string[];
+  getClientMessages: () => unknown[];
+  getApiCalls: () => unknown[];
 }
 
 function buildMedicationNotification(
@@ -76,6 +80,7 @@ function createServiceWorkerHarness(options?: {
     }),
   };
 
+  const postMessage = vi.fn<(message: unknown) => void>();
   const selfObject = {
     location: { origin: "https://example.test" },
     navigator: { language: options?.language ?? "en-US" },
@@ -83,8 +88,8 @@ function createServiceWorkerHarness(options?: {
     Notification: { maxActions: 2 },
     clients: {
       claim: vi.fn(),
-      matchAll: vi.fn(async () => []),
-      openWindow: vi.fn(async () => undefined),
+      matchAll: vi.fn(async () => [{ url: "https://example.test/", postMessage }]),
+      openWindow: vi.fn(async (_url: string) => undefined),
     },
     addEventListener: (type: string, handler: (event: unknown) => void) => {
       listeners.set(type, handler);
@@ -109,6 +114,18 @@ function createServiceWorkerHarness(options?: {
   vm.runInNewContext(source, context);
 
   return {
+    clickNotification: async () => {
+      const tasks: Promise<unknown>[] = [];
+      listeners.get("notificationclick")?.({
+        action: "",
+        notification: activeNotifications[0],
+        waitUntil: (promise: Promise<unknown>) => tasks.push(promise),
+      });
+      await Promise.all(tasks);
+    },
+    getOpenedUrls: () => selfObject.clients.openWindow.mock.calls.map(([url]) => url),
+    getClientMessages: () => postMessage.mock.calls.map(([message]) => message),
+    getApiCalls: () => context.fetch.mock.calls,
     dispatchPush: async (notifications) => {
       const pushHandler = listeners.get("push");
       if (!pushHandler) {
@@ -134,6 +151,33 @@ function createServiceWorkerHarness(options?: {
     getActiveNotificationBodies: () => activeNotifications.map((item) => item.options.body ?? ""),
   };
 }
+
+it("keeps Time delivery in its own Inbox and opens the planner deep link", async () => {
+  const harness = createServiceWorkerHarness();
+  await harness.dispatchPush([
+    {
+      type: "time",
+      id: "notice-id",
+      title: "Time test",
+      url: "/time?section=planner",
+      isTest: true,
+    },
+  ]);
+  expect(harness.getShownTitles()).toEqual(["Time test"]);
+  expect(harness.getClientMessages()).toEqual([{ type: "timeTestPushReceived", id: "notice-id" }]);
+  expect(harness.getApiCalls()).toHaveLength(0);
+  await harness.clickNotification();
+  expect(harness.getOpenedUrls()).toEqual(["https://example.test/time?section=planner"]);
+});
+
+it("opens the Time Inbox if a notification destination is outside the instance", async () => {
+  const harness = createServiceWorkerHarness();
+  await harness.dispatchPush([
+    { type: "time", id: "notice-id", title: "Time test", url: "https://other.example/time" },
+  ]);
+  await harness.clickNotification();
+  expect(harness.getOpenedUrls()).toEqual(["https://example.test/time?section=inbox"]);
+});
 
 describe("service worker medication notification replacement", () => {
   it("uses a stable medication tag per person so repeat reminders replace prior ones", async () => {

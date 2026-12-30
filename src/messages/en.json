@@ -812,6 +812,9 @@
       "enableBrowser": "Enable on this browser",
       "sendTest": "Send test notification",
       "testSent": "Test notification sent to your inbox.",
+      "testQueued": "Test notification sent to your inbox. Check a subscribed browser for the push notification in the next minute.",
+      "testReceived": "This browser received the test notification.",
+      "testError": "Could not send the test notification.",
       "saved": "Notification settings saved.",
       "snoozes": {
         "m5": "Snooze for 5 minutes",
@@ -823,6 +826,8 @@
         "registered": "This browser is subscribed.",
         "denied": "Enable notifications in your browser’s site settings.",
         "unsupported": "Web Push is unavailable in this browser.",
+        "needsHomeScreen": "On iPhone or iPad with iOS 16.4 or later, add Orbit to your Home Screen, then open it to enable Web Push. The Inbox works in this browser.",
+        "notConfigured": "Web Push is unavailable on this Orbit instance. The Inbox is still available.",
         "failed": "Could not subscribe this browser."
       }
     },

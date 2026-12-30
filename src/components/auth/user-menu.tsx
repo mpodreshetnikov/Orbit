@@ -4,6 +4,7 @@ import React, { useEffect, useState } from "react";
 import { useTranslations } from "next-intl";
 import { useRouter } from "next/navigation";
 import { createClient } from "@/lib/supabase";
+import { unregisterBrowserPush } from "@/hooks/use-ensure-push-subscription";
 import { User, LogOut } from "lucide-react";
 import {
   DropdownMenu,
@@ -45,6 +46,7 @@ export function UserMenu() {
 
   const handleSignOut = async () => {
     const supabase = createClient();
+    await unregisterBrowserPush();
     await supabase.auth.signOut();
     // Clear selected person so the linked person is auto-selected on next login
     setSelectedPersonId(null);

@@ -70,16 +70,31 @@ Deno.test(
         select: () => ({
           eq: async () => ({
             data: [
-              { endpoint: "stale", p256dh: "key", auth: "auth" },
-              { endpoint: "working", p256dh: "key", auth: "auth" },
-              { endpoint: "unavailable", p256dh: "key", auth: "auth" },
+              {
+                id: "obsolete",
+                endpoint: "stale",
+                p256dh: "key",
+                auth: "auth",
+              },
+              {
+                id: "active",
+                endpoint: "working",
+                p256dh: "key",
+                auth: "auth",
+              },
+              {
+                id: "retry",
+                endpoint: "unavailable",
+                p256dh: "key",
+                auth: "auth",
+              },
             ],
             error: null,
           }),
         }),
         delete: () => ({
-          eq: async (_key: string, endpoint: string) => {
-            deleted.push(endpoint);
+          eq: async (_key: string, id: string) => {
+            deleted.push(id);
             return { error: null };
           },
         }),
@@ -103,7 +118,7 @@ Deno.test(
       },
     };
     await deliverTimePushes(db, push, now, () => now);
-    assertEquals(deleted, ["stale"]);
+    assertEquals(deleted, ["obsolete"]);
     assertEquals(delivered, [
       {
         endpoint: "working",

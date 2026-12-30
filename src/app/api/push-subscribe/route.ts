@@ -41,3 +41,34 @@ export async function POST(request: Request) {
 
   return new NextResponse(null, { status: 204 });
 }
+
+export async function DELETE(request: Request) {
+  const supabase = await createServerSupabaseClient();
+  const {
+    data: { user },
+    error: authError,
+  } = await supabase.auth.getUser();
+  if (authError || !user) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+
+  const body: unknown = await request.json().catch(() => null);
+  if (
+    !body ||
+    typeof body !== "object" ||
+    !("endpoint" in body) ||
+    typeof body.endpoint !== "string" ||
+    !body.endpoint
+  ) {
+    return NextResponse.json({ error: "Missing endpoint" }, { status: 400 });
+  }
+
+  const { error } = await supabase
+    .from("push_subscriptions")
+    .delete()
+    .eq("auth_user_id", user.id)
+    .eq("endpoint", body.endpoint);
+  if (error)
+    return NextResponse.json({ error: "Could not remove push subscription" }, { status: 500 });
+  return new NextResponse(null, { status: 204 });
+}

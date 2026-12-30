@@ -29,25 +29,12 @@ SELECT cron.schedule(
   $$SELECT public.time_generate_recurrences()$$
 );
 
--- A failure in Time must not block existing notifications.
+-- Retire the separate producers. The notifications tick now dispatches Time
+-- before calling the edge worker, so delivery always sees this tick's rows.
 SELECT cron.unschedule('time-plan-reminders')
 WHERE EXISTS (SELECT 1 FROM cron.job WHERE jobname = 'time-plan-reminders');
-
-SELECT cron.schedule(
-  'time-plan-reminders',
-  '* * * * *',
-  $$SELECT public.time_dispatch_plan_reminders()$$
-);
-
--- Maintain the active work timer and queue private reminders.
 SELECT cron.unschedule('time-timer-maintenance')
 WHERE EXISTS (SELECT 1 FROM cron.job WHERE jobname = 'time-timer-maintenance');
-
-SELECT cron.schedule(
-  'time-timer-maintenance',
-  '* * * * *',
-  $$SELECT public.time_dispatch_timer_maintenance()$$
-);
 
 -- ============================================================================
 -- Job: notifications

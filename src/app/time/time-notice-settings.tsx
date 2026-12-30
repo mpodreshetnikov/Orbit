@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { useTranslations } from "next-intl";
 import { Plus, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -52,7 +52,21 @@ export function TimeNoticeSettings({
   const [registering, setRegistering] = useState(false);
   const [pushState, setPushState] =
     useState<Awaited<ReturnType<typeof registerPushSubscription>>>();
-  const [success, setSuccess] = useState<"saved" | "testSent">();
+  const [success, setSuccess] = useState<"saved" | "testSent" | "testQueued">();
+  const [testId, setTestId] = useState<string>();
+  const [receivedId, setReceivedId] = useState<string>();
+  const [testError, setTestError] = useState(false);
+
+  useEffect(() => {
+    function receive(event: MessageEvent) {
+      if (event.data?.type === "timeTestPushReceived" && typeof event.data.id === "string") {
+        setReceivedId(event.data.id);
+      }
+    }
+    navigator.serviceWorker?.addEventListener("message", receive);
+    return () => navigator.serviceWorker?.removeEventListener("message", receive);
+  }, []);
+
   const update = (patch: Partial<NoticeSettings>) => {
     setSuccess(undefined);
     setValues({ ...values, ...patch });
@@ -60,7 +74,21 @@ export function TimeNoticeSettings({
 
   function sendTest() {
     setSuccess(undefined);
-    mutation.mutate({ type: "test" }, { onSuccess: () => setSuccess("testSent") });
+    setTestError(false);
+    mutation.mutate(
+      { type: "test" },
+      {
+        onSuccess: (id) => {
+          setTestId(id);
+          setSuccess(
+            initial.push_enabled && initial.categories.system.web_push && devices.data?.length
+              ? "testQueued"
+              : "testSent",
+          );
+        },
+        onError: () => setTestError(true),
+      },
+    );
   }
 
   async function enableBrowser() {
@@ -80,6 +108,7 @@ export function TimeNoticeSettings({
       onSubmit={(event) => {
         event.preventDefault();
         setSuccess(undefined);
+        setTestError(false);
         const next = {
           ...values,
           reminder_offsets_minutes: [...new Set(offsets.map(Number))].sort((a, b) => b - a),
@@ -264,12 +293,12 @@ export function TimeNoticeSettings({
       </section>
       {success && (
         <p role="status" className="text-sm">
-          {t(success)}
+          {t(success !== "saved" && testId && receivedId === testId ? "testReceived" : success)}
         </p>
       )}
       {mutation.isError && (
         <p role="alert" className="text-sm text-destructive">
-          {t("saveError")}
+          {t(testError ? "testError" : "saveError")}
         </p>
       )}
       <Button type="submit" disabled={mutation.isPending} className="justify-self-end">
