@@ -140,7 +140,10 @@ function noteEntities(value: string): string {
     nbsp: " ",
   };
   return value.replace(/&(#x[\da-f]+|#\d+|[a-z]+);/gi, (whole, entity: string) => {
-    if (!entity.startsWith("#")) return named[entity.toLowerCase()] ?? whole;
+    if (!entity.startsWith("#")) {
+      const key = entity.toLowerCase();
+      return Object.hasOwn(named, key) ? named[key] : whole;
+    }
     const hex = entity[1].toLowerCase() === "x";
     const value = Number.parseInt(entity.slice(hex ? 2 : 1), hex ? 16 : 10);
     return value > 0 && value <= 0x10ffff && !(value >= 0xd800 && value <= 0xdfff)
@@ -149,20 +152,139 @@ function noteEntities(value: string): string {
   });
 }
 
+function htmlTagEnd(value: string, start: number): number {
+  let quote = "";
+  for (let index = start + 1; index < value.length; index++) {
+    const character = value[index];
+    if (quote) {
+      if (character === quote) quote = "";
+    } else if (character === '"' || character === "'") {
+      quote = character;
+    } else if (character === "<") {
+      return -1;
+    } else if (character === ">") {
+      return index;
+    }
+  }
+  return -1;
+}
+
+function parseHtmlTag(
+  value: string,
+  start: number,
+): {
+  end: number;
+  name: string;
+  closing: boolean;
+  selfClosing: boolean;
+  href: string | null;
+} | null {
+  if (value[start] !== "<") return null;
+  if (value.startsWith("<!--", start)) {
+    const end = value.indexOf("-->", start + 4);
+    return end < 0
+      ? null
+      : {
+          end: end + 2,
+          name: "!comment",
+          closing: false,
+          selfClosing: true,
+          href: null,
+        };
+  }
+
+  let index = start + 1;
+  let closing = false;
+  if (value[index] === "/") {
+    closing = true;
+    index++;
+  }
+  const nameStart = index;
+  if (!/[a-z]/i.test(value[index] ?? "")) return null;
+  while (/[a-z\d:-]/i.test(value[index] ?? "")) index++;
+  const name = value.slice(nameStart, index).toLowerCase();
+  const end = htmlTagEnd(value, start);
+  if (end < 0) return null;
+
+  let href: string | null = null;
+  let selfClosing = false;
+  if (!closing) {
+    while (index < end) {
+      while (index < end && /[\s/]/.test(value[index])) {
+        if (value[index] === "/") selfClosing = true;
+        index++;
+      }
+      const attributeStart = index;
+      while (index < end && !/[\s=/>]/.test(value[index])) index++;
+      if (index === attributeStart) {
+        index++;
+        continue;
+      }
+      const attribute = value.slice(attributeStart, index).toLowerCase();
+      while (index < end && /\s/.test(value[index])) index++;
+      let attributeValue = "";
+      if (value[index] === "=") {
+        index++;
+        while (index < end && /\s/.test(value[index])) index++;
+        const quote = value[index] === '"' || value[index] === "'" ? value[index++] : "";
+        const valueStart = index;
+        if (quote) {
+          while (index < end && value[index] !== quote) index++;
+          attributeValue = value.slice(valueStart, index);
+          if (value[index] === quote) index++;
+        } else {
+          while (index < end && !/[\s>]/.test(value[index])) index++;
+          attributeValue = value.slice(valueStart, index);
+        }
+      }
+      if (attribute === "href") href = attributeValue;
+    }
+  }
+  return { end, name, closing, selfClosing, href };
+}
+
 function googleNotes(value: string): { text: string; markup: boolean } {
-  const markup = /<\/?[a-z][^>]*>/i.test(value);
-  if (!markup) return { text: noteEntities(value).trim(), markup };
-  const stripped = value
-    .replace(
-      /<a\b[^>]*?\bhref\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))[^>]*>([\s\S]*?)<\/a\s*>/gi,
-      (_tag, double: string, single: string, bare: string, label: string) => {
-        const link = safeWebUrl(noteEntities(double ?? single ?? bare));
-        return link ? `${label} (${encodeURI(link)})` : label;
-      },
-    )
-    .replace(/<br\s*\/?>|<\/(?:p|div|li)\s*>/gi, "\n")
-    .replace(/<\/?[a-z][^>]*>/gi, "");
-  return { text: noteEntities(stripped).trim(), markup };
+  let text = "";
+  let markup = false;
+  const links: Array<string | null> = [];
+  for (let index = 0; index < value.length; ) {
+    const tag = value[index] === "<" ? parseHtmlTag(value, index) : null;
+    if (!tag) {
+      const nextTag = value.indexOf("<", index + 1);
+      const end = nextTag < 0 ? value.length : nextTag;
+      text += noteEntities(value.slice(index, end));
+      index = end;
+      continue;
+    }
+    markup = tag.name !== "!comment" || markup;
+    index = tag.end + 1;
+    if (tag.name === "!comment") continue;
+
+    if (!tag.closing && (tag.name === "script" || tag.name === "style")) {
+      // Match on the original input. Unicode case conversion can change offsets.
+      const endTag = tag.name === "script" ? /<\/script\s*>/gi : /<\/style\s*>/gi;
+      endTag.lastIndex = index;
+      if (!endTag.test(value)) break;
+      index = endTag.lastIndex;
+      continue;
+    }
+
+    if (tag.name === "a") {
+      if (tag.closing) {
+        const href = links.pop();
+        if (href) {
+          const safe = safeWebUrl(noteEntities(href));
+          if (safe) text += ` (${encodeURI(safe)})`;
+        }
+      } else {
+        links.push(tag.href);
+        if (tag.selfClosing) links.pop();
+      }
+    }
+    if (!tag.closing && tag.name === "br") text += "\n";
+    if (tag.closing && (tag.name === "p" || tag.name === "div" || tag.name === "li")) text += "\n";
+  }
+  return { text: text.trim(), markup };
 }
 
 function safeWebUrl(value: unknown): string | null {
