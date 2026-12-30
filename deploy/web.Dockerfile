@@ -65,7 +65,7 @@ RUN apt-get update \
   && apt-get install -y --no-install-recommends postgresql-client ca-certificates \
   && rm -rf /var/lib/apt/lists/*
 COPY supabase ./supabase
-COPY deploy/lib/migrate.sh deploy/lib/quiet.psqlrc ./deploy/lib/
+COPY deploy/lib/migrate.sh deploy/lib/quiet.psqlrc deploy/lib/verify-time-schema.sql ./deploy/lib/
 ARG GIT_SHA=""
 ENV GIT_SHA=${GIT_SHA}
 ENTRYPOINT ["bash", "/app/deploy/lib/migrate.sh"]
