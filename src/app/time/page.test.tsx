@@ -1,22 +1,155 @@
-import React from "react";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import React, { useState } from "react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { NextIntlClientProvider } from "next-intl";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import messages from "@/messages/en.json";
 import TimeLayout from "./layout";
 import TimePage from "./page";
 
-const hooks = vi.hoisted(() => ({ useTimeWorkspace: vi.fn(), useTimeMutation: vi.fn() }));
+const hooks = vi.hoisted(() => ({
+  useTimeWorkspace: vi.fn(),
+  useTimeMutation: vi.fn(),
+  useTimeLiveUpdates: vi.fn(),
+}));
 vi.mock("@/hooks/use-time-workspace", () => hooks);
-vi.mock("@/hooks/use-time-live-updates", () => ({ useTimeLiveUpdates: () => undefined }));
+vi.mock("@/hooks/use-time-live-updates", () => ({ useTimeLiveUpdates: hooks.useTimeLiveUpdates }));
 vi.mock("./time-inbox", () => ({
-  TimeInbox: ({ open }: { open: boolean }) => (open ? <h2>Inbox opened</h2> : null),
+  TimeInbox: ({
+    open,
+    initialDrafts,
+    initialDraftId,
+    onOpenChange,
+    onNavigate,
+  }: {
+    open: boolean;
+    initialDrafts?: boolean;
+    initialDraftId?: string;
+    onOpenChange: (open: boolean) => void;
+    onNavigate: (href: string) => void;
+  }) => {
+    const [draft] = useState(initialDraftId);
+    return (
+      <>
+        <button onClick={() => onOpenChange(true)}>Open test inbox</button>
+        <button onClick={() => onNavigate("/time?section=drafts")}>Open draft notice</button>
+        {open && (
+          <section aria-label="Test inbox">
+            <h2>{initialDrafts ? "Drafts opened" : "Inbox opened"}</h2>
+            {draft && <p>{draft}</p>}
+            <button onClick={() => onNavigate("/time?section=reports")}>Open report notice</button>
+            <button onClick={() => onNavigate("/time?section=unknown")}>Open invalid notice</button>
+            <button onClick={() => onOpenChange(false)}>Close test inbox</button>
+          </section>
+        )}
+      </>
+    );
+  },
+}));
+vi.mock("./week-plan", () => ({
+  WeekPlanner: ({
+    initialDate,
+    initialPlanId,
+  }: {
+    initialDate?: string;
+    initialPlanId?: string;
+  }) => {
+    const [selection] = useState({ initialDate, initialPlanId });
+    return (
+      <p>
+        {selection.initialDate ?? "Current week"} {selection.initialPlanId ?? "Weekly overview"}
+      </p>
+    );
+  },
+}));
+vi.mock("./catalog", () => ({
+  TimeCatalog: ({
+    initialWeek,
+    onShowTasks,
+    onOpenTrash,
+  }: {
+    initialWeek?: string;
+    onShowTasks: (id: string, create: boolean, directionId: string) => void;
+    onOpenTrash: (week: string, kind?: "goal") => void;
+  }) => (
+    <>
+      <p>{initialWeek ?? "Current project week"}</p>
+      <button onClick={() => onShowTasks("project-1", true, "direction-1")}>
+        Create a project task
+      </button>
+      <button onClick={() => onOpenTrash("2027-01-11")}>Open project trash</button>
+    </>
+  ),
+}));
+vi.mock("./tasks", () => ({
+  TimeTasksWithFeatures: ({
+    projectContext,
+    onOpenTrash,
+    onOpenGoal,
+  }: {
+    projectContext?: { id: string; create: boolean; directionId?: string };
+    onOpenTrash: () => void;
+    onOpenGoal: (id: string, week: string, projectId: string) => void;
+  }) => (
+    <>
+      <p>
+        {projectContext
+          ? `${projectContext.id} ${projectContext.create ? "create" : "list"} ${projectContext.directionId}`
+          : "All tasks"}
+      </p>
+      <button onClick={onOpenTrash}>Open task trash</button>
+      <button onClick={() => onOpenGoal("goal-1", "2027-01-18", "project-1")}>
+        Open task goal
+      </button>
+    </>
+  ),
+}));
+vi.mock("./week-goals", () => ({
+  WeekGoals: ({
+    initialWeek,
+    initialGoalId,
+    initialProjectId,
+    onOpenTrash,
+  }: {
+    initialWeek?: string;
+    initialGoalId?: string;
+    initialProjectId?: string;
+    onOpenTrash: (week: string) => void;
+  }) => (
+    <>
+      <p>
+        {initialWeek ?? "Current goal week"} {initialGoalId} {initialProjectId}
+      </p>
+      <button onClick={() => onOpenTrash("2027-01-25")}>Open goal trash</button>
+    </>
+  ),
+}));
+vi.mock("./trash", () => ({
+  TimeTrash: ({
+    initialKind,
+    onBack,
+    backLabel,
+  }: {
+    initialKind?: string;
+    onBack?: () => void;
+    backLabel?: string;
+  }) => (
+    <>
+      <p>{initialKind ?? "All deleted items"}</p>
+      {onBack && <button onClick={onBack}>{backLabel}</button>}
+    </>
+  ),
 }));
 vi.mock("./today", () => ({ TimeToday: () => <h2>Day plan</h2> }));
 vi.mock("./time-reports", () => ({ TimeReports: () => <h2>Time reports</h2> }));
 vi.mock("./tracking-timer", () => ({
-  TrackingTimerProvider: ({ children }: { children: React.ReactNode }) => children,
+  TrackingTimerProvider: ({
+    children,
+    keyboardEnabled,
+  }: {
+    children: React.ReactNode;
+    keyboardEnabled: boolean;
+  }) => <div data-timer-shortcuts={keyboardEnabled}>{children}</div>,
   TrackingTimerHeader: () => null,
   useTrackingTimer: () => undefined,
 }));
@@ -62,15 +195,144 @@ function show(role = "owner", overrides = {}, state = {}) {
   const reset = vi.fn();
   hooks.useTimeWorkspace.mockReturnValue({ data: { ...data, ...overrides }, ...state });
   hooks.useTimeMutation.mockReturnValue({ mutate, reset });
-  render(
+  const { unmount } = render(
     <NextIntlClientProvider locale="en" messages={messages} timeZone="UTC">
       <TimePage />
     </NextIntlClientProvider>,
   );
-  return { user: userEvent.setup(), mutate, reset };
+  return { user: userEvent.setup(), mutate, reset, unmount };
+}
+
+afterEach(() => {
+  window.history.replaceState(null, "", "/");
+  hooks.useTimeLiveUpdates.mockClear();
+});
+
+function popTo(query: string) {
+  act(() => {
+    window.history.replaceState(null, "", `/time${query}`);
+    window.dispatchEvent(new PopStateEvent("popstate"));
+  });
 }
 
 describe("Time workspace", () => {
+  it.each([
+    ["guest with a team", "guest", [home], links, "Teams"],
+    [
+      "member of an archived team",
+      "member",
+      [{ ...home, archived_at: "2027-01-01" }],
+      links,
+      "Teams",
+    ],
+    ["member with only another person's team", "member", [work], links, "Teams"],
+    ["member of an active team", "member", [home], links, "Today"],
+  ])("opens the right starting section for a %s", (_label, role, teams, memberLinks, tab) => {
+    const active = show(role, { teams, links: memberLinks });
+    const panel = screen.getByRole("tabpanel", { name: tab });
+    expect(panel).toBeVisible();
+    expect(panel.closest("[data-timer-shortcuts]")).toHaveAttribute(
+      "data-timer-shortcuts",
+      String(tab === "Today"),
+    );
+    active.unmount();
+  });
+
+  it("uses private member updates and the inbox only for a human identity", () => {
+    const active = show();
+    expect(screen.getByRole("button", { name: "Open test inbox" })).toBeVisible();
+    expect(hooks.useTimeLiveUpdates).toHaveBeenLastCalledWith("w", "m");
+    active.unmount();
+    show("member", { me: { ...ana, role: "member", kind: "agent" } });
+    expect(screen.queryByRole("button", { name: "Open test inbox" })).not.toBeInTheDocument();
+    expect(hooks.useTimeLiveUpdates).toHaveBeenLastCalledWith("w", undefined);
+  });
+
+  it("restores dated planner links and resets the view when leaving the link", async () => {
+    const plan = "f9385012-f7ae-48fe-9d8b-32aada445a1f";
+    window.history.replaceState(
+      null,
+      "",
+      `/time?section=planner&date=2027-01-11&plan=${plan}&source=notice`,
+    );
+    const { user, unmount } = show();
+    expect(screen.getByText(`2027-01-11 ${plan}`)).toBeVisible();
+    popTo("?section=planner&date=2027-01-18&source=notice");
+    expect(screen.getByText("2027-01-18 Weekly overview")).toBeVisible();
+    await user.click(screen.getByRole("tab", { name: "Today" }));
+    expect(window.location.search).toBe("?source=notice");
+    expect(screen.getByRole("tabpanel", { name: "Today" })).toBeVisible();
+    popTo("?section=planner");
+    expect(screen.getByText("Current week Weekly overview")).toBeVisible();
+    popTo("");
+    expect(screen.getByRole("tabpanel", { name: "Today" })).toBeVisible();
+    const removeListener = vi.spyOn(window, "removeEventListener");
+    try {
+      unmount();
+      expect(removeListener).toHaveBeenCalledWith("popstate", expect.any(Function));
+    } finally {
+      removeListener.mockRestore();
+    }
+  });
+
+  it("restores draft and inbox links, closes them, and opens notification destinations", async () => {
+    const first = "f9385012-f7ae-48fe-9d8b-32aada445a1f";
+    const second = "a18ebc61-bac4-4798-b218-a621d36d8f12";
+    window.history.replaceState(null, "", `/time?section=drafts&draft=${first}&view=mine`);
+    const { user } = show();
+    expect(screen.getByRole("tabpanel", { name: "Today" })).toBeVisible();
+    expect(screen.getByText(first)).toBeVisible();
+    popTo(`?section=drafts&draft=${second}`);
+    expect(screen.getByRole("heading", { name: "Drafts opened" })).toBeVisible();
+    expect(screen.getByText(second)).toBeVisible();
+    popTo("?section=inbox");
+    expect(screen.getByRole("heading", { name: "Inbox opened" })).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Open invalid notice" }));
+    expect(window.location.search).toBe("?section=inbox");
+    await user.click(screen.getByRole("button", { name: "Close test inbox" }));
+    expect(screen.queryByRole("region", { name: "Test inbox" })).not.toBeInTheDocument();
+    expect(window.location.search).toBe("");
+    await user.click(screen.getByRole("button", { name: "Open draft notice" }));
+    expect(screen.getByRole("heading", { name: "Drafts opened" })).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Open report notice" }));
+    expect(screen.getByRole("heading", { name: "Time reports" })).toBeVisible();
+    expect(window.location.search).toBe("?section=reports");
+  });
+
+  it("preserves unrelated parameters and omits the reports tab when tracking is off", async () => {
+    window.history.replaceState(null, "", "/time?view=mine&source=notice");
+    const { user } = show("owner", { settings: { show_time_tracking: false } });
+    expect(
+      screen.queryByRole("tab", { name: messages.time.reports.heading }),
+    ).not.toBeInTheDocument();
+    await user.click(screen.getByRole("tab", { name: "Teams" }));
+    expect(screen.getByRole("tabpanel", { name: "Teams" })).toBeVisible();
+    expect(window.location.search).toBe("?view=mine&source=notice");
+  });
+
+  it("preserves project, task, and goal context when following their secondary destinations", async () => {
+    const { user } = show();
+    await user.click(screen.getByRole("tab", { name: "Projects" }));
+    await user.click(screen.getByRole("button", { name: "Open project trash" }));
+    expect(screen.getByText("All deleted items")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: messages.time.catalog.back }));
+    expect(screen.getByText("2027-01-11")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Create a project task" }));
+    expect(screen.getByText("project-1 create direction-1")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Open task trash" }));
+    expect(screen.getByText("task", { selector: "p" })).toBeVisible();
+    await user.click(screen.getByRole("button", { name: messages.time.trash.backToTasks }));
+    expect(screen.getByText("project-1 create direction-1")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Open task goal" }));
+    expect(screen.getByText("2027-01-18 goal-1 project-1")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Open goal trash" }));
+    expect(screen.getByText("goal", { selector: "p" })).toBeVisible();
+    await user.click(screen.getByRole("button", { name: messages.time.goals.heading }));
+    expect(screen.getByText("2027-01-25 goal-1 project-1")).toBeVisible();
+    await user.click(screen.getByRole("tab", { name: "Tasks" }));
+    expect(screen.getByText("All tasks")).toBeVisible();
+  });
+
   it("keeps the workspace in its own landmark outside the shared navigation", () => {
     render(<TimeLayout>Family workspace</TimeLayout>);
     const main = screen.getByRole("main");
