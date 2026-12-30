@@ -371,8 +371,18 @@ CREATE OR REPLACE FUNCTION public.time_prepare_plan()
 RETURNS trigger LANGUAGE plpgsql SET search_path = '' AS $$
 BEGIN
   IF TG_OP = 'INSERT' OR NEW.time_zone IS DISTINCT FROM OLD.time_zone THEN
-    IF NOT EXISTS (SELECT FROM pg_timezone_names WHERE name = NEW.time_zone) THEN
-      RAISE check_violation USING MESSAGE = 'Expected a planner time zone';
+    -- Recurrence inserts validate their IANA zone once, and the recurrence
+    -- trigger makes that identity immutable. Keep this as nested IFs so the
+    -- planner cannot also run the costly pg_timezone_names scan per child.
+    IF NOT EXISTS (
+      SELECT FROM public.time_recurrence_series s
+      WHERE s.id = NEW.series_id AND s.workspace_id = NEW.workspace_id
+        AND s.team_id = NEW.team_id AND s.member_id = NEW.member_id
+        AND s.time_zone = NEW.time_zone
+    ) THEN
+      IF NOT EXISTS (SELECT FROM pg_timezone_names WHERE name = NEW.time_zone) THEN
+        RAISE check_violation USING MESSAGE = 'Expected a planner time zone';
+      END IF;
     END IF;
   END IF;
   IF NEW.starts_at IS NOT NULL AND NEW.plan_date <> (NEW.starts_at AT TIME ZONE NEW.time_zone)::date THEN

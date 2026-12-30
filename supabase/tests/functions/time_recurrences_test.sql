@@ -55,6 +55,25 @@ UPDATE wr_ids SET meet = (public.time_create_series(pg_temp.wr('ws'),pg_temp.wr(
 SELECT is((public.time_create_series(pg_temp.wr('ws'),pg_temp.wr('meeting'),(SELECT meet_fields FROM wr_ids))).id,
   (SELECT meet FROM wr_ids),'matching series creation request is idempotent');
 SELECT is((SELECT count(*) FROM public.time_plans WHERE series_id = (SELECT meet FROM wr_ids)),90::bigint,'daily recurrence fills 90 local days');
+RESET ROLE;
+SELECT throws_ok(format('INSERT INTO public.time_plans (workspace_id,team_id,member_id,kind,title,plan_date,time_zone,time_mode,sort_order)
+  VALUES (%L,%L,%L,''meeting'',''Invalid unscoped zone'',%L,''Not/AZone'',''date_only'',0)',
+  pg_temp.wr('ws'),pg_temp.wr('team'),pg_temp.wr('owner'),pg_temp.wr_today() + 200),
+  '23514','Expected a planner time zone','an unscoped insert still validates the exact IANA catalog');
+SELECT throws_ok(format('INSERT INTO public.time_plans (workspace_id,team_id,member_id,kind,title,plan_date,time_zone,time_mode,sort_order,series_id,occurrence_date)
+  VALUES (%L,%L,%L,''meeting'',''Invalid child zone'',%L,''Not/AZone'',''date_only'',0,%L,%L)',
+  pg_temp.wr('ws'),pg_temp.wr('team'),pg_temp.wr('owner'),pg_temp.wr_today() + 201,
+  (SELECT meet FROM wr_ids),pg_temp.wr_today() + 201),
+  '23514','Expected a planner time zone','a child with a mismatched invalid zone does not inherit the series proof');
+SAVEPOINT valid_mismatched_zone;
+INSERT INTO public.time_plans (workspace_id,team_id,member_id,kind,title,plan_date,time_zone,time_mode,sort_order,series_id,occurrence_date)
+VALUES (pg_temp.wr('ws'),pg_temp.wr('team'),pg_temp.wr('owner'),'meeting','Valid mismatched child zone',
+  pg_temp.wr_today() + 202,'Europe/Paris','date_only',0,(SELECT meet FROM wr_ids),pg_temp.wr_today() + 202);
+SELECT is((SELECT time_zone FROM public.time_plans WHERE series_id = (SELECT meet FROM wr_ids)
+  AND occurrence_date = pg_temp.wr_today() + 202),'Europe/Paris','a valid mismatched child zone keeps existing catalog semantics');
+ROLLBACK TO SAVEPOINT valid_mismatched_zone;
+RELEASE SAVEPOINT valid_mismatched_zone;
+SET LOCAL ROLE authenticated;
 SELECT is(public.time_backfill_series(pg_temp.wr('ws'),pg_temp.wr_today() + 89),0,'an already-filled horizon does not create duplicates');
 SELECT throws_ok(format('SELECT public.time_backfill_series(%L,%L)',pg_temp.wr('ws'),pg_temp.wr_today() + 367),
   '23514',NULL,'a client cannot backfill beyond the allowed horizon');
