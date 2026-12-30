@@ -95,3 +95,49 @@ it("opens a Russian date picker and keeps the selected civil day in ISO form", (
   fireEvent.click(picker.getByRole("button", { name: /29 февраля 2028/ }));
   expect(choose).toHaveBeenLastCalledWith(tomorrow);
 });
+
+it("shows a read-only imported all-day slot on a later day without making it draggable", async () => {
+  const open = vi.fn();
+  const imported = {
+    ...slot,
+    title: "Out of office",
+    editable: false,
+    plan: {
+      ...slot.plan,
+      plan_date: today,
+      kind: "meeting",
+      source: "calendar",
+      time_mode: "all_day",
+      span_days: 2,
+      calendar: {
+        link_id: "linked",
+        calendar_id: "google",
+        state: "read_only",
+        can_write: false,
+        visible_in_view: true,
+      },
+    },
+  };
+  render(
+    <NextIntlClientProvider locale="en" timeZone="UTC" messages={messages}>
+      <CalendarMonth
+        dates={calendarDates("month", today)}
+        selected={tomorrow}
+        today={today}
+        slots={[imported]}
+        select={vi.fn()}
+        onDrop={vi.fn()}
+        controls={{ onOpen: open }}
+        narrow
+        hideWeekends={false}
+        openDay={vi.fn()}
+      />
+    </NextIntlClientProvider>,
+  );
+  const day = within(screen.getByRole("list", { name: "Day plan" }));
+  expect(day.getByText("Google Calendar · Read only")).toBeVisible();
+  const event = day.getByRole("button", { name: "Out of office" });
+  expect(event.closest("li")).toHaveAttribute("draggable", "false");
+  await userEvent.click(event);
+  expect(open).toHaveBeenCalledWith({ date: today, plan: imported.plan });
+});

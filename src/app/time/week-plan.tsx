@@ -1,10 +1,17 @@
 "use client";
 
-import React, { useState, useSyncExternalStore, type DragEvent, type KeyboardEvent } from "react";
+import React, {
+  useEffect,
+  useState,
+  useSyncExternalStore,
+  type DragEvent,
+  type KeyboardEvent,
+} from "react";
 import { useLocale, useTranslations } from "next-intl";
 import {
   CalendarDays,
   CalendarRange,
+  Cloud,
   Clock3,
   ChevronLeft,
   ChevronRight,
@@ -33,6 +40,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { useTimeCatalog } from "@/hooks/use-time-catalog";
+import { useTimeCalendarAvailability } from "@/hooks/use-time-calendar";
 import {
   plannerDefaults,
   TimePlanError,
@@ -49,6 +57,7 @@ import { useTimePlannerMemberZone } from "@/hooks/use-time-planner-member-zone";
 import { useTimeTasks } from "@/hooks/use-time-tasks";
 import type { TimeWorkspace } from "@/hooks/use-time-workspace";
 import { cn } from "@/lib/utils";
+import { CalendarSettingsDialog, calendarFeedback } from "./calendar-settings";
 import { localDay } from "./task-views";
 import { PlanDayList, type PlanCommand } from "./week-plan-day";
 import { WeekPlanEditor, plannerSelectClass, type PlanEditorTarget } from "./week-plan-editor";
@@ -67,6 +76,7 @@ import { WeekRepeatEditor, type RepeatTarget } from "./week-repeat-editor";
 import { WeekRepeatList } from "./week-repeat-list";
 import {
   makePlanSlots,
+  planAppearsOn,
   planTotals,
   planWeekday,
   shiftPlanDate,
@@ -115,6 +125,7 @@ export function WeekPlanner({
   initialPlanId?: string;
 }) {
   const t = useTranslations("time.planner");
+  const google = useTranslations("time.googleCalendar");
   const repeatText = useTranslations("time.repeat");
   const common = useTranslations("common");
   const locale = useLocale();
@@ -125,6 +136,10 @@ export function WeekPlanner({
   const [editor, setEditor] = useState<PlanEditorTarget>();
   const [dismissedLink, setDismissedLink] = useState(false);
   const [settings, setSettings] = useState(false);
+  const [calendarResult, setCalendarResult] = useState(() =>
+    typeof window === "undefined" ? undefined : calendarFeedback(window.location.search),
+  );
+  const [calendarOpen, setCalendarOpen] = useState(Boolean(calendarResult));
   const [repeats, setRepeats] = useState(false);
   const [repeat, setRepeat] = useState<RepeatTarget>();
   const [trash, setTrash] = useState(false);
@@ -132,6 +147,16 @@ export function WeekPlanner({
   const [projectId, setProjectId] = useState("");
   const [teamId, setTeamId] = useState("");
   const workspaceId = data.workspace.id;
+  const calendarEligible =
+    data.me.kind === "human" && ["member", "admin", "owner"].includes(data.me.role);
+  const calendarAvailability = useTimeCalendarAvailability(calendarEligible);
+  const calendarEnabled = calendarEligible && calendarAvailability.data === true;
+  useEffect(() => {
+    if (!calendarResult) return;
+    const url = new URL(window.location.href);
+    url.searchParams.delete("calendar");
+    window.history.replaceState(window.history.state, "", url);
+  }, [calendarResult]);
   const viewKey = `time:calendar:view:${workspaceId}:${data.me.id}`;
   const [view, setView] = useState<CalendarView | undefined>(() => rememberedView(viewKey));
   const [extended, setExtended] = useState({ earlier: 0, later: 0 });
@@ -170,16 +195,28 @@ export function WeekPlanner({
   const catalog = useTimeCatalog(workspaceId);
   const mutation = useTimePlanMutation(workspaceId);
   const sorted = sortPlanSlots(
-    makePlanSlots(plans.data ?? [], data, tasks.data, catalog.data),
+    makePlanSlots(plans.data ?? [], data, tasks.data, catalog.data, google("busy")),
     preferences.planner_sort,
     locale,
   );
   const linkedSlot =
     !dismissedLink && initialPlanId
-      ? sorted.find((slot) => slot.plan.id === initialPlanId && slot.editable)
+      ? sorted.find(
+          (slot) => slot.plan.id === initialPlanId && (slot.editable || slot.plan.calendar),
+        )
       : undefined;
+  const currentPlan = editor?.plan && plans.data?.find(({ id }) => id === editor.plan?.id);
   const editorTarget: PlanEditorTarget | undefined =
-    editor ?? (linkedSlot && { date: linkedSlot.plan.plan_date, plan: linkedSlot.plan });
+    editor?.plan && currentPlan
+      ? {
+          ...editor,
+          plan: {
+            ...editor.plan,
+            calendar: currentPlan.calendar,
+            is_read_only: currentPlan.is_read_only,
+          },
+        }
+      : (editor ?? (linkedSlot && { date: linkedSlot.plan.plan_date, plan: linkedSlot.plan }));
   const slots = sorted.filter(
     ({ plan, task }) =>
       (source === "all" || plan.source === source) &&
@@ -193,7 +230,7 @@ export function WeekPlanner({
     Number(Boolean(projectId)) +
     Number(source !== "all") +
     Number(preferences.planner_sort !== "manual");
-  const active = slots.filter(({ plan }) => plan.plan_date === selected);
+  const active = slots.filter(({ plan }) => planAppearsOn(plan, selected));
   const totals = planTotals(
     slots
       .filter(({ plan }) => plan.plan_date >= period.from && plan.plan_date <= period.to)
@@ -340,6 +377,9 @@ export function WeekPlanner({
       ? [{ label: repeatText("heading"), icon: Repeat2, open: () => setRepeats(true) }]
       : []),
     { label: t("settings"), icon: Settings2, open: () => setSettings(true) },
+    ...(calendarEligible
+      ? [{ label: google("title"), icon: Cloud, open: () => setCalendarOpen(true) }]
+      : []),
     { label: t("trash"), icon: Trash2, open: () => setTrash(true) },
   ];
 
@@ -660,6 +700,7 @@ export function WeekPlanner({
             select={navigateDate}
             onDrop={drop}
             controls={controls}
+            visibleRange={{ from: range.from, to: range.to }}
           />
           <div className="flex flex-wrap justify-between gap-2">
             <Button
@@ -689,6 +730,12 @@ export function WeekPlanner({
             setDismissedLink(true);
           }}
           onSaved={navigateDate}
+          calendarEnabled={calendarEnabled}
+          onCalendarReview={() => {
+            setEditor(undefined);
+            setDismissedLink(true);
+            setCalendarOpen(true);
+          }}
         />
       )}
       {repeat && (
@@ -716,6 +763,18 @@ export function WeekPlanner({
       )}
       {trash && (
         <PlannerTrash data={data} week={{ memberId, ...period }} onClose={() => setTrash(false)} />
+      )}
+      {calendarOpen && calendarEligible && (
+        <CalendarSettingsDialog
+          data={data}
+          enabled={calendarEnabled}
+          checking={calendarAvailability.isPending && !calendarAvailability.isError}
+          feedback={calendarResult}
+          onClose={() => {
+            setCalendarOpen(false);
+            setCalendarResult(undefined);
+          }}
+        />
       )}
     </section>
   );

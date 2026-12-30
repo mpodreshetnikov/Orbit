@@ -28,6 +28,7 @@ import { useTimeTasks } from "@/hooks/use-time-tasks";
 import type { TimeWorkspace } from "@/hooks/use-time-workspace";
 import { localDateTimeUtc } from "@/lib/mcp/local-day";
 import { localDay } from "./task-views";
+import { CalendarSlotControls } from "./calendar-slot";
 import { planClock, planWeekday, shiftPlanDate } from "./week-plan-model";
 import { WeekRepeatEditor } from "./week-repeat-editor";
 
@@ -48,6 +49,8 @@ type EditorProps = {
   target: PlanEditorTarget;
   onClose: () => void;
   onSaved?: (date: string) => void;
+  calendarEnabled?: boolean;
+  onCalendarReview?: () => void;
 };
 
 export function WeekPlanEditor(props: EditorProps) {
@@ -68,7 +71,8 @@ export function WeekPlanEditor(props: EditorProps) {
     !plan.is_read_only &&
     !plan.deleted_at;
   const occurrence = useTimeRecurringPlanTask(data.workspace.id, needsTask ? plan : undefined);
-  const effective = occurrence.data ?? plan;
+  const effective =
+    occurrence.data && plan ? { ...occurrence.data, calendar: plan.calendar } : plan;
   const name = target.intent === "move" ? "move" : target.plan ? "edit" : "add";
   const pending =
     tasks.isPending ||
@@ -118,6 +122,7 @@ export function WeekPlanEditor(props: EditorProps) {
             target={{ ...target, plan: effective }}
             onRepeat={
               effective?.member_id === data.me.id &&
+              effective.source !== "calendar" &&
               (!effective.completed_at || effective.series_id) &&
               !effective.canceled_at
                 ? () => setRecurring(true)
@@ -128,6 +133,15 @@ export function WeekPlanEditor(props: EditorProps) {
             preferences={preferences.data ?? plannerDefaults}
           />
         )}
+        {effective &&
+          effective.member_id === data.me.id &&
+          (props.calendarEnabled || effective.calendar || effective.source === "calendar") && (
+            <CalendarSlotControls
+              plan={effective}
+              providerEnabled={props.calendarEnabled === true}
+              onReview={props.onCalendarReview}
+            />
+          )}
       </DialogContent>
     </Dialog>
   );
@@ -163,8 +177,12 @@ function PlanForm({
   const common = useTranslations("common");
   const taskText = useTranslations("time.task");
   const repeatText = useTranslations("time.repeat");
+  const google = useTranslations("time.googleCalendar");
   const mutation = useTimePlanMutation(data.workspace.id);
   const { plan } = target;
+  const googleReadOnly = Boolean(
+    plan?.source === "calendar" && (plan.is_read_only || plan.calendar?.can_write === false),
+  );
   const moving = target.intent === "move" && Boolean(plan);
   const memberId = target.memberId ?? plan?.member_id ?? data.me.id;
   const zone = plan?.time_zone ?? data.settings.time_zone ?? data.workspace.time_zone;
@@ -246,7 +264,7 @@ function PlanForm({
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!canSave || mutation.isPending) return;
-    if (mode === "timed" && !localDateTimeUtc(`${date}T${startTime}`, zone)) {
+    if (!googleReadOnly && mode === "timed" && !localDateTimeUtc(`${date}T${startTime}`, zone)) {
       setError("invalidTime");
       return;
     }
@@ -272,9 +290,11 @@ function PlanForm({
       action = {
         type: "apply",
         plan,
-        change: moving
-          ? { type: "move", plan_date: date, start_time: fields.start_time }
-          : { type: "update", ...fields },
+        change: googleReadOnly
+          ? { type: "update", priority_override: fields.priority_override }
+          : moving
+            ? { type: "move", plan_date: date, start_time: fields.start_time }
+            : { type: "update", ...fields },
       };
     } else {
       const placement = { ...fields, member_id: memberId };
@@ -316,6 +336,11 @@ function PlanForm({
         setError(undefined);
       }}
     >
+      {googleReadOnly && (
+        <p className="rounded-lg border bg-muted/40 p-3 text-sm text-muted-foreground">
+          {google("lockedFields")}
+        </p>
+      )}
       {!plan && !target.taskId && (
         <Field label={t("slotType")}>
           <select
@@ -411,6 +436,7 @@ function PlanForm({
             onChange={(event) => setTitle(event.target.value)}
             maxLength={500}
             required={source !== "existing"}
+            disabled={googleReadOnly}
           />
         </Field>
       )}
@@ -421,6 +447,7 @@ function PlanForm({
             value={date}
             onChange={(event) => setDate(event.target.value)}
             required
+            disabled={googleReadOnly}
           />
         </Field>
         {!moving && (
@@ -428,6 +455,7 @@ function PlanForm({
             <select
               className={plannerSelectClass}
               value={mode}
+              disabled={googleReadOnly}
               onChange={(event) => setMode(event.target.value as PlanMode)}
             >
               <option value="date_only">{t("noTime")}</option>
@@ -443,6 +471,7 @@ function PlanForm({
               value={startTime}
               onChange={(event) => setStartTime(event.target.value)}
               required
+              disabled={googleReadOnly}
             />
           </Field>
         )}
@@ -452,10 +481,11 @@ function PlanForm({
               <Input
                 type="number"
                 min="1"
-                max="1440"
+                max={plan?.source === "calendar" ? "527040" : "1440"}
                 value={durationValue}
                 onChange={(event) => setDuration(event.target.value)}
                 required
+                disabled={googleReadOnly}
               />
             </Field>
           ) : (
@@ -466,13 +496,14 @@ function PlanForm({
                   min="1"
                   max="14400"
                   value={estimateValue}
+                  disabled={googleReadOnly}
                   onChange={(event) => setEstimate(event.target.value)}
                 />
               </Field>
             )
           ))}
       </div>
-      {moving && (
+      {moving && !googleReadOnly && (
         <div className="flex flex-wrap gap-2">
           {(
             [
@@ -506,6 +537,7 @@ function PlanForm({
                 value={location}
                 onChange={(event) => setLocation(event.target.value)}
                 maxLength={2000}
+                disabled={googleReadOnly}
               />
             </Field>
             <Field label={t("notes")}>
@@ -513,6 +545,7 @@ function PlanForm({
                 value={notes}
                 onChange={(event) => setNotes(event.target.value)}
                 maxLength={10000}
+                disabled={googleReadOnly}
               />
             </Field>
             <Field label={t("priority")}>

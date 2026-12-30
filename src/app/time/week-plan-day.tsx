@@ -20,6 +20,7 @@ import {
 import { cn } from "@/lib/utils";
 import type { TimePlan } from "@/hooks/use-time-plans";
 import type { TimeTask } from "@/hooks/use-time-tasks";
+import { CalendarSlotBadge } from "./calendar-slot";
 import { localDay } from "./task-views";
 import { TrackingEntryDialog } from "./tracking-entry";
 import { useTrackingTimer } from "./tracking-timer";
@@ -109,6 +110,7 @@ export function PlanSlotMenu({
   const t = useTranslations("time.planner");
   const repeatText = useTranslations("time.repeat");
   const trackingText = useTranslations("time.tracking");
+  const calendarText = useTranslations("time.googleCalendar");
   const tracking = useTrackingTimer();
   const [recording, setRecording] = useState(false);
   const { plan, editable, task } = slot;
@@ -146,7 +148,7 @@ export function PlanSlotMenu({
       ? () => onCompleteTask(task)
       : undefined;
   if (
-    !editable ||
+    (!editable && !(plan.calendar && onOpen)) ||
     (!onOpen &&
       !onRepeat &&
       !onAction &&
@@ -171,10 +173,10 @@ export function PlanSlotMenu({
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end">
-        {startTracking && (
+        {editable && startTracking && (
           <DropdownMenuItem onSelect={startTracking}>{trackingText("start")}</DropdownMenuItem>
         )}
-        {canRecord && (
+        {editable && canRecord && (
           <DropdownMenuItem onSelect={() => setRecording(true)}>
             {trackingText("recordAsTime")}
           </DropdownMenuItem>
@@ -182,23 +184,33 @@ export function PlanSlotMenu({
         {onOpen && (
           <>
             <DropdownMenuItem onSelect={() => onOpen({ plan, date: plan.plan_date })}>
-              {plan.series_id ? repeatText("editOne") : t("edit")}
+              {!editable
+                ? calendarText("slotDetails")
+                : plan.series_id
+                  ? repeatText("editOne")
+                  : t("edit")}
             </DropdownMenuItem>
-            <DropdownMenuItem
-              onSelect={() => onOpen({ plan, date: plan.plan_date, intent: "move" })}
-            >
-              {t("move")}
-            </DropdownMenuItem>
-            <DropdownMenuItem
-              onSelect={() =>
-                onOpen({ plan, date: shiftPlanDate(plan.plan_date, 7), intent: "move" })
-              }
-            >
-              {t("nextWeek")}
-            </DropdownMenuItem>
+            {editable && (
+              <>
+                <DropdownMenuItem
+                  onSelect={() => onOpen({ plan, date: plan.plan_date, intent: "move" })}
+                >
+                  {t("move")}
+                </DropdownMenuItem>
+                <DropdownMenuItem
+                  onSelect={() =>
+                    onOpen({ plan, date: shiftPlanDate(plan.plan_date, 7), intent: "move" })
+                  }
+                >
+                  {t("nextWeek")}
+                </DropdownMenuItem>
+              </>
+            )}
           </>
         )}
-        {onRepeat &&
+        {editable &&
+          plan.source !== "calendar" &&
+          onRepeat &&
           (plan.series_id ? (
             <>
               <DropdownMenuItem
@@ -222,16 +234,16 @@ export function PlanSlotMenu({
               </DropdownMenuItem>
             )
           ))}
-        {onReorder && (
+        {editable && onReorder && (
           <>
             <DropdownMenuItem onSelect={() => onReorder(plan, -1)}>{t("moveUp")}</DropdownMenuItem>
             <DropdownMenuItem onSelect={() => onReorder(plan, 1)}>{t("moveDown")}</DropdownMenuItem>
           </>
         )}
-        {completeTask && (
+        {editable && completeTask && (
           <DropdownMenuItem onSelect={completeTask}>{t("completeTask")}</DropdownMenuItem>
         )}
-        {onAction && (
+        {editable && onAction && (
           <>
             {!plan.completed_at && !plan.canceled_at && plan.kind === "meeting" && (
               <DropdownMenuItem onSelect={() => onAction(plan, "complete")}>
@@ -334,7 +346,7 @@ export function PlanDayList({
             </span>
             <div className="min-w-0 flex-1 self-center">
               <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
-                {slot.editable && controls.onOpen ? (
+                {(slot.editable || plan.calendar) && controls.onOpen ? (
                   <button
                     className={cn(
                       "max-w-full break-words text-left font-semibold hover:underline",
@@ -354,6 +366,7 @@ export function PlanDayList({
                 <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
                   <PlanSlotClock plan={plan} />
                 </span>
+                <CalendarSlotBadge plan={plan} />
               </div>
               <p className="break-words text-xs text-muted-foreground">
                 {[
