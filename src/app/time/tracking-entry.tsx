@@ -591,7 +591,9 @@ function OverlapChoices({
     (entry) =>
       Date.parse(entry.start_at) < end && (entry.end_at ? Date.parse(entry.end_at) : now) > start,
   );
-  const options = matching.length ? trackingAlternatives(range, other, now) : { shift: undefined, trim: undefined };
+  const options = matching.length
+    ? trackingAlternatives(range, other, now)
+    : { shift: undefined, trim: undefined };
   const rangeLabel = (candidate: { start_at: string; end_at: string | null }) => {
     const start = new Date(candidate.start_at);
     const clock = trackingClock(start, zone);

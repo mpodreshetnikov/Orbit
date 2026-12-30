@@ -18,7 +18,6 @@ import {
   readReportOptions,
   readReportPeriod,
   validReportPeriod,
-  type ReportOptions,
   type ReportPreset,
 } from "./time-report-model";
 import { TimeRecordDrawer, TimeReportRecords, type RecordScope } from "./time-report-records";

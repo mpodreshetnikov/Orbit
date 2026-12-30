@@ -1486,8 +1486,15 @@ export function TimeTasks({
                 />
               )
             }
-            trackingPanel={tracking?.show && <TrackingTaskPanel data={data} task={selected}
-              estimateUnit={settingsById.get(selected.team_id)?.estimate_unit} />}
+            trackingPanel={
+              tracking?.show && (
+                <TrackingTaskPanel
+                  data={data}
+                  task={selected}
+                  estimateUnit={settingsById.get(selected.team_id)?.estimate_unit}
+                />
+              )
+            }
             taskFeatures={
               featureData && (
                 <>

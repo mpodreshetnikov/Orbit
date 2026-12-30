@@ -29,12 +29,12 @@ async function fetchWorkEntries(
 ) {
   const db = createClient();
   const auth = await authorization(db, userId);
-  const base = db.from("time_work_intervals").select(workFields);
-  const rows: QueryData<typeof base> = [];
+  const selectEntries = () => db.from("time_work_intervals").select(workFields);
+  const rows: QueryData<ReturnType<typeof selectEntries>> = [];
   const pageSize = 500;
   for (let offset = 0; ; offset += pageSize) {
     signal.throwIfAborted();
-    let request = db.from("time_work_intervals").select(workFields).eq("workspace_id", workspaceId);
+    let request = selectEntries().eq("workspace_id", workspaceId);
     if (scope.trash) request = request.or("deleted_at.not.is.null,hidden_by_session.is.true");
     else
       request = request
