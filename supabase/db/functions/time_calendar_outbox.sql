@@ -428,18 +428,23 @@ BEGIN
     IF FOUND THEN PERFORM public.time_calendar_detach_link(v_link.id,'purged'); END IF;
     RETURN OLD;
   END IF;
-  -- Apply events only once. Remote projection and calendar settings clear updated_by.
-  IF NEW.updated_by IS DISTINCT FROM NEW.member_id THEN RETURN NEW; END IF;
+  -- The generator has no updated_by. Only native series inserts are eligible
+  -- in that case, never updates from remote projection or calendar settings.
+  IF NEW.updated_by IS DISTINCT FROM NEW.member_id AND NOT (TG_OP = 'INSERT' AND NEW.updated_by IS NULL
+    AND NEW.series_id IS NOT NULL
+    AND NEW.kind IN ('meeting','task') AND NEW.source = 'native') THEN RETURN NEW; END IF;
   IF TG_OP = 'INSERT' THEN
     IF NEW.source <> 'native' OR NEW.time_mode = 'date_only' OR NEW.deleted_at IS NOT NULL THEN RETURN NEW; END IF;
     SELECT c.* INTO v_calendar FROM public.time_calendar_calendars c
     JOIN public.time_calendar_accounts a ON a.id = c.account_id
     WHERE c.member_id = NEW.member_id AND c.workspace_id = NEW.workspace_id AND c.is_destination
+      AND c.read_enabled AND c.access_role IN ('writer','owner')
       AND c.state = 'active' AND a.status = 'active' AND a.access_mode = 'read_write'
       AND (a.settings->>'export_default' = 'all_timed' AND NEW.time_mode = 'timed'
         OR a.settings->>'export_default' = 'meetings' AND NEW.kind = 'meeting')
-      AND (NEW.series_id IS NULL OR NEW.plan_date <
-        (statement_timestamp() AT TIME ZONE NEW.time_zone)::date + (a.settings->>'export_horizon_days')::integer)
+      AND (NEW.series_id IS NULL OR NEW.plan_date BETWEEN
+        (statement_timestamp() AT TIME ZONE NEW.time_zone)::date AND
+        (statement_timestamp() AT TIME ZONE NEW.time_zone)::date + (a.settings->>'export_horizon_days')::integer - 1)
     ORDER BY a.connected_at,c.id LIMIT 1;
     IF FOUND THEN
       SELECT settings INTO v_settings FROM public.time_calendar_accounts WHERE id = v_calendar.account_id;

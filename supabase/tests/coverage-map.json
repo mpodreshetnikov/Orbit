@@ -229,7 +229,8 @@
     ],
     "supabase/db/functions/time_calendar_outbox.sql": [
       "supabase/tests/functions/time_calendar_outbox_test.sql",
-      "supabase/tests/functions/time_calendar_recovery_declined_test.sql"
+      "supabase/tests/functions/time_calendar_recovery_declined_test.sql",
+      "supabase/tests/functions/time_timer_calendar_review_test.sql"
     ],
     "supabase/db/functions/time_calendar_sync.sql": [
       "supabase/tests/functions/time_calendar_sync_test.sql",
@@ -242,7 +243,10 @@
       "supabase/tests/functions/time_calendar_accounts_test.sql"
     ],
     "supabase/db/functions/time_mcp.sql": ["supabase/tests/functions/time_mcp_test.sql"],
-    "supabase/db/functions/time_timer.sql": ["supabase/tests/functions/time_timer_test.sql"],
+    "supabase/db/functions/time_timer.sql": [
+      "supabase/tests/functions/time_timer_test.sql",
+      "supabase/tests/functions/time_timer_calendar_review_test.sql"
+    ],
     "supabase/db/functions/time_work_entries.sql": [
       "supabase/tests/functions/time_work_entries_test.sql"
     ],
@@ -253,7 +257,8 @@
       "supabase/tests/functions/time_notifications_test.sql"
     ],
     "supabase/db/functions/time_recurrences.sql": [
-      "supabase/tests/functions/time_recurrences_test.sql"
+      "supabase/tests/functions/time_recurrences_test.sql",
+      "supabase/tests/functions/time_timer_calendar_review_test.sql"
     ],
     "supabase/db/functions/time_plans.sql": ["supabase/tests/functions/time_plans_test.sql"],
     "supabase/db/functions/time_goal_periods.sql": [

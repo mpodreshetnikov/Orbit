@@ -20,12 +20,29 @@ END;
 $$;
 
 CREATE OR REPLACE FUNCTION public.time_timer_open_intervals(p_group uuid,p_member uuid,p_at timestamptz,p_tz text,p_actor uuid)
-RETURNS void LANGUAGE sql SET search_path = '' AS $$
+RETURNS void LANGUAGE plpgsql SET search_path = '' AS $$
+DECLARE
+  v_scope record;
+BEGIN
+  -- User-driven opens snapshot current task and project names under this definer.
+  -- Recheck every active task participant before creating those snapshots.
+  IF p_actor IS NOT NULL THEN
+    FOR v_scope IN SELECT DISTINCT s.workspace_id,t.team_id FROM public.time_work_sessions s
+      JOIN public.time_tasks t ON t.id = s.task_id AND t.workspace_id = s.workspace_id
+      WHERE s.member_id = p_member AND s.parallel_group_id = p_group AND s.finished_at IS NULL
+    LOOP
+      IF public.time_current_member(v_scope.workspace_id) IS DISTINCT FROM p_member THEN
+        RAISE insufficient_privilege USING MESSAGE = 'Forbidden';
+      END IF;
+      PERFORM public.time_require_task_team(v_scope.workspace_id,v_scope.team_id);
+    END LOOP;
+  END IF;
   INSERT INTO public.time_work_intervals (workspace_id,member_id,session_id,start_at,tz,created_by,updated_by)
   SELECT s.workspace_id,s.member_id,s.id,p_at,p_tz,p_actor,p_actor FROM public.time_work_sessions s
   WHERE s.member_id = p_member AND s.parallel_group_id = p_group AND s.finished_at IS NULL AND NOT EXISTS (
     SELECT FROM public.time_work_intervals i WHERE i.session_id = s.id AND i.end_at IS NULL AND i.deleted_at IS NULL
   );
+END;
 $$;
 
 CREATE OR REPLACE FUNCTION public.time_timer_close_sessions(p_timer public.time_timer_state,p_session_id uuid,p_at timestamptz,
@@ -196,7 +213,9 @@ BEGIN
       IF NOT v_existing OR v_target = v_timer.primary_session_id THEN v_timer.primary_session_id := v_session.id; END IF;
     END IF;
     IF v_type <> 'switch' OR NOT v_existing THEN v_status := 'running'; END IF;
-    IF v_status = 'running' THEN PERFORM public.time_timer_open_intervals(v_timer.parallel_group_id,v_actor,v_at,v_zone,v_actor); END IF;
+    IF v_status = 'running' THEN
+      PERFORM public.time_timer_open_intervals(v_timer.parallel_group_id,v_actor,v_at,v_zone,v_actor);
+    END IF;
     v_target := v_session.id;
   ELSIF v_type = 'pause' AND v_timer.status = 'running' THEN
     PERFORM public.time_timer_close_sessions(v_timer,NULL,v_at,'pause',false,v_actor);

@@ -490,6 +490,7 @@ RETURNS integer LANGUAGE plpgsql SET search_path = '' AS $$
 DECLARE
   v_series public.time_recurrence_series;
   v_plan public.time_plans;
+  v_export record;
   v_today date;
   v_count integer := 0;
 BEGIN
@@ -504,6 +505,32 @@ BEGIN
     FOR NO KEY UPDATE OF s,t SKIP LOCKED FOR KEY SHARE OF tm SKIP LOCKED LOOP
     v_today := (p_now AT TIME ZONE v_series.time_zone)::date;
     v_count := v_count + public.time_fill_recurrence(v_series,v_today,v_today + 89);
+    -- Older recurrence runs can materialize farther ahead than calendar consent.
+    -- Attach only unlocked, currently eligible slots that have no existing link.
+    FOR v_export IN SELECT p AS plan,d.calendar,d.settings FROM public.time_plans p
+      JOIN LATERAL (
+        SELECT c AS calendar,a.settings FROM public.time_calendar_calendars c
+        JOIN public.time_calendar_accounts a ON a.id = c.account_id
+        WHERE c.workspace_id = v_series.workspace_id AND c.member_id = v_series.member_id
+          AND c.is_destination AND c.read_enabled AND c.access_role IN ('writer','owner')
+          AND c.state = 'active' AND a.status = 'active' AND a.access_mode = 'read_write'
+          AND (a.settings->>'export_default' = 'all_timed' AND p.time_mode = 'timed'
+            OR a.settings->>'export_default' = 'meetings' AND p.kind = 'meeting')
+          AND p.plan_date < v_today + (a.settings->>'export_horizon_days')::integer
+        ORDER BY a.connected_at,c.id LIMIT 1
+      ) d ON true
+      WHERE p.series_id = v_series.id AND p.workspace_id = v_series.workspace_id AND p.member_id = v_series.member_id
+        AND p.team_id = v_series.team_id AND p.source = 'native' AND p.time_mode <> 'date_only'
+        AND NOT p.is_read_only AND p.canceled_at IS NULL AND p.completed_at IS NULL
+        AND p.deleted_at IS NULL AND p.plan_date BETWEEN v_today AND v_today + 89
+        AND NOT EXISTS (SELECT FROM public.time_calendar_links l WHERE l.plan_id = p.id)
+        -- Detach clears plan_id. The provider ID retains the original plan prefix.
+        AND NOT EXISTS (SELECT FROM public.time_calendar_links l WHERE l.origin = 'orbit' AND l.state = 'detached'
+          AND l.member_id = p.member_id AND l.workspace_id = p.workspace_id
+          AND l.provider_event_id LIKE 'orbit' || replace(p.id::text,'-','') || '%')
+      ORDER BY p.plan_date,p.id FOR UPDATE OF p SKIP LOCKED LOOP
+      PERFORM public.time_calendar_attach_plan(v_export.plan,v_export.calendar,v_export.settings);
+    END LOOP;
     FOR v_plan IN SELECT p.* FROM public.time_plans p WHERE p.series_id = v_series.id AND p.kind = 'task'
       AND p.task_id IS NULL AND p.deleted_at IS NULL AND p.completed_at IS NULL AND p.canceled_at IS NULL
       AND p.plan_date BETWEEN v_today AND v_today + 1 ORDER BY p.plan_date,p.id FOR UPDATE SKIP LOCKED LOOP
