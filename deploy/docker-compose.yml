@@ -126,6 +126,7 @@ services:
       SUPABASE_SERVICE_ROLE_KEY: ${SERVICE_ROLE_KEY:?}
       SUPABASE_JWT_SECRET: ${JWT_SECRET:?}
       MCP_SERVER_ENABLED: ${MCP_SERVER_ENABLED:-0}
+      MCP_TIME_ENABLED: ${MCP_TIME_ENABLED:-0}
       MCP_OAUTH_SIGNING_SECRET: ${MCP_OAUTH_SIGNING_SECRET:?}
       MCP_PUBLIC_ORIGIN: ${ORBIT_PUBLIC_URL:?}
       # Where the app sends the browser after signing in and out (src/lib/request-origin.ts).

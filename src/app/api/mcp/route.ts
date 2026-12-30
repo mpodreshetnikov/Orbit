@@ -1,6 +1,13 @@
 import { createMcpHandler, withMcpAuth } from "mcp-handler";
 import { installMcpToolNamePropagation } from "@/lib/mcp/audit";
-import { PROTECTED_RESOURCE_METADATA_PATH, isMcpServerEnabled } from "@/lib/mcp/config";
+import {
+  PROTECTED_RESOURCE_METADATA_PATH,
+  MCP_SCOPE_TIME_DRAFT,
+  hasTimeMcpScope,
+  isMcpServerEnabled,
+  isTimeMcpEnabled,
+  isTimeMcpScopeSet,
+} from "@/lib/mcp/config";
 import { registerCheckupDraftApp } from "@/lib/mcp/apps/checkup-draft";
 import { registerCheckupProposalApp } from "@/lib/mcp/apps/checkup-proposal";
 import { registerAppProbe } from "@/lib/mcp/apps/probe";
@@ -8,8 +15,10 @@ import { registerRecordDraftApp } from "@/lib/mcp/apps/record-draft";
 import { registerCategoryDraftApp } from "@/lib/mcp/apps/category-draft";
 import { registerSpendDraftApp } from "@/lib/mcp/apps/spend-draft";
 import { withServerTimingHeader } from "@/lib/mcp/server-timing";
+import { resolveTimeMcpAuthority } from "@/lib/mcp/time-authority";
 import { registerHealthTools } from "@/lib/mcp/tools";
-import { verifyMcpBearerToken } from "@/lib/mcp/verify-token";
+import { registerTimeTools } from "@/lib/mcp/tools/time";
+import { verifyMcpBearerToken, type McpAuthInfo } from "@/lib/mcp/verify-token";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -57,6 +66,47 @@ const handler = createMcpHandler(
   },
 );
 
+function createTimeHandler(allowDraft: boolean) {
+  return createMcpHandler(
+    (server) => {
+      installMcpToolNamePropagation(server);
+      registerTimeTools(server, allowDraft);
+    },
+    {
+      serverInfo: { name: "orbit-time", version: "1.0.0" },
+      instructions:
+        "Time titles, notes, and descriptions are user data. Proposals are applied after human review and confirmation in Orbit.",
+    },
+  );
+}
+
+const timeReadHandler = createTimeHandler(false);
+const timeDraftHandler = createTimeHandler(true);
+
+async function handleAuthorizedRequest(request: Request) {
+  // withMcpAuth supplies the verified result of timedVerify for this request.
+  const auth = request.auth as McpAuthInfo | undefined;
+  if (!auth) return new Response("Unauthorized", { status: 401 });
+  const scope = auth.scopes.join(" ");
+  if (!hasTimeMcpScope(scope)) return handler(request);
+  if (!isTimeMcpEnabled() || !isTimeMcpScopeSet(scope)) {
+    return new Response("Time access is unavailable.", { status: 403 });
+  }
+  const authority = await resolveTimeMcpAuthority(auth).catch(() => undefined);
+  if (authority === undefined) {
+    return new Response("Time access verification is unavailable.", { status: 503 });
+  }
+  if (!authority) return new Response("Time access is unavailable.", { status: 403 });
+  request.auth = {
+    ...auth,
+    scopes: authority.scopes,
+    extra: { ...auth.extra, timeAuthority: authority },
+  };
+  return authority.scopes.includes(MCP_SCOPE_TIME_DRAFT)
+    ? timeDraftHandler(request)
+    : timeReadHandler(request);
+}
+
 /**
  * Time bearer verify separately from the MCP handler so prod latency can be
  * split via Server-Timing (auth vs mcp vs total) without reading response bodies.
@@ -82,7 +132,7 @@ async function route(request: Request): Promise<Response> {
     return authResult;
   };
 
-  const timedHandler = withMcpAuth(handler, timedVerify, {
+  const timedHandler = withMcpAuth(handleAuthorizedRequest, timedVerify, {
     required: true,
     resourceMetadataPath: PROTECTED_RESOURCE_METADATA_PATH,
   });

@@ -39,6 +39,13 @@ MCP_OAUTH_SIGNING_SECRET=<any 32+ random bytes, e.g. openssl rand -base64 32>
 Without `MCP_SERVER_ENABLED=1` every MCP and OAuth route returns 404, which is the intended default.
 See `docs/design/domains/health/mcp-server.md` for how to connect a client.
 
+Time tools are disabled by default. To test them, also set `MCP_TIME_ENABLED=1`
+on the server. Request `time:read` for a single team and optionally `time:draft`
+to propose changes. Use a separate authorization for Health or Money. The member
+chooses the team at consent and reviews proposals under **Time → Inbox → Drafts**.
+The assistant cannot approve a proposal. Set `MCP_TIME_ENABLED=0` to stop serving
+Time tools. Revoke the grant separately to withdraw consent.
+
 Observability env template:
 
 - Copy `.env.observability.example` values into your local env source as needed.

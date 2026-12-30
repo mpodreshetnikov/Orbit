@@ -27,6 +27,8 @@ export function createUserScopedSupabaseClient(auth: McpAuthExtra): SupabaseClie
 }
 
 function mintUserScopedJwt(auth: McpAuthExtra): string {
+  if (auth.timeAuthority)
+    throw new Error("Time agent authority cannot issue a human database session.");
   return mintSupabaseUserJwt({
     userId: auth.authUserId,
     email: auth.userEmail,

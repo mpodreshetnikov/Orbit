@@ -4,6 +4,8 @@ const store = vi.hoisted(() => ({
   findGrantByAccessToken: vi.fn(),
   isGrantUserAllowed: vi.fn(),
   touchGrant: vi.fn(),
+  getOAuthAdminClient: vi.fn(),
+  resolveTimeGrant: vi.fn(),
 }));
 
 vi.mock("@/lib/mcp/oauth-store", () => store);
@@ -71,13 +73,170 @@ describe("POST /api/mcp", () => {
     store.findGrantByAccessToken.mockReset();
     store.isGrantUserAllowed.mockReset();
     store.touchGrant.mockReset();
+    store.resolveTimeGrant.mockReset();
+    store.getOAuthAdminClient.mockReset();
     store.findGrantByAccessToken.mockResolvedValue(VALID_GRANT);
     store.isGrantUserAllowed.mockResolvedValue(true);
     store.touchGrant.mockResolvedValue(undefined);
+    store.getOAuthAdminClient.mockReturnValue({ rpc: store.resolveTimeGrant });
   });
 
   afterEach(() => {
     vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+  });
+
+  describe("Time capability isolation", () => {
+    const protocol = { token: "fixture-access", headers: { "mcp-protocol-version": "2025-06-18" } };
+    const list = { jsonrpc: "2.0", id: 2, method: "tools/list", params: {} };
+
+    beforeEach(() => {
+      vi.stubEnv("MCP_TIME_ENABLED", "1");
+    });
+
+    function timeGrant(scope: string, liveScopes: string[] = scope.split(" ")) {
+      store.findGrantByAccessToken.mockResolvedValue({ ...VALID_GRANT, scope });
+      store.resolveTimeGrant.mockResolvedValue({
+        data: [
+          {
+            workspace_id: "fixture-workspace",
+            team_id: "fixture-team",
+            agent_member_id: "fixture-agent",
+            sponsor_member_id: "fixture-sponsor",
+            scopes: liveScopes,
+          },
+        ],
+        error: null,
+      });
+    }
+
+    async function toolNames() {
+      const response = await callMcp(list, protocol);
+      expect(response.status).toBe(200);
+      const body = (await readJsonRpc(response)) as { result: { tools: { name: string }[] } };
+      return body.result.tools.map((tool) => tool.name);
+    }
+
+    it("keeps the existing tool registry for the Health connection", async () => {
+      const names = await toolNames();
+      expect(names).toContain("list_persons");
+      expect(names.some((name) => name.startsWith("time_"))).toBe(false);
+      expect(store.resolveTimeGrant).not.toHaveBeenCalled();
+    }, 15_000);
+
+    it.each(["time:read", "time:read time:draft"])(
+      "exposes only Time tools within %s",
+      async (scope) => {
+        timeGrant(scope);
+        const names = await toolNames();
+        expect(names).toContain("time_list_tasks");
+        expect(names.every((name) => name.startsWith("time_"))).toBe(true);
+        const writes = names.filter((name) =>
+          /propose|withdraw|confirm|create|update|delete/.test(name),
+        );
+        expect(writes).toEqual(
+          scope.includes("time:draft") ? ["time_propose", "time_withdraw_draft"] : [],
+        );
+        expect(store.resolveTimeGrant).toHaveBeenCalledWith("time_mcp_resolve_grant", {
+          p_grant_id: VALID_GRANT.id,
+          p_auth_user_id: VALID_GRANT.auth_user_id,
+          p_client_id: VALID_GRANT.client_id,
+        });
+      },
+    );
+
+    it("limits the tool registry to the live Time grant scopes", async () => {
+      timeGrant("time:read time:draft", ["time:read"]);
+      expect(await toolNames()).not.toContain("time_propose");
+    });
+
+    it.each(["time:write", "time:draft", "time:read health:read", "time:read money:read"])(
+      "rejects %s before establishing a database session",
+      async (scope) => {
+        timeGrant(scope);
+        expect((await callMcp(list, protocol)).status).toBe(403);
+        expect(store.resolveTimeGrant).not.toHaveBeenCalled();
+      },
+    );
+
+    it("requires the Time switch and a live scoped grant", async () => {
+      timeGrant("time:read");
+      vi.stubEnv("MCP_TIME_ENABLED", "");
+      expect((await callMcp(list, protocol)).status).toBe(403);
+      expect(store.resolveTimeGrant).not.toHaveBeenCalled();
+      vi.stubEnv("MCP_TIME_ENABLED", "1");
+      store.resolveTimeGrant.mockResolvedValue({ data: [], error: null });
+      expect((await callMcp(list, protocol)).status).toBe(403);
+    });
+
+    it("rejects extra arguments on draft proposals", async () => {
+      timeGrant("time:read time:draft");
+      const response = await callMcp(
+        {
+          jsonrpc: "2.0",
+          id: 3,
+          method: "tools/call",
+          params: {
+            name: "time_propose",
+            arguments: {
+              title: "Test",
+              ops: [{ op_key: "test", type: "task.create" }],
+              confirm: true,
+            },
+          },
+        },
+        protocol,
+      );
+      const message = await readJsonRpc(response);
+      expect(message.result).toMatchObject({ isError: true });
+    });
+
+    it("returns a browser review link after the scoped draft RPC", async () => {
+      timeGrant("time:read time:draft");
+      const draftId = "11111111-2222-4333-8444-555555555555";
+      const request = vi.fn(async (_url: string, _init: RequestInit) =>
+        Response.json({
+          id: draftId,
+          revision: 1,
+          status: "pending",
+          expires_at: "2027-01-01T00:00:00Z",
+        }),
+      );
+      vi.stubGlobal("fetch", request);
+      const response = await callMcp(
+        {
+          jsonrpc: "2.0",
+          id: 4,
+          method: "tools/call",
+          params: {
+            name: "time_propose",
+            arguments: {
+              title: "Test",
+              ops: [{ op_key: "test", type: "task.create", args: { title: "Example" } }],
+            },
+          },
+        },
+        protocol,
+      );
+      const message = await readJsonRpc(response);
+      expect(message.result).toMatchObject({
+        structuredContent: {
+          draft_id: draftId,
+          revision: 1,
+          status: "pending",
+          review_url: `https://app.test/time?section=drafts&draft=${draftId}`,
+        },
+      });
+      const dbRequests = request.mock.calls.filter(([url]) =>
+        url.startsWith("https://project.supabase.co/"),
+      );
+      expect(dbRequests).toEqual([
+        [
+          "https://project.supabase.co/rest/v1/rpc/time_agent_create_draft",
+          expect.objectContaining({ method: "POST" }),
+        ],
+      ]);
+    });
   });
 
   describe("authentication challenge", () => {
