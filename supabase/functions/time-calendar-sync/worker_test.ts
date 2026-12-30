@@ -4,8 +4,9 @@ import {
   calendarWatchToken,
   encryptCalendarRefreshToken,
 } from "../../calendar-credentials.ts";
+import type { CalendarEvent } from "./events.ts";
 import { calendarStore } from "./store.ts";
-import type { AccountClaim, OutboxClaim } from "./store.ts";
+import type { AccountClaim, CalendarRangeClaim, OutboxClaim } from "./store.ts";
 import { runCalendarWorker } from "./worker.ts";
 
 const FIXED = Date.parse("2026-03-29T11:00:00Z");
@@ -13,6 +14,15 @@ const KEYS = calendarKeyring(JSON.stringify({ 1: btoa("x".repeat(32)) }));
 const PLAN_ID = "bb309ca6-f28b-4c54-ba81-2ef7295fc51f";
 const PROVIDER_EVENT_ID = "orbit1234567890a";
 const ACCESS = "https://www.googleapis.com/auth/calendar.events";
+const DEFAULT_CALENDAR: AccountClaim["calendars"][number] = {
+  id: "cal-1",
+  provider_calendar_id: "calendar@example.test",
+  time_zone: "Europe/Berlin",
+  access_role: "owner",
+  sync_token: "old",
+  window_from: "2026-02-27",
+  window_to: "2026-06-28",
+};
 
 function event(extra: Record<string, unknown> = {}) {
   return {
@@ -41,17 +51,7 @@ async function fixture(options: {
     consecutive_failures: 0,
     member_time_zone: "Asia/Krasnoyarsk",
     credentials: await encryptCalendarRefreshToken("refresh-fixture", KEYS, "google-account"),
-    calendars: [
-      {
-        id: "cal-1",
-        provider_calendar_id: "calendar@example.test",
-        time_zone: "Europe/Berlin",
-        access_role: "owner",
-        sync_token: "old",
-        window_from: "2026-02-27",
-        window_to: "2026-06-28",
-      },
-    ],
+    calendars: [DEFAULT_CALENDAR],
     ...options.account,
   };
   const writes: [string, Record<string, unknown>][] = [];
@@ -62,7 +62,9 @@ async function fixture(options: {
         writes.push([name, args]);
         return Promise.resolve({
           data:
-            name === "time_calendar_worker_claim" ? [account] : (options.rpc?.(name, args) ?? null),
+            name === "time_calendar_worker_claim"
+              ? [account]
+              : (options.rpc?.(name, args) ?? (name.endsWith("_ranges") ? [] : null)),
           error: null,
         });
       },
@@ -97,6 +99,14 @@ Deno.test(
   "expired incremental cursor resets without sending cancellation on an empty full pass",
   async () => {
     const { writes, requests } = await fixture({
+      account: {
+        calendars: [
+          {
+            ...DEFAULT_CALENDAR,
+            loaded_ranges: [{ window_from: "2025-11-01", window_to: "2025-11-02" }],
+          },
+        ],
+      },
       google(url) {
         return url.searchParams.has("syncToken")
           ? Response.json({ error: { code: 410 } }, { status: 410 })
@@ -340,11 +350,8 @@ Deno.test(
       account: {
         calendars: [
           {
-            id: "cal-1",
-            provider_calendar_id: "calendar@example.test",
-            time_zone: "Europe/Berlin",
+            ...DEFAULT_CALENDAR,
             access_role: "reader",
-            sync_token: "old",
             window_from: "2026-02-26",
             window_to: "2026-06-27",
           },
@@ -394,5 +401,263 @@ Deno.test(
     assertEquals(query.get("syncToken"), null);
     assertEquals(query.get("timeMin"), "2026-06-26T17:00:00Z");
     assertEquals(query.get("timeMax"), "2026-06-27T22:00:00Z");
+  },
+);
+
+const VIEW_RANGE: CalendarRangeClaim = {
+  id: "october-view",
+  calendar_id: "cal-1",
+  window_from: "2026-10-25",
+  window_to: "2026-10-26",
+  page_token: null,
+};
+
+Deno.test(
+  "viewed ranges use bounded Google pages and resume independently of incremental sync",
+  async () => {
+    let pending: CalendarRangeClaim | undefined = VIEW_RANGE;
+    const runTick = () =>
+      fixture({
+        rpc(name, args) {
+          if (name.endsWith("_ranges")) return pending ? [pending] : [];
+          if (name.endsWith("_ingest_range")) {
+            const next = args.p_next_page_token as string | null;
+            pending = next ? { ...VIEW_RANGE, page_token: next } : undefined;
+          }
+          return null;
+        },
+        google(url) {
+          if (url.searchParams.get("singleEvents") !== "true") {
+            return Response.json({ items: [], nextSyncToken: "incremental" });
+          }
+          if (url.searchParams.has("pageToken")) {
+            return Response.json({ kind: "calendar#events" });
+          }
+          const allDay = (id: string, start: string, end: string) =>
+            event({ id, start: { date: start }, end: { date: end }, extendedProperties: {} });
+          return Response.json({
+            items: [
+              event({
+                id: "moved-instance",
+                recurringEventId: "series",
+                originalStartTime: { date: "2026-10-24" },
+                start: { date: "2026-10-25" },
+                end: { date: "2026-10-26" },
+                extendedProperties: {},
+              }),
+              allDay("overlapping-all-day", "2026-10-23", "2026-10-26"),
+              event({
+                id: "overlapping-timed",
+                start: { dateTime: "2026-10-24T16:00:00Z" },
+                end: { dateTime: "2026-10-24T18:00:00Z" },
+                extendedProperties: {},
+              }),
+              event({
+                id: "next-member-day",
+                start: { dateTime: "2026-10-25T17:00:00Z" },
+                end: { dateTime: "2026-10-25T18:00:00Z" },
+                extendedProperties: {},
+              }),
+              allDay("next-calendar-day", "2026-10-26", "2026-10-27"),
+              { id: "remote-tombstone", status: "cancelled" },
+              {},
+              ...Array.from({ length: 393 }, (_, index) =>
+                allDay(`additional-${index}`, "2026-10-25", "2026-10-26"),
+              ),
+            ],
+            nextPageToken: "page-two",
+          });
+        },
+      });
+
+    const first = await runTick();
+    const second = await runTick();
+    const done = await runTick();
+    const expandedRequests = [...first.requests, ...second.requests, ...done.requests]
+      .map((request) => new URL(request.slice(4)).searchParams)
+      .filter((query) => query.get("singleEvents") === "true");
+    assertEquals(
+      expandedRequests.map((query) => Object.fromEntries(query)),
+      [
+        {
+          maxResults: "400",
+          singleEvents: "true",
+          timeMin: "2026-10-24T17:00:00Z",
+          timeMax: "2026-10-25T23:00:00Z",
+        },
+        {
+          maxResults: "400",
+          singleEvents: "true",
+          timeMin: "2026-10-24T17:00:00Z",
+          timeMax: "2026-10-25T23:00:00Z",
+          pageToken: "page-two",
+        },
+      ],
+    );
+    const pages = [...first.writes, ...second.writes, ...done.writes]
+      .filter(([name]) => name.endsWith("_ingest_range"))
+      .map(([, args]) => args);
+    assertEquals(
+      pages.map((page) => page.p_request_id),
+      [VIEW_RANGE.id, VIEW_RANGE.id],
+    );
+    assertEquals(
+      pages.map((page) => page.p_next_page_token),
+      ["page-two", null],
+    );
+    assertEquals(
+      pages.map((page) => page.p_warning_count),
+      [1, 0],
+    );
+    const events = pages[0].p_events as CalendarEvent[];
+    assertEquals(
+      events.map((item) => item.provider_event_id),
+      [
+        "moved-instance",
+        "overlapping-all-day",
+        "overlapping-timed",
+        ...Array.from({ length: 393 }, (_, index) => `additional-${index}`),
+      ],
+    );
+    assertEquals(
+      events.every((item) => item.importable),
+      true,
+    );
+    assertEquals([events[0].kind, events[0].original_start], ["instance", "2026-10-24"]);
+    assertEquals(pages[1].p_events, []);
+    for (const tick of [first, second, done]) {
+      const ingest = tick.writes.find(([name]) => name.endsWith("_ingest"))?.[1];
+      assertEquals(ingest?.p_next_sync_token, "incremental");
+      assertEquals(ingest?.p_window_to, "2026-06-28");
+    }
+  },
+);
+
+Deno.test("range continuation failures preserve the normal sync cursor", async () => {
+  for (const status of [400, 410, 429]) {
+    const { statuses, writes } = await fixture({
+      rpc(name) {
+        if (name.endsWith("_ranges")) return [{ ...VIEW_RANGE, page_token: "resume" }];
+        return null;
+      },
+      google(url) {
+        return url.searchParams.has("pageToken")
+          ? Response.json({ error: { code: status } }, { status })
+          : Response.json({ items: [], nextSyncToken: "incremental" });
+      },
+    });
+    assertEquals(statuses, status === 429 ? ["error"] : ["active"]);
+    assertEquals(
+      writes.find(([name]) => name.endsWith("_ingest"))?.[1].p_next_sync_token,
+      "incremental",
+    );
+    assertEquals(
+      writes.some(([name]) => name.endsWith("_reset_cursor")),
+      false,
+    );
+    assertEquals(
+      writes.some(([name]) => name.endsWith("_ingest_range")),
+      false,
+    );
+    assertEquals(
+      writes.find(([name]) => name.endsWith("_reset_range"))?.[1].p_request_id,
+      status === 429 ? undefined : VIEW_RANGE.id,
+    );
+  }
+});
+
+Deno.test("range backlog is limited to four pages per account per worker tick", async () => {
+  const { requests, writes } = await fixture({
+    rpc(name) {
+      if (name.endsWith("_ranges")) {
+        return Array.from({ length: 6 }, (_, index) => ({
+          ...VIEW_RANGE,
+          id: `range-${index}`,
+        }));
+      }
+      return null;
+    },
+    google(url) {
+      return url.searchParams.get("singleEvents") === "true"
+        ? Response.json({ items: [], nextPageToken: "more" })
+        : Response.json({ items: [], nextSyncToken: "incremental" });
+    },
+  });
+  assertEquals(requests.filter((request) => request.includes("singleEvents=true")).length, 4);
+  assertEquals(
+    writes.filter(([name]) => name.endsWith("_ingest_range")).map(([, args]) => args.p_request_id),
+    ["range-0", "range-1", "range-2", "range-3"],
+  );
+});
+
+Deno.test(
+  "incremental sync can import into disjoint loaded ranges without filling their gaps",
+  async () => {
+    const { requests, writes } = await fixture({
+      account: {
+        calendars: [
+          {
+            ...DEFAULT_CALENDAR,
+            access_role: "reader",
+            window_to: "2026-06-27",
+            loaded_ranges: [
+              { window_from: "2026-06-27", window_to: "2026-06-30" },
+              { window_from: "2026-10-24", window_to: "2026-10-26" },
+            ],
+          },
+        ],
+      },
+      google(url) {
+        const allDay = (id: string, date: string, end: string) =>
+          event({ id, start: { date }, end: { date: end }, extendedProperties: {} });
+        if (url.pathname.endsWith("/instances")) {
+          return Response.json({
+            items: url.searchParams.get("timeMin")?.startsWith("2026-10")
+              ? [
+                  {
+                    ...allDay("loaded-occurrence", "2026-10-24", "2026-10-25"),
+                    recurringEventId: "series",
+                    originalStartTime: { date: "2026-10-24" },
+                  },
+                ]
+              : [],
+          });
+        }
+        return Response.json({
+          items: [
+            event({ id: "series", recurrence: ["RRULE:FREQ=DAILY"] }),
+            allDay("loaded-single", "2026-10-25", "2026-10-26"),
+            allDay("unloaded-gap", "2026-08-01", "2026-08-02"),
+          ],
+          nextSyncToken: "incremental",
+        });
+      },
+    });
+    const expanded = requests.map((request) => new URL(request.slice(4))).slice(2);
+    assertEquals(
+      expanded.map((url) => url.pathname.endsWith("/instances")),
+      [true, true],
+    );
+    assertEquals(
+      expanded.map((url) => [url.searchParams.get("timeMin"), url.searchParams.get("timeMax")]),
+      [
+        ["2026-02-26T17:00:00Z", "2026-06-29T22:00:00Z"],
+        ["2026-10-23T17:00:00Z", "2026-10-25T23:00:00Z"],
+      ],
+    );
+    const ingest = writes.find(([name]) => name.endsWith("_ingest"))?.[1];
+    assertEquals(ingest?.p_window_to, "2026-06-28");
+    assertEquals(
+      (ingest?.p_events as CalendarEvent[]).map((item) => [
+        item.provider_event_id,
+        item.importable,
+      ]),
+      [
+        ["loaded-occurrence", true],
+        ["series", false],
+        ["loaded-single", true],
+        ["unloaded-gap", false],
+      ],
+    );
   },
 );

@@ -6,6 +6,11 @@ export interface CalendarSettings {
   import_declined?: boolean;
 }
 
+export interface CalendarDateRange {
+  window_from: string;
+  window_to: string;
+}
+
 export interface CalendarClaim {
   id: string;
   provider_calendar_id: string;
@@ -16,7 +21,14 @@ export interface CalendarClaim {
   full_sync_time_min?: string | null;
   window_from?: string | null;
   window_to?: string | null;
+  loaded_ranges?: CalendarDateRange[];
   last_full_sync_at?: string | null;
+}
+
+export interface CalendarRangeClaim extends CalendarDateRange {
+  id: string;
+  calendar_id: string;
+  page_token: string | null;
 }
 
 export interface AccountClaim {
@@ -96,6 +108,14 @@ export type AccountStatus =
 export interface CalendarStore {
   claim(): Promise<AccountClaim[]>;
   ingest(page: IngestPage): Promise<void>;
+  ranges(accountId: string): Promise<CalendarRangeClaim[]>;
+  ingestRange(
+    requestId: string,
+    events: CalendarEvent[],
+    pageToken: string | null,
+    warningCount: number,
+  ): Promise<void>;
+  resetRange(requestId: string): Promise<void>;
   resetCursor(calendarId: string): Promise<void>;
   updateCalendars(accountId: string, roster: CalendarRosterEntry[]): Promise<CalendarClaim[]>;
   calendarError(calendarId: string, errorCode: string): Promise<void>;
@@ -146,6 +166,18 @@ export function calendarStore(client: CalendarRpcClient, workerId: string): Cale
         p_window_to: page.to,
         p_warning_count: page.warningCount,
       });
+    },
+    ranges: (accountId) => rpc<CalendarRangeClaim[]>("ranges", { p_account_id: accountId }),
+    async ingestRange(requestId, events, pageToken, warningCount) {
+      await rpc("ingest_range", {
+        p_request_id: requestId,
+        p_events: events,
+        p_next_page_token: pageToken,
+        p_warning_count: warningCount,
+      });
+    },
+    async resetRange(requestId) {
+      await rpc("reset_range", { p_request_id: requestId });
     },
     async resetCursor(calendarId) {
       await rpc("reset_cursor", { p_calendar_id: calendarId });

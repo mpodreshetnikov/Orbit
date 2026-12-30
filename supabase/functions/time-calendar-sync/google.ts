@@ -1,6 +1,6 @@
 const API = "https://www.googleapis.com/calendar/v3/";
 const OAUTH = "https://oauth2.googleapis.com/token";
-const PAGE_SIZE = "250";
+const PAGE_SIZE = 250;
 
 export interface GoogleDate {
   date?: string;
@@ -277,7 +277,7 @@ export function googleCalendarClient(options: {
         await json(
           await call("users/me/calendarList", {
             pageToken,
-            maxResults: PAGE_SIZE,
+            maxResults: String(PAGE_SIZE),
             minAccessRole: "reader",
           }),
         ),
@@ -331,7 +331,7 @@ export function googleCalendarClient(options: {
       return readPage(
         await json(
           await call(eventPath(calendar), {
-            maxResults: PAGE_SIZE,
+            maxResults: String(PAGE_SIZE),
             singleEvents: "false",
             syncToken: query.syncToken,
             timeMin: query.syncToken ? undefined : query.timeMin,
@@ -346,11 +346,12 @@ export function googleCalendarClient(options: {
       timeMin: string,
       timeMax: string,
       pageToken?: string,
+      pageSize = PAGE_SIZE,
     ): Promise<GooglePage<GoogleEvent>> {
-      return readPage(
+      const page = readPage<GoogleEvent>(
         await json(
           await call(eventPath(calendar), {
-            maxResults: PAGE_SIZE,
+            maxResults: String(pageSize),
             singleEvents: "true",
             timeMin,
             timeMax,
@@ -359,6 +360,10 @@ export function googleCalendarClient(options: {
         ),
         "calendar#events",
       );
+      if (page.items.length > pageSize) {
+        throw new GoogleCalendarError(0, "invalid_provider_response");
+      }
+      return page;
     },
     async instances(
       calendar: string,
@@ -370,7 +375,7 @@ export function googleCalendarClient(options: {
       return readPage(
         await json(
           await call(`${eventPath(calendar, master)}/instances`, {
-            maxResults: PAGE_SIZE,
+            maxResults: String(PAGE_SIZE),
             timeMin,
             timeMax,
             showDeleted: "true",

@@ -1,13 +1,20 @@
 import { addDays, dayStartUtc, localDate, normalizeEvent, writableRole } from "./events.ts";
-import type { CalendarEvent, EventContext } from "./events.ts";
+import type { CalendarEvent, CalendarSnapshot, EventContext } from "./events.ts";
 import { GoogleCalendarError } from "./google.ts";
 import type { GoogleCalendarClient, GooglePage } from "./google.ts";
-import type { AccountClaim, CalendarClaim, CalendarRosterEntry, CalendarStore } from "./store.ts";
+import type {
+  AccountClaim,
+  CalendarClaim,
+  CalendarRangeClaim,
+  CalendarRosterEntry,
+  CalendarStore,
+} from "./store.ts";
 
 const MAX_PAGES_PER_TICK = 4;
 const MAX_INSTANCE_PAGES = 20;
 const WINDOW_DAYS_AHEAD = 91;
 const MAX_INGEST_EVENTS = 5000;
+const MAX_RANGE_EVENTS = 400;
 
 function backfillDays(value: number | undefined): number {
   return typeof value === "number" && [0, 30, 90, 365].includes(value) ? value : 30;
@@ -20,37 +27,74 @@ function calendarBoundary(date: string, context: EventContext, upper: boolean): 
   return memberMidnight > calendarMidnight === upper ? memberMidnight : calendarMidnight;
 }
 
-function readBounds(
-  account: AccountClaim,
-  calendar: CalendarClaim,
-  context: EventContext,
-  now: Date,
-) {
-  const today = localDate(now, account.member_time_zone);
-  const from =
-    (calendar.page_token && calendar.window_from) ||
-    addDays(today, -backfillDays(account.settings.backfill_days));
-  const to = (calendar.page_token && calendar.window_to) || addDays(today, WINDOW_DAYS_AHEAD);
+interface DateWindow {
+  from: string;
+  to: string;
+}
+
+function windowBounds({ from, to }: DateWindow, context: EventContext) {
   return {
     from,
     to,
-    timeMin: calendar.full_sync_time_min ?? calendarBoundary(from, context, false),
+    timeMin: calendarBoundary(from, context, false),
     timeMax: calendarBoundary(to, context, true),
     instantFrom: dayStartUtc(from, context.memberZone),
     instantTo: dayStartUtc(to, context.memberZone),
   };
 }
 
+function normalWindow(account: AccountClaim, calendar: CalendarClaim, now: Date): DateWindow {
+  const today = localDate(now, account.member_time_zone);
+  return {
+    from:
+      (calendar.page_token && calendar.window_from) ||
+      addDays(today, -backfillDays(account.settings.backfill_days)),
+    to: (calendar.page_token && calendar.window_to) || addDays(today, WINDOW_DAYS_AHEAD),
+  };
+}
+
+function mergeWindows(windows: DateWindow[]): DateWindow[] {
+  const merged: DateWindow[] = [];
+  for (const window of [...windows].sort((a, b) => a.from.localeCompare(b.from))) {
+    const previous = merged.at(-1);
+    if (!previous || previous.to < window.from) {
+      merged.push({ ...window });
+    } else if (previous.to < window.to) {
+      previous.to = window.to;
+    }
+  }
+  return merged;
+}
+
+function missingWindows({ from, to }: DateWindow, covered: DateWindow[]): DateWindow[] {
+  const missing: DateWindow[] = [];
+  for (const window of covered) {
+    const gapEnd = window.from < to ? window.from : to;
+    if (from < gapEnd) missing.push({ from, to: gapEnd });
+    if (from < window.to) from = window.to;
+    if (from >= to) return missing;
+  }
+  if (from < to) missing.push({ from, to });
+  return missing;
+}
+
+function overlaps(snapshot: CalendarSnapshot, bounds: ReturnType<typeof windowBounds>): boolean {
+  const from = snapshot.all_day ? bounds.from : bounds.instantFrom;
+  const to = snapshot.all_day ? bounds.to : bounds.instantTo;
+  return snapshot.start < to && (snapshot.start >= from || snapshot.end > from);
+}
+
 function restrictImport(
   event: CalendarEvent,
-  bounds: ReturnType<typeof readBounds>,
+  windows: ReturnType<typeof windowBounds>[],
 ): CalendarEvent {
   const snapshot = event.snapshot;
   if (!event.importable || !snapshot) return event;
-  const from = snapshot.all_day ? bounds.from : bounds.instantFrom;
-  const to = snapshot.all_day ? bounds.to : bounds.instantTo;
-  const overlaps = snapshot.start < to && (snapshot.start >= from || snapshot.end > from);
-  return { ...event, importable: overlaps && !event.payload.orbit_plan_id };
+  return {
+    ...event,
+    importable:
+      !event.payload.orbit_plan_id && windows.some((window) => overlaps(snapshot, window)),
+  };
 }
 
 export async function collectGooglePages<T>(
@@ -115,6 +159,49 @@ export function eventContext(
   };
 }
 
+export async function pullCalendarRange(
+  store: CalendarStore,
+  google: GoogleCalendarClient,
+  account: AccountClaim,
+  calendar: CalendarClaim,
+  range: CalendarRangeClaim,
+  canWrite: boolean,
+): Promise<void> {
+  const context = eventContext(account, calendar, canWrite);
+  const bounds = windowBounds({ from: range.window_from, to: range.window_to }, context);
+  const pageToken = range.page_token ?? undefined;
+  let page;
+  try {
+    page = await google.range(
+      calendar.provider_calendar_id,
+      bounds.timeMin,
+      bounds.timeMax,
+      pageToken,
+      MAX_RANGE_EVENTS,
+    );
+  } catch (error) {
+    if (!pageToken || !(error instanceof GoogleCalendarError) || ![400, 410].includes(error.status))
+      throw error;
+    await store.resetRange(range.id);
+    return;
+  }
+  if (page.nextPageToken && page.nextPageToken === pageToken) {
+    await store.resetRange(range.id);
+    throw new GoogleCalendarError(0, "invalid_provider_response");
+  }
+
+  const events = new Map<string, CalendarEvent>();
+  let warningCount = 0;
+  for (const raw of page.items) {
+    const { event, warnings } = normalizeEvent(raw, context, true);
+    warningCount += warnings;
+    if (event?.snapshot && event.status !== "cancelled" && overlaps(event.snapshot, bounds)) {
+      events.set(event.provider_event_id, restrictImport(event, [bounds]));
+    }
+  }
+  await store.ingestRange(range.id, [...events.values()], page.nextPageToken ?? null, warningCount);
+}
+
 export async function pullCalendar(
   store: CalendarStore,
   google: GoogleCalendarClient,
@@ -125,9 +212,23 @@ export async function pullCalendar(
   hasTime: () => boolean,
 ): Promise<void> {
   const context = eventContext(account, calendar, canWrite);
+  const loaded = (calendar.loaded_ranges ?? []).map(({ window_from, window_to }) => ({
+    from: window_from,
+    to: window_to,
+  }));
+  const covered = [...loaded];
+  if (calendar.window_from && calendar.window_to) {
+    covered.push({ from: calendar.window_from, to: calendar.window_to });
+  }
   let pageToken = calendar.page_token ?? undefined;
   let syncToken = calendar.sync_token ?? undefined;
-  let bounds = readBounds(account, calendar, context, now);
+  let window = normalWindow(account, calendar, now);
+  const importBounds = () =>
+    (syncToken ? mergeWindows([window, ...loaded]) : [window]).map((dates) =>
+      windowBounds(dates, context),
+    );
+  let windows = importBounds();
+  let timeMin = calendar.full_sync_time_min ?? calendarBoundary(window.from, context, false);
   const seen = new Set<string>(pageToken ? [pageToken] : []);
 
   for (let pageNumber = 0; pageNumber < MAX_PAGES_PER_TICK && hasTime(); pageNumber++) {
@@ -135,7 +236,7 @@ export async function pullCalendar(
       google.changes(calendar.provider_calendar_id, {
         pageToken,
         syncToken,
-        timeMin: syncToken ? undefined : bounds.timeMin,
+        timeMin: syncToken ? undefined : timeMin,
       });
     let page;
     try {
@@ -147,12 +248,9 @@ export async function pullCalendar(
       pageToken = undefined;
       syncToken = undefined;
       seen.clear();
-      bounds = readBounds(
-        account,
-        { ...calendar, page_token: null, full_sync_time_min: null },
-        context,
-        now,
-      );
+      window = normalWindow(account, { ...calendar, page_token: null }, now);
+      windows = importBounds();
+      timeMin = windows[0].timeMin;
       page = await read();
     }
 
@@ -174,47 +272,50 @@ export async function pullCalendar(
         event.status !== "cancelled" &&
         event.payload.event_type === "default"
       ) {
-        const occurrences = await collectGooglePages(
-          (token) =>
-            google.instances(
-              calendar.provider_calendar_id,
-              event.provider_event_id,
-              bounds.timeMin,
-              bounds.timeMax,
-              token,
-            ),
-          MAX_INSTANCE_PAGES,
-        );
-        for (const occurrence of occurrences) {
-          const instance = normalizeEvent(occurrence, context, true);
-          warningCount += instance.warnings;
-          if (instance.event) {
-            events.set(instance.event.provider_event_id, restrictImport(instance.event, bounds));
+        for (const bounds of windows) {
+          const occurrences = await collectGooglePages(
+            (token) =>
+              google.instances(
+                calendar.provider_calendar_id,
+                event.provider_event_id,
+                bounds.timeMin,
+                bounds.timeMax,
+                token,
+              ),
+            MAX_INSTANCE_PAGES,
+          );
+          for (const occurrence of occurrences) {
+            const instance = normalizeEvent(occurrence, context, true);
+            warningCount += instance.warnings;
+            if (instance.event) {
+              events.set(instance.event.provider_event_id, restrictImport(instance.event, windows));
+            }
           }
         }
       }
-      events.set(event.provider_event_id, restrictImport(event, bounds));
+      events.set(event.provider_event_id, restrictImport(event, windows));
     }
 
     // An incremental list cannot return an unchanged event just because its date entered
     // the window. Read Google's expanded events for the newly reached dates on the terminal page.
-    if (
-      syncToken &&
-      page.nextSyncToken &&
-      (!calendar.window_to || calendar.window_to < bounds.to)
-    ) {
-      const start =
-        calendar.window_to && calendar.window_to > bounds.from ? calendar.window_to : bounds.from;
-      const timeMin = calendarBoundary(start, context, false);
-      const horizon = await collectGooglePages(
-        (token) => google.range(calendar.provider_calendar_id, timeMin, bounds.timeMax, token),
-        MAX_INSTANCE_PAGES,
-      );
-      for (const raw of horizon) {
-        const { event, warnings } = normalizeEvent(raw, context, true);
-        warningCount += warnings;
-        if (event && !events.has(event.provider_event_id)) {
-          events.set(event.provider_event_id, restrictImport(event, bounds));
+    if (syncToken && page.nextSyncToken) {
+      for (const missing of missingWindows(window, mergeWindows(covered))) {
+        const bounds = windowBounds(missing, context);
+        const horizon = await collectGooglePages(
+          (token) =>
+            google.range(calendar.provider_calendar_id, bounds.timeMin, bounds.timeMax, token),
+          MAX_INSTANCE_PAGES,
+        );
+        for (const raw of horizon) {
+          const { event, warnings } = normalizeEvent(raw, context, true);
+          warningCount += warnings;
+          if (
+            event?.snapshot &&
+            overlaps(event.snapshot, bounds) &&
+            !events.has(event.provider_event_id)
+          ) {
+            events.set(event.provider_event_id, restrictImport(event, windows));
+          }
         }
       }
     }
@@ -227,9 +328,9 @@ export async function pullCalendar(
       warningCount,
       pageToken: page.nextPageToken ?? null,
       syncToken: page.nextSyncToken ?? null,
-      timeMin: syncToken ? null : bounds.timeMin,
-      from: bounds.from,
-      to: bounds.to,
+      timeMin: syncToken ? null : timeMin,
+      from: window.from,
+      to: window.to,
     });
     if (!page.nextPageToken) return;
     pageToken = page.nextPageToken;

@@ -2,13 +2,14 @@ import { decryptCalendarRefreshToken } from "../../calendar-credentials.ts";
 import type { CalendarKeyring } from "../../calendar-credentials.ts";
 import { GoogleCalendarError, googleCalendarClient } from "./google.ts";
 import { isTransient, pushOutbox, retryIn } from "./outbox.ts";
-import { pullCalendar, readRoster } from "./pull.ts";
+import { pullCalendar, pullCalendarRange, readRoster } from "./pull.ts";
 import type { AccountClaim, AccountStatus, CalendarStore } from "./store.ts";
 import { maintainCalendarWatch } from "./watch.ts";
 
 const SCOPE = "https://www.googleapis.com/auth/";
 const ROSTER_INTERVAL = 86_400_000;
 const WORKER_BUDGET = 35_000;
+const MAX_RANGE_PAGES_PER_TICK = 4;
 
 const WRITE_SCOPES = ["calendar", "calendar.events", "calendar.events.owned"].map(
   (scope) => SCOPE + scope,
@@ -91,19 +92,24 @@ export async function runCalendarWorker(store: CalendarStore, options: CalendarW
 
       // Keep reading other calendars if this account loses access to one calendar.
       const unavailable = new Set<string>();
-      for (const calendar of calendars) {
-        if (!hasTime()) break;
+      const pull = async (calendarId: string, run: () => Promise<void>) => {
         try {
-          await pullCalendar(store, google, account, calendar, canWrite, new Date(now()), hasTime);
+          await run();
         } catch (error) {
           if (
             !(error instanceof GoogleCalendarError) ||
             !["not_found", "insufficient_scope"].includes(error.code)
           )
             throw error;
-          unavailable.add(calendar.id);
-          await store.calendarError(calendar.id, error.code);
+          unavailable.add(calendarId);
+          await store.calendarError(calendarId, error.code);
         }
+      };
+      for (const calendar of calendars) {
+        if (!hasTime()) break;
+        await pull(calendar.id, () =>
+          pullCalendar(store, google, account, calendar, canWrite, new Date(now()), hasTime),
+        );
       }
 
       if (canWrite && hasTime()) {
@@ -114,6 +120,20 @@ export async function runCalendarWorker(store: CalendarStore, options: CalendarW
           wait,
           hasTime,
         });
+      }
+      if (hasTime() && calendars.some((calendar) => !unavailable.has(calendar.id))) {
+        const byId = new Map(calendars.map((calendar) => [calendar.id, calendar]));
+        const ranges = await store.ranges(account.account_id);
+        let pages = 0;
+        for (const range of ranges) {
+          if (!hasTime() || pages >= MAX_RANGE_PAGES_PER_TICK) break;
+          const calendar = byId.get(range.calendar_id);
+          if (!calendar || unavailable.has(calendar.id)) continue;
+          pages++;
+          await pull(calendar.id, () =>
+            pullCalendarRange(store, google, account, calendar, range, canWrite),
+          );
+        }
       }
       if (options.publicUrl && options.watchSecret && hasTime()) {
         await maintainCalendarWatch({
