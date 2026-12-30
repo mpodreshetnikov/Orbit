@@ -150,19 +150,27 @@ $$;
 CREATE OR REPLACE FUNCTION public.time_calendar_remove_imports(p_calendar_id uuid,p_keep_imported boolean,p_reason text)
 RETURNS void LANGUAGE plpgsql SET search_path = '' AS $$
 BEGIN
-  -- Kept meetings remain private or busy according to the owner's existing visibility.
   UPDATE public.time_plans p SET is_read_only = false,updated_by = NULL,
+    visibility = CASE WHEN p_reason = 'disconnected' THEN 'private' ELSE p.visibility END,
     deleted_at = CASE WHEN p_keep_imported THEN p.deleted_at ELSE coalesce(p.deleted_at,clock_timestamp()) END
-  FROM public.time_calendar_links l WHERE l.calendar_id = p_calendar_id AND l.origin = 'google' AND l.plan_id = p.id;
-  IF NOT p_keep_imported THEN
-    UPDATE public.time_calendar_links SET state = 'paused',conflict = NULL
-    WHERE calendar_id = p_calendar_id AND origin = 'google' AND plan_id IS NOT NULL;
+  FROM public.time_calendar_links l WHERE l.calendar_id = p_calendar_id AND l.plan_id = p.id AND p.source = 'calendar';
+
+  DELETE FROM public.time_calendar_outbox q USING public.time_calendar_links l
+  WHERE q.link_id = l.id AND l.calendar_id = p_calendar_id;
+  IF p_reason = 'disconnected' AND NOT p_keep_imported THEN
+    DELETE FROM public.time_calendar_links WHERE calendar_id = p_calendar_id AND origin = 'google' AND plan_id IS NOT NULL;
   END IF;
-  IF p_keep_imported THEN
-    UPDATE public.time_calendar_links SET plan_id = NULL,state = 'detached',detached_at = clock_timestamp(),
-      detached_reason = p_reason,conflict = NULL,baseline = '{}'
-    WHERE calendar_id = p_calendar_id AND origin = 'google' AND plan_id IS NOT NULL;
-  END IF;
+  -- Tombstones keep a fresh import from duplicating retained local meetings or old Orbit exports.
+  UPDATE public.time_calendar_links SET plan_id = NULL,state = 'detached',
+    detached_at = coalesce(detached_at,clock_timestamp()),detached_reason = coalesce(detached_reason,p_reason),
+    can_write = false,baseline = '{}',conflict = NULL,remote_etag = NULL,local_revision = NULL,
+    last_pulled_at = NULL,last_pushed_at = NULL,error_code = NULL
+  WHERE calendar_id = p_calendar_id AND (state = 'detached' OR origin = 'orbit' OR p_keep_imported OR p_reason = 'disconnected');
+  UPDATE public.time_calendar_links SET state = 'paused',can_write = false,baseline = '{}',
+    conflict = NULL,remote_etag = NULL,error_code = NULL
+  WHERE calendar_id = p_calendar_id AND origin = 'google' AND plan_id IS NOT NULL;
+  DELETE FROM public.time_calendar_channels WHERE calendar_id = p_calendar_id;
+  DELETE FROM public.time_calendar_pending_deletions WHERE calendar_id = p_calendar_id;
 END;
 $$;
 
@@ -228,8 +236,21 @@ BEGIN
   END LOOP;
   DELETE FROM public.time_calendar_oauth_states WHERE member_id = v_account.member_id;
   DELETE FROM public.time_calendar_credentials WHERE account_id = v_account.id;
-  UPDATE public.time_calendar_accounts SET status = 'disconnected',status_detail = NULL,worker_id = NULL,
-    lease_expires_at = NULL,paused_at = NULL,last_calendar_list_at = NULL WHERE id = v_account.id;
+  DELETE FROM public.time_calendar_channels WHERE account_id = v_account.id;
+  DELETE FROM public.time_calendar_sync_log WHERE account_id = v_account.id;
+  DELETE FROM public.time_calendar_events e USING public.time_calendar_calendars c
+    WHERE e.calendar_id = c.id AND c.account_id = v_account.id;
+  DELETE FROM public.time_calendar_ignored i USING public.time_calendar_calendars c
+    WHERE i.calendar_id = c.id AND c.account_id = v_account.id;
+  UPDATE public.time_calendar_calendars SET summary = 'Google Calendar',color_index = 0,time_zone = NULL,
+    access_role = 'free_busy_reader',is_primary = false,is_reference = false,read_enabled = false,is_destination = false,
+    share_mode = 'private',remind_for_imported = true,visible_in_view = true,sync_token = NULL,page_token = NULL,
+    full_sync_time_min = NULL,window_from = NULL,window_to = NULL,last_full_sync_at = NULL,last_incremental_at = NULL,state = 'removed'
+  WHERE account_id = v_account.id;
+  UPDATE public.time_calendar_accounts SET status = 'disconnected',status_detail = NULL,granted_scopes = '{}',
+    worker_id = NULL,lease_expires_at = NULL,paused_at = NULL,last_calendar_list_at = NULL,calendar_list_sync_token = NULL,
+    last_attempt_at = NULL,last_success_at = NULL,consecutive_failures = 0,next_attempt_at = 'infinity'
+  WHERE id = v_account.id;
 END;
 $$;
 

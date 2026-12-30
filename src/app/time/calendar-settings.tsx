@@ -167,7 +167,9 @@ export function CalendarSettingsDialog({
           </p>
         )}
         {checking ? (
-          <p role="status" className="text-sm text-muted-foreground">{common("loading")}</p>
+          <p role="status" className="text-sm text-muted-foreground">
+            {common("loading")}
+          </p>
         ) : !enabled ? (
           <p className="rounded-lg border p-3 text-sm text-muted-foreground">{t("unavailable")}</p>
         ) : settings.isPending ? (
@@ -241,8 +243,8 @@ export function CalendarSettingsDialog({
                 ))}
               {confirm && (
                 <section
-                tabIndex={-1}
-                ref={confirmation}
+                  tabIndex={-1}
+                  ref={confirmation}
                   aria-label={t("confirmation")}
                   className="grid gap-2 rounded-xl border border-amber-500/60 bg-amber-50 p-3 dark:bg-amber-950/30"
                 >

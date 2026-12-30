@@ -90,6 +90,14 @@ function AttentionItem({
   const t = useTranslations("time.googleCalendar");
   const common = useTranslations("common");
   const [confirm, setConfirm] = useState(false);
+  const errorHint =
+    entry.error_code === "precondition_failed"
+      ? "changedInGoogleHint"
+      : entry.state === "error" || entry.error_code
+        ? entry.plan_id
+          ? "slotSyncErrorHint"
+          : "syncErrorHint"
+        : undefined;
   return (
     <article className="grid min-w-0 gap-2 rounded-lg border p-3">
       <h4 className="break-words text-sm font-medium">{entry.title ?? t("untitledEvent")}</h4>
@@ -98,6 +106,7 @@ function AttentionItem({
           ? t("deletionsHeld", { count: entry.held_count ?? 0 })
           : t(`linkState.${entry.state}`)}
       </p>
+      {errorHint && <p className="text-sm text-muted-foreground">{t(errorHint)}</p>}
       {entry.state === "conflict" && <ConflictFields entry={entry} canWrite={canWrite} run={run} />}
       {entry.state === "held" && (
         <div className="grid gap-2">

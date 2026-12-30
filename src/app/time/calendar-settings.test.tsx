@@ -5,6 +5,7 @@ import { NextIntlClientProvider } from "next-intl";
 import { beforeEach, expect, it, vi } from "vitest";
 import type { TimeWorkspace } from "@/hooks/use-time-workspace";
 import messages from "@/messages/en.json";
+import russian from "@/messages/ru.json";
 import { CalendarSettingsDialog, calendarFeedback } from "./calendar-settings";
 
 const io = vi.hoisted(() => ({
@@ -56,9 +57,13 @@ const calendar = {
   remind_for_imported: true,
 };
 
-function show(enabled = true) {
+function show(enabled = true, locale: "en" | "ru" = "en") {
   render(
-    <NextIntlClientProvider locale="en" timeZone="UTC" messages={messages}>
+    <NextIntlClientProvider
+      locale={locale}
+      timeZone="UTC"
+      messages={locale === "ru" ? russian : messages}
+    >
       <CalendarSettingsDialog data={data} enabled={enabled} onClose={vi.fn()} />
     </NextIntlClientProvider>,
   );
@@ -82,7 +87,10 @@ it("gates Google consent when sync is unavailable", () => {
 it("opens Google consent in the explicitly chosen mode", async () => {
   io.settings.mockReturnValue({ data: { accounts: [], calendars: [], attention: [] } });
   const user = show();
-  await user.selectOptions(screen.getByLabelText("Google access"), "read_write");
+  const access = screen.getByRole("combobox", { name: "Google access" });
+  expect(access).toHaveValue("read_only");
+  await user.selectOptions(access, "read_write");
+  expect(access).toHaveValue("read_write");
   await user.click(screen.getByRole("button", { name: "Connect Google Calendar" }));
   expect(io.connect).toHaveBeenCalledWith({ accessMode: "read_write", accountId: undefined });
 });
@@ -142,4 +150,34 @@ it("recognizes only known feedback from the Calendar callback", () => {
     "insufficient_scope",
   );
   expect(calendarFeedback("?section=planner&calendar=anything")).toBeUndefined();
+});
+
+it("explains how to retry a changed Google event and recover from other sync errors in Russian", () => {
+  io.settings.mockReturnValue({
+    data: {
+      accounts: [account],
+      calendars: [calendar],
+      attention: [
+        {
+          id: "changed",
+          title: "Changed event",
+          plan_id: "changed-slot",
+          calendar_id: "calendar",
+          state: "error",
+          error_code: "precondition_failed",
+        },
+        {
+          id: "failed",
+          title: "Failed event",
+          plan_id: "failed-slot",
+          calendar_id: "calendar",
+          state: "error",
+          error_code: "provider_error",
+        },
+      ],
+    },
+  });
+  show(true, "ru");
+  expect(screen.getByText(/Событие изменилось.*подтвердите изменение ещё раз/)).toBeVisible();
+  expect(screen.getByText(/Проверьте подключение.*Оставить только в Orbit/)).toBeVisible();
 });

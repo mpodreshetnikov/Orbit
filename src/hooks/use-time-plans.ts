@@ -119,7 +119,7 @@ export function useTimePlans(workspaceId: string, range: PlanRange) {
         const plans = new Map<string, TimePlan>();
         for (let from = range.from; from <= range.to; ) {
           signal.throwIfAborted();
-          const to =
+          const to: string =
             Date.parse(range.to) - Date.parse(from) > 366 * 86_400_000
               ? addDays(from, 366)
               : range.to;

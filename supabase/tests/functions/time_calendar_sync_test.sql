@@ -173,5 +173,96 @@ RESET ROLE;
 SELECT ok((SELECT deleted_at IS NOT NULL FROM public.time_plans WHERE id = current_setting('test.s6.plan')::uuid),
   'explicit cancellation trashes an imported meeting without dependents');
 
+SET LOCAL ROLE authenticated;
+SELECT pg_temp.s6_sign_in('member');
+SELECT public.time_calendar_update_calendar(pg_temp.s6('workspace'),current_setting('test.s6.calendar')::uuid,
+  '{"is_destination":true}');
+SELECT set_config('test.s6.native',(public.time_create_plan(pg_temp.s6('workspace'),pg_temp.s6('native-request'),
+  jsonb_build_object('team_id',pg_temp.s6('team'),'kind','meeting','title','Orbit meeting','time_mode','timed',
+    'plan_date','2030-03-31','start_time','09:00','duration_minutes',30))).id::text,true);
+SELECT public.time_calendar_set_export(pg_temp.s6('workspace'),current_setting('test.s6.native')::uuid,
+  true,current_setting('test.s6.calendar')::uuid);
+RESET ROLE;
+SELECT is((SELECT count(*) FROM public.time_calendar_outbox WHERE account_id = pg_temp.s6('account')),1::bigint,
+  'the destination has an outstanding export before reading is disabled');
+SET LOCAL ROLE authenticated;
+SELECT public.time_calendar_update_calendar(pg_temp.s6('workspace'),current_setting('test.s6.calendar')::uuid,
+  '{"read_enabled":false}');
+SELECT public.time_calendar_update_calendar(pg_temp.s6('workspace'),current_setting('test.s6.calendar')::uuid,
+  '{"read_enabled":true}');
+RESET ROLE;
+SELECT ok(NOT EXISTS (SELECT FROM public.time_calendar_links WHERE plan_id = current_setting('test.s6.native')::uuid)
+  AND NOT EXISTS (SELECT FROM public.time_calendar_outbox WHERE account_id = pg_temp.s6('account'))
+  AND NOT (SELECT is_destination FROM public.time_calendar_calendars WHERE id = current_setting('test.s6.calendar')::uuid),
+  're-enabling reading leaves the former export detached and the write destination disabled');
+
+SET LOCAL ROLE service_role;
+SELECT public.time_calendar_worker_ingest(pg_temp.s6('worker'),current_setting('test.s6.calendar')::uuid,
+  jsonb_build_array(pg_temp.s6_event('retained','Retained meeting','2030-03-31T12:00:00Z','2030-03-31T13:00:00Z')),
+  NULL,'sync4','2030-03-01T00:00:00Z','2030-03-01','2030-05-01');
+SELECT public.time_calendar_worker_set_channel(pg_temp.s6('worker'),pg_temp.s6('account'),NULL,
+  pg_temp.s6('list-channel'),'list-resource',now() + interval '1 day');
+SELECT public.time_calendar_worker_set_channel(pg_temp.s6('worker'),pg_temp.s6('account'),current_setting('test.s6.calendar')::uuid,
+  pg_temp.s6('event-channel'),'event-resource',now() + interval '1 day');
+SELECT public.time_calendar_worker_ingest(pg_temp.s6('worker'),current_setting('test.s6.calendar')::uuid,
+  '[{"provider_event_id":"retained","status":"cancelled","kind":"single"}]',
+  'uncommitted-deletions',NULL,NULL,'2030-03-01','2030-05-01');
+
+SET LOCAL ROLE authenticated;
+SELECT pg_temp.s6_sign_in('owner');
+SELECT throws_ok(format('SELECT public.time_calendar_disconnect(%L,%L,true)',pg_temp.s6('workspace'),pg_temp.s6('account')),
+  '42501',NULL,'a workspace owner cannot disconnect another member’s account');
+SELECT pg_temp.s6_sign_in('member');
+SELECT public.time_calendar_set_export(pg_temp.s6('workspace'),current_setting('test.s6.native')::uuid,
+  true,current_setting('test.s6.calendar')::uuid);
+SELECT public.time_calendar_disconnect(pg_temp.s6('workspace'),pg_temp.s6('account'),true);
+RESET ROLE;
+SELECT ok((SELECT status = 'disconnected' AND worker_id IS NULL AND cardinality(granted_scopes) = 0
+  FROM public.time_calendar_accounts WHERE id = pg_temp.s6('account'))
+  AND NOT EXISTS (SELECT FROM public.time_calendar_credentials WHERE account_id = pg_temp.s6('account'))
+  AND NOT EXISTS (SELECT FROM public.time_calendar_channels WHERE account_id = pg_temp.s6('account')),
+  'disconnect retires the grant, leases and both watch types');
+SELECT ok(NOT EXISTS (SELECT FROM public.time_calendar_events WHERE calendar_id = current_setting('test.s6.calendar')::uuid)
+  AND NOT EXISTS (SELECT FROM public.time_calendar_pending_deletions WHERE calendar_id = current_setting('test.s6.calendar')::uuid)
+  AND NOT EXISTS (SELECT FROM public.time_calendar_outbox WHERE account_id = pg_temp.s6('account'))
+  AND NOT EXISTS (SELECT FROM public.time_calendar_links WHERE calendar_id = current_setting('test.s6.calendar')::uuid
+    AND (plan_id IS NOT NULL OR state <> 'detached' OR baseline <> '{}' OR remote_etag IS NOT NULL)),
+  'disconnect erases the mirror and all queued work and leaves only deduplication tombstones');
+SELECT ok((SELECT visibility = 'private' AND deleted_at IS NULL AND NOT is_read_only
+  FROM public.time_plans WHERE workspace_id = pg_temp.s6('workspace') AND title = 'Retained meeting'),
+  'kept imported meetings become editable private local slots');
+
+SET LOCAL ROLE authenticated;
+SELECT public.time_calendar_connect_start(pg_temp.s6('workspace'),'read_write',repeat('a',64),repeat('x',43),pg_temp.s6('account'));
+SELECT set_config('test.s6.reconnect',public.time_calendar_connect_consume(repeat('a',64))->>'consent_id',true);
+SET LOCAL ROLE service_role;
+SELECT throws_ok(format('SELECT public.time_calendar_connect_complete(%L,%L,%L,%L,%L,1,%L)',
+  current_setting('test.s6.reconnect'),'wrong-google-user','Wrong account','{}',repeat('x',32),repeat('y',16)),
+  'PT409',NULL,'reconnecting the old account requires the same Google identity');
+SELECT is(public.time_calendar_connect_complete(current_setting('test.s6.reconnect')::uuid,'google-user','Reconnected',
+  ARRAY['https://www.googleapis.com/auth/calendar.events','https://www.googleapis.com/auth/calendar.calendarlist.readonly'],
+  repeat('x',32),1,repeat('y',16))->>'status','active','the same Google identity can authorize a clean reconnect');
+SELECT public.time_calendar_worker_claim(pg_temp.s6('reconnect-worker'),1);
+SELECT public.time_calendar_worker_update_calendars(pg_temp.s6('reconnect-worker'),pg_temp.s6('account'),
+  '[{"provider_calendar_id":"primary","summary":"Current Google roster","access_role":"owner","is_primary":true}]');
+SELECT is(public.time_calendar_worker_claim_outbox(pg_temp.s6('reconnect-worker'),pg_temp.s6('account')),NULL::jsonb,
+  'a clean reconnect cannot deliver queued changes from the old connection');
+SELECT is(public.time_calendar_accept_webhook(pg_temp.s6('list-channel'),'list-resource','1'),false,
+  'a disconnected watch cannot wake the reconnected account');
+RESET ROLE;
+SELECT ok((SELECT NOT read_enabled AND NOT is_destination AND share_mode = 'private' AND summary = 'Current Google roster'
+  FROM public.time_calendar_calendars WHERE id = current_setting('test.s6.calendar')::uuid),
+  'reconnect loads current roster details without enabling past calendar selections');
+SET LOCAL ROLE authenticated;
+SELECT public.time_calendar_update_calendar(pg_temp.s6('workspace'),current_setting('test.s6.calendar')::uuid,'{"read_enabled":true}');
+SET LOCAL ROLE service_role;
+SELECT public.time_calendar_worker_ingest(pg_temp.s6('reconnect-worker'),current_setting('test.s6.calendar')::uuid,
+  jsonb_build_array(pg_temp.s6_event('retained','Fresh remote title','2030-03-31T12:00:00Z','2030-03-31T13:00:00Z')),
+  NULL,'fresh-cursor','2030-03-01T00:00:00Z','2030-03-01','2030-05-01');
+RESET ROLE;
+SELECT ok(NOT EXISTS (SELECT FROM public.time_plans WHERE workspace_id = pg_temp.s6('workspace') AND title = 'Fresh remote title')
+  AND EXISTS (SELECT FROM public.time_plans WHERE workspace_id = pg_temp.s6('workspace') AND title = 'Retained meeting'
+    AND visibility = 'private' AND deleted_at IS NULL),'a fresh import neither overwrites nor duplicates the retained local meeting');
+
 SELECT * FROM finish();
 ROLLBACK;

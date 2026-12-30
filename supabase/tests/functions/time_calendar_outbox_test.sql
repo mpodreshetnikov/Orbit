@@ -105,7 +105,7 @@ SELECT is((SELECT starts_at FROM public.time_plans WHERE id = current_setting('t
 SELECT public.time_calendar_delete_event(pg_temp.s6o('workspace'),current_setting('test.s6o.link')::uuid);
 
 RESET ROLE;
-UPDATE public.time_calendar_links SET remote_etag = 'changed-after-confirmation'
+UPDATE public.time_calendar_links SET remote_etag = 'changed-after-confirmation',error_code = 'precondition_failed'
 WHERE id = current_setting('test.s6o.link')::uuid;
 SET LOCAL ROLE service_role;
 SELECT set_config('test.s6o.delete',public.time_calendar_worker_claim_outbox(
@@ -120,5 +120,10 @@ SELECT ok((SELECT state = 'detached' AND plan_id IS NULL AND detached_at IS NOT 
 SELECT ok((SELECT deleted_at IS NULL FROM public.time_plans WHERE id = current_setting('test.s6o.plan')::uuid),
   'the explicit Google-only deletion keeps the Orbit slot');
 
+SELECT ok((SELECT error_code IS NULL FROM public.time_calendar_links
+  WHERE id = current_setting('test.s6o.link')::uuid), 'detaching clears the previous sync error');
+SET LOCAL ROLE authenticated;
+SELECT is(public.time_calendar_attention(pg_temp.s6o('workspace')),'[]'::jsonb,
+  'detached slots never remain in the attention queue');
 SELECT * FROM finish();
 ROLLBACK;
