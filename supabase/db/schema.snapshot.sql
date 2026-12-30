@@ -462,6 +462,92 @@ CREATE TABLE "public"."time_task_batches" (
 
 
 --
+-- Name: time_work_intervals; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE "public"."time_work_intervals" (
+    "id" "uuid" DEFAULT "gen_random_uuid"() NOT NULL,
+    "workspace_id" "uuid" NOT NULL,
+    "member_id" "uuid" NOT NULL,
+    "session_id" "uuid" NOT NULL,
+    "source" "text" NOT NULL,
+    "parallel_group_id" "uuid",
+    "start_at" timestamp with time zone NOT NULL,
+    "end_at" timestamp with time zone,
+    "tz" "text" NOT NULL,
+    "closed_reason" "text",
+    "needs_review" boolean DEFAULT false NOT NULL,
+    "is_edited" boolean DEFAULT false NOT NULL,
+    "is_time_approximate" boolean DEFAULT false NOT NULL,
+    "team_id_snapshot" "uuid",
+    "team_name_snapshot" "text",
+    "project_id_snapshot" "uuid",
+    "project_name_snapshot" "text",
+    "direction_id_snapshot" "uuid",
+    "direction_name_snapshot" "text",
+    "task_id_snapshot" "uuid",
+    "task_title_snapshot" "text",
+    "task_identifier_snapshot" "text",
+    "deleted_at" timestamp with time zone,
+    "hidden_by_session" boolean DEFAULT false NOT NULL,
+    "revision" integer DEFAULT 1 NOT NULL,
+    "created_at" timestamp with time zone DEFAULT "now"() NOT NULL,
+    "updated_at" timestamp with time zone DEFAULT "now"() NOT NULL,
+    "created_by" "uuid",
+    "updated_by" "uuid",
+    CONSTRAINT "time_work_intervals_check" CHECK (("isfinite"("end_at") AND ("end_at" = "date_trunc"('second'::"text", "end_at")) AND ("end_at" > "start_at") AND ("end_at" <= ("start_at" + '24:00:00'::interval)))),
+    CONSTRAINT "time_work_intervals_check1" CHECK ((("source" = 'timer'::"text") OR ("end_at" IS NOT NULL))),
+    CONSTRAINT "time_work_intervals_check2" CHECK ((("source" <> 'manual'::"text") OR ("end_at" >= ("start_at" + '00:01:00'::interval)))),
+    CONSTRAINT "time_work_intervals_check3" CHECK ((("source" = 'from_plan'::"text") OR (NOT "is_time_approximate"))),
+    CONSTRAINT "time_work_intervals_check4" CHECK ((("end_at" IS NULL) = ("closed_reason" IS NULL))),
+    CONSTRAINT "time_work_intervals_check5" CHECK (((NOT "hidden_by_session") OR ("deleted_at" IS NOT NULL))),
+    CONSTRAINT "time_work_intervals_closed_reason_check" CHECK (("closed_reason" = ANY (ARRAY['user'::"text", 'switch'::"text", 'pause'::"text", 'stop'::"text", 'task_closed'::"text", 'auto_cap'::"text"]))),
+    CONSTRAINT "time_work_intervals_revision_check" CHECK (("revision" > 0)),
+    CONSTRAINT "time_work_intervals_source_check" CHECK (("source" = ANY (ARRAY['timer'::"text", 'manual'::"text", 'from_plan'::"text"]))),
+    CONSTRAINT "time_work_intervals_start_at_check" CHECK (("isfinite"("start_at") AND ("start_at" = "date_trunc"('second'::"text", "start_at"))))
+);
+
+
+--
+-- Name: time_work_sessions; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE "public"."time_work_sessions" (
+    "id" "uuid" DEFAULT "gen_random_uuid"() NOT NULL,
+    "workspace_id" "uuid" NOT NULL,
+    "member_id" "uuid" NOT NULL,
+    "task_id" "uuid",
+    "plan_id" "uuid",
+    "plan_snapshot" "jsonb",
+    "title" "text",
+    "note" "text",
+    "source" "text" NOT NULL,
+    "parallel_group_id" "uuid",
+    "is_unplanned" boolean NOT NULL,
+    "started_at" timestamp with time zone NOT NULL,
+    "finished_at" timestamp with time zone,
+    "origin_draft_id" "uuid",
+    "deleted_at" timestamp with time zone,
+    "revision" integer DEFAULT 1 NOT NULL,
+    "created_at" timestamp with time zone DEFAULT "now"() NOT NULL,
+    "updated_at" timestamp with time zone DEFAULT "now"() NOT NULL,
+    "created_by" "uuid",
+    "updated_by" "uuid",
+    CONSTRAINT "time_work_sessions_check" CHECK (("isfinite"("finished_at") AND ("finished_at" >= "started_at"))),
+    CONSTRAINT "time_work_sessions_check1" CHECK ((("source" = 'timer'::"text") OR ("finished_at" IS NOT NULL))),
+    CONSTRAINT "time_work_sessions_check2" CHECK ((("source" <> 'timer'::"text") OR ("parallel_group_id" IS NOT NULL))),
+    CONSTRAINT "time_work_sessions_check3" CHECK ((("deleted_at" IS NULL) OR ("finished_at" IS NOT NULL))),
+    CONSTRAINT "time_work_sessions_check4" CHECK ((("plan_id" IS NULL) OR ("plan_snapshot" IS NOT NULL))),
+    CONSTRAINT "time_work_sessions_note_check" CHECK (("char_length"("note") <= 1000)),
+    CONSTRAINT "time_work_sessions_plan_snapshot_check" CHECK (("jsonb_typeof"("plan_snapshot") = 'object'::"text")),
+    CONSTRAINT "time_work_sessions_revision_check" CHECK (("revision" > 0)),
+    CONSTRAINT "time_work_sessions_source_check" CHECK (("source" = ANY (ARRAY['timer'::"text", 'manual'::"text", 'from_plan'::"text"]))),
+    CONSTRAINT "time_work_sessions_started_at_check" CHECK ("isfinite"("started_at")),
+    CONSTRAINT "time_work_sessions_title_check" CHECK (("char_length"("title") <= 500))
+);
+
+
+--
 -- Name: allowed_users; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -1533,6 +1619,25 @@ CREATE TABLE "public"."time_event_types" (
 
 
 --
+-- Name: time_focus_events; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE "public"."time_focus_events" (
+    "id" "uuid" DEFAULT "gen_random_uuid"() NOT NULL,
+    "workspace_id" "uuid" NOT NULL,
+    "member_id" "uuid" NOT NULL,
+    "parallel_group_id" "uuid" NOT NULL,
+    "session_id" "uuid",
+    "task_id" "uuid",
+    "kind" "text" NOT NULL,
+    "at" timestamp with time zone NOT NULL,
+    "device_id" "text",
+    CONSTRAINT "time_focus_events_device_id_check" CHECK (("char_length"("device_id") <= 200)),
+    CONSTRAINT "time_focus_events_kind_check" CHECK (("kind" = ANY (ARRAY['start'::"text", 'pause'::"text", 'resume'::"text", 'stop'::"text", 'switch'::"text", 'parallel_add'::"text", 'parallel_remove'::"text", 'auto_stop'::"text"])))
+);
+
+
+--
 -- Name: time_goal_directions; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -2110,6 +2215,41 @@ CREATE TABLE "public"."time_teams" (
     CONSTRAINT "time_teams_next_task_number_check" CHECK (("next_task_number" >= 1)),
     CONSTRAINT "time_teams_subtask_close_policy_check" CHECK (("subtask_close_policy" = ANY (ARRAY['ask'::"text", 'cascade'::"text", 'none'::"text"]))),
     CONSTRAINT "time_teams_subtask_max_depth_check" CHECK ((("subtask_max_depth" >= 1) AND ("subtask_max_depth" <= 8)))
+);
+
+
+--
+-- Name: time_timer_state; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE "public"."time_timer_state" (
+    "member_id" "uuid" NOT NULL,
+    "workspace_id" "uuid" NOT NULL,
+    "parallel_group_id" "uuid" NOT NULL,
+    "primary_session_id" "uuid" NOT NULL,
+    "status" "text" NOT NULL,
+    "status_changed_at" timestamp with time zone NOT NULL,
+    "revision" integer DEFAULT 1 NOT NULL,
+    "last_device_id" "text",
+    "updated_at" timestamp with time zone DEFAULT "now"() NOT NULL,
+    CONSTRAINT "time_timer_state_last_device_id_check" CHECK (("char_length"("last_device_id") <= 200)),
+    CONSTRAINT "time_timer_state_revision_check" CHECK (("revision" > 0)),
+    CONSTRAINT "time_timer_state_status_check" CHECK (("status" = ANY (ARRAY['running'::"text", 'paused'::"text"])))
+);
+
+
+--
+-- Name: time_tracking_requests; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE "public"."time_tracking_requests" (
+    "workspace_id" "uuid" NOT NULL,
+    "member_id" "uuid" NOT NULL,
+    "domain" "text" NOT NULL,
+    "request_id" "uuid" NOT NULL,
+    "payload_digest" "bytea" NOT NULL,
+    "entity_id" "uuid",
+    CONSTRAINT "time_tracking_requests_domain_check" CHECK (("domain" = ANY (ARRAY['manual'::"text", 'timer'::"text"])))
 );
 
 
@@ -2874,6 +3014,14 @@ ALTER TABLE ONLY "public"."time_event_types"
 
 
 --
+-- Name: time_focus_events time_focus_events_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_focus_events"
+    ADD CONSTRAINT "time_focus_events_pkey" PRIMARY KEY ("id");
+
+
+--
 -- Name: time_goal_directions time_goal_directions_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -3386,6 +3534,22 @@ ALTER TABLE ONLY "public"."time_teams"
 
 
 --
+-- Name: time_timer_state time_timer_state_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_timer_state"
+    ADD CONSTRAINT "time_timer_state_pkey" PRIMARY KEY ("member_id");
+
+
+--
+-- Name: time_tracking_requests time_tracking_requests_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_tracking_requests"
+    ADD CONSTRAINT "time_tracking_requests_pkey" PRIMARY KEY ("workspace_id", "member_id", "domain", "request_id");
+
+
+--
 -- Name: time_weekly_goals time_weekly_goals_continued_from_goal_id_key; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -3399,6 +3563,38 @@ ALTER TABLE ONLY "public"."time_weekly_goals"
 
 ALTER TABLE ONLY "public"."time_weekly_goals"
     ADD CONSTRAINT "time_weekly_goals_pkey" PRIMARY KEY ("id");
+
+
+--
+-- Name: time_work_intervals time_work_intervals_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_work_intervals"
+    ADD CONSTRAINT "time_work_intervals_pkey" PRIMARY KEY ("id");
+
+
+--
+-- Name: time_work_intervals time_work_no_overlap; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_work_intervals"
+    ADD CONSTRAINT "time_work_no_overlap" EXCLUDE USING "gist" ("member_id" WITH =, "tstzrange"("start_at", "end_at", '[)'::"text") WITH &&, COALESCE("parallel_group_id", "id") WITH <>) WHERE ((("deleted_at" IS NULL) AND ("source" <> 'from_plan'::"text")));
+
+
+--
+-- Name: time_work_sessions time_work_sessions_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_work_sessions"
+    ADD CONSTRAINT "time_work_sessions_pkey" PRIMARY KEY ("id");
+
+
+--
+-- Name: time_work_sessions time_work_sessions_workspace_id_member_id_id_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_work_sessions"
+    ADD CONSTRAINT "time_work_sessions_workspace_id_member_id_id_key" UNIQUE ("workspace_id", "member_id", "id");
 
 
 --
@@ -4500,6 +4696,13 @@ CREATE INDEX "time_entity_feed" ON "public"."time_activity" USING "btree" ("enti
 
 
 --
+-- Name: time_focus_events_by_member; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX "time_focus_events_by_member" ON "public"."time_focus_events" USING "btree" ("member_id", "at", "id");
+
+
+--
 -- Name: time_goal_directions_by_direction; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -4745,6 +4948,90 @@ CREATE INDEX "time_weekly_goals_project_week_order" ON "public"."time_weekly_goa
 
 
 --
+-- Name: time_work_active_task; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX "time_work_active_task" ON "public"."time_work_sessions" USING "btree" ("member_id", "task_id") WHERE (("task_id" IS NOT NULL) AND ("finished_at" IS NULL) AND ("deleted_at" IS NULL));
+
+
+--
+-- Name: time_work_actual_from_plan; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX "time_work_actual_from_plan" ON "public"."time_work_sessions" USING "btree" ("plan_id") WHERE (("source" = 'from_plan'::"text") AND ("plan_id" IS NOT NULL));
+
+
+--
+-- Name: time_work_intervals_by_member; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX "time_work_intervals_by_member" ON "public"."time_work_intervals" USING "btree" ("member_id", "start_at") WHERE ("deleted_at" IS NULL);
+
+
+--
+-- Name: time_work_intervals_by_project; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX "time_work_intervals_by_project" ON "public"."time_work_intervals" USING "btree" ("project_id_snapshot", "start_at") WHERE ("deleted_at" IS NULL);
+
+
+--
+-- Name: time_work_intervals_by_session; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX "time_work_intervals_by_session" ON "public"."time_work_intervals" USING "btree" ("session_id", "start_at", "id");
+
+
+--
+-- Name: time_work_intervals_by_task; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX "time_work_intervals_by_task" ON "public"."time_work_intervals" USING "btree" ("task_id_snapshot", "start_at") WHERE ("deleted_at" IS NULL);
+
+
+--
+-- Name: time_work_intervals_by_team; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX "time_work_intervals_by_team" ON "public"."time_work_intervals" USING "btree" ("team_id_snapshot", "start_at") WHERE ("deleted_at" IS NULL);
+
+
+--
+-- Name: time_work_one_open_interval; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX "time_work_one_open_interval" ON "public"."time_work_intervals" USING "btree" ("session_id") WHERE (("end_at" IS NULL) AND ("deleted_at" IS NULL));
+
+
+--
+-- Name: time_work_review; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX "time_work_review" ON "public"."time_work_intervals" USING "btree" ("member_id", "start_at") WHERE ("needs_review" AND ("deleted_at" IS NULL));
+
+
+--
+-- Name: time_work_sessions_active_group; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX "time_work_sessions_active_group" ON "public"."time_work_sessions" USING "btree" ("member_id", "parallel_group_id") WHERE ("finished_at" IS NULL);
+
+
+--
+-- Name: time_work_sessions_by_member; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX "time_work_sessions_by_member" ON "public"."time_work_sessions" USING "btree" ("member_id", "started_at", "id");
+
+
+--
+-- Name: time_work_sessions_by_task; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX "time_work_sessions_by_task" ON "public"."time_work_sessions" USING "btree" ("task_id") WHERE ("task_id" IS NOT NULL);
+
+
+--
 -- Name: time_workflow_default_per_type; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -4986,6 +5273,42 @@ CREATE CONSTRAINT TRIGGER "time_task_tree_update" AFTER UPDATE ON "public"."time
 --
 -- Name: time_weekly_goals time_weekly_goal_publish_change; Type: TRIGGER; Schema: public; Owner: -
 --
+--
+-- Name: time_work_intervals time_work_interval_activity; Type: TRIGGER; Schema: public; Owner: -
+--
+--
+-- Name: time_work_intervals time_work_interval_prepare; Type: TRIGGER; Schema: public; Owner: -
+--
+--
+-- Name: time_work_intervals time_work_interval_timer_binding; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE CONSTRAINT TRIGGER "time_work_interval_timer_binding" AFTER INSERT OR DELETE OR UPDATE ON "public"."time_work_intervals" DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION "public"."time_check_timer_binding"();
+
+
+--
+-- Name: time_work_sessions time_work_session_activity; Type: TRIGGER; Schema: public; Owner: -
+--
+--
+-- Name: time_work_sessions time_work_session_prepare; Type: TRIGGER; Schema: public; Owner: -
+--
+--
+-- Name: time_work_sessions time_work_session_timer_binding; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE CONSTRAINT TRIGGER "time_work_session_timer_binding" AFTER INSERT OR DELETE OR UPDATE ON "public"."time_work_sessions" DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION "public"."time_check_timer_binding"();
+
+
+--
+-- Name: time_work_sessions time_work_session_trash; Type: TRIGGER; Schema: public; Owner: -
+--
+--
+-- Name: time_timer_state time_work_timer_binding; Type: TRIGGER; Schema: public; Owner: -
+--
+
+CREATE CONSTRAINT TRIGGER "time_work_timer_binding" AFTER INSERT OR DELETE OR UPDATE ON "public"."time_timer_state" DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION "public"."time_check_timer_binding"();
+
+
 --
 -- Name: time_workflow_states time_workflow_revision; Type: TRIGGER; Schema: public; Owner: -
 --
@@ -5931,6 +6254,30 @@ ALTER TABLE ONLY "public"."time_directions"
 
 
 --
+-- Name: time_focus_events time_focus_events_session_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_focus_events"
+    ADD CONSTRAINT "time_focus_events_session_id_fkey" FOREIGN KEY ("session_id") REFERENCES "public"."time_work_sessions"("id") ON DELETE SET NULL;
+
+
+--
+-- Name: time_focus_events time_focus_events_workspace_id_member_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_focus_events"
+    ADD CONSTRAINT "time_focus_events_workspace_id_member_id_fkey" FOREIGN KEY ("workspace_id", "member_id") REFERENCES "public"."time_members"("workspace_id", "id");
+
+
+--
+-- Name: time_focus_events time_focus_events_workspace_id_task_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_focus_events"
+    ADD CONSTRAINT "time_focus_events_workspace_id_task_id_fkey" FOREIGN KEY ("workspace_id", "task_id") REFERENCES "public"."time_tasks"("workspace_id", "id") ON DELETE SET NULL ("task_id");
+
+
+--
 -- Name: time_goal_directions time_goal_directions_direction_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -6723,6 +7070,30 @@ ALTER TABLE ONLY "public"."time_teams"
 
 
 --
+-- Name: time_timer_state time_timer_state_workspace_id_member_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_timer_state"
+    ADD CONSTRAINT "time_timer_state_workspace_id_member_id_fkey" FOREIGN KEY ("workspace_id", "member_id") REFERENCES "public"."time_members"("workspace_id", "id");
+
+
+--
+-- Name: time_timer_state time_timer_state_workspace_id_member_id_primary_session_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_timer_state"
+    ADD CONSTRAINT "time_timer_state_workspace_id_member_id_primary_session_id_fkey" FOREIGN KEY ("workspace_id", "member_id", "primary_session_id") REFERENCES "public"."time_work_sessions"("workspace_id", "member_id", "id");
+
+
+--
+-- Name: time_tracking_requests time_tracking_requests_workspace_id_member_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_tracking_requests"
+    ADD CONSTRAINT "time_tracking_requests_workspace_id_member_id_fkey" FOREIGN KEY ("workspace_id", "member_id") REFERENCES "public"."time_members"("workspace_id", "id");
+
+
+--
 -- Name: time_weekly_goals time_weekly_goals_continued_from_goal_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -6744,6 +7115,70 @@ ALTER TABLE ONLY "public"."time_weekly_goals"
 
 ALTER TABLE ONLY "public"."time_weekly_goals"
     ADD CONSTRAINT "time_weekly_goals_updated_by_catalog" FOREIGN KEY ("workspace_id", "updated_by") REFERENCES "public"."time_members"("workspace_id", "id");
+
+
+--
+-- Name: time_work_intervals time_work_intervals_workspace_id_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_work_intervals"
+    ADD CONSTRAINT "time_work_intervals_workspace_id_created_by_fkey" FOREIGN KEY ("workspace_id", "created_by") REFERENCES "public"."time_members"("workspace_id", "id");
+
+
+--
+-- Name: time_work_intervals time_work_intervals_workspace_id_member_id_session_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_work_intervals"
+    ADD CONSTRAINT "time_work_intervals_workspace_id_member_id_session_id_fkey" FOREIGN KEY ("workspace_id", "member_id", "session_id") REFERENCES "public"."time_work_sessions"("workspace_id", "member_id", "id") ON DELETE CASCADE;
+
+
+--
+-- Name: time_work_intervals time_work_intervals_workspace_id_updated_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_work_intervals"
+    ADD CONSTRAINT "time_work_intervals_workspace_id_updated_by_fkey" FOREIGN KEY ("workspace_id", "updated_by") REFERENCES "public"."time_members"("workspace_id", "id");
+
+
+--
+-- Name: time_work_sessions time_work_sessions_plan_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_work_sessions"
+    ADD CONSTRAINT "time_work_sessions_plan_id_fkey" FOREIGN KEY ("plan_id") REFERENCES "public"."time_plans"("id") ON DELETE SET NULL;
+
+
+--
+-- Name: time_work_sessions time_work_sessions_workspace_id_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_work_sessions"
+    ADD CONSTRAINT "time_work_sessions_workspace_id_created_by_fkey" FOREIGN KEY ("workspace_id", "created_by") REFERENCES "public"."time_members"("workspace_id", "id");
+
+
+--
+-- Name: time_work_sessions time_work_sessions_workspace_id_member_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_work_sessions"
+    ADD CONSTRAINT "time_work_sessions_workspace_id_member_id_fkey" FOREIGN KEY ("workspace_id", "member_id") REFERENCES "public"."time_members"("workspace_id", "id");
+
+
+--
+-- Name: time_work_sessions time_work_sessions_workspace_id_task_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_work_sessions"
+    ADD CONSTRAINT "time_work_sessions_workspace_id_task_id_fkey" FOREIGN KEY ("workspace_id", "task_id") REFERENCES "public"."time_tasks"("workspace_id", "id") ON DELETE SET NULL ("task_id");
+
+
+--
+-- Name: time_work_sessions time_work_sessions_workspace_id_updated_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_work_sessions"
+    ADD CONSTRAINT "time_work_sessions_workspace_id_updated_by_fkey" FOREIGN KEY ("workspace_id", "updated_by") REFERENCES "public"."time_members"("workspace_id", "id");
 
 
 --

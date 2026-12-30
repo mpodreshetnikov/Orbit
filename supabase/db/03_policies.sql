@@ -243,6 +243,7 @@ BEGIN;
 \i policies/time_plans.sql
 \i policies/time_recurrences.sql
 \i policies/time_notifications.sql
+\i policies/time_tracking.sql
 COMMIT;
 
 -- ============================================================================
