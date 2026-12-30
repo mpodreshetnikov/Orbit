@@ -148,6 +148,8 @@
   },
   "time": {
     "title": "Time",
+    "sectionMenu": "Time sections",
+    "currentSectionMenu": "Time sections, current section {section}",
     "noAccess": "Ask the owner to add you",
     "private": "Access to Time is granted separately.",
     "loadError": "Could not load the workspace",

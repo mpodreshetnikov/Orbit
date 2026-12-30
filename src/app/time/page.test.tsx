@@ -67,6 +67,23 @@ describe("Time workspace", () => {
     expect(main).not.toContainElement(screen.getByRole("navigation", { name: "Orbit" }));
   });
 
+  it("changes the current section with the sidebar keyboard controls and phone menu", async () => {
+    const { user } = show();
+    const tabs = within(screen.getByRole("tablist", { name: "Time sections" }));
+    const teams = tabs.getByRole("tab", { name: "Teams", selected: true });
+    teams.focus();
+    await user.keyboard("{ArrowDown}");
+    expect(tabs.getByRole("tab", { name: "Members", selected: true })).toHaveFocus();
+    await user.click(
+      screen.getByRole("button", { name: "Time sections, current section Members" }),
+    );
+    await user.click(screen.getByRole("menuitemradio", { name: "My profile" }));
+    expect(screen.getByRole("tabpanel", { name: "My profile" })).toBeVisible();
+    expect(
+      screen.getByRole("button", { name: "Time sections, current section My profile" }),
+    ).toHaveFocus();
+  });
+
   it("does not mistake loading for a membership denial", () => {
     hooks.useTimeWorkspace.mockReturnValueOnce({ isPending: true });
     show();

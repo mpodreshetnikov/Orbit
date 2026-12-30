@@ -2,7 +2,7 @@
 
 import React, { useState } from "react";
 import { useTranslations } from "next-intl";
-import { ChevronDown, Clock3, Layers, LockKeyhole, Plus, UserPlus } from "lucide-react";
+import { ChevronDown, Layers, LockKeyhole, Plus, UserPlus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -14,7 +14,7 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Tabs, TabsContent } from "@/components/ui/tabs";
 import {
   useTimeMutation,
   useTimeWorkspace,
@@ -25,6 +25,8 @@ import { TimeCatalog } from "./catalog";
 import { TimeTasksWithFeatures } from "./tasks";
 import { TeamProcessEntry } from "./team-process";
 import { TimeTrash } from "./trash";
+import { TimeNavigation, type TimeSection } from "./time-navigation";
+import { WeekPlanner } from "./week-plan";
 
 type Context = { data: TimeWorkspace };
 
@@ -66,8 +68,7 @@ export default function TimePage() {
 
 function WorkspaceTabs({ data }: Context) {
   const t = useTranslations("time");
-  const { workspace } = data;
-  const [tab, setTab] = useState("teams");
+  const [tab, setTab] = useState<TimeSection>("teams");
   const [trashEntry, setTrashEntry] = useState<
     { origin: "projects"; week: string; kind?: "goal" } | { origin: "tasks"; kind: "task" }
   >();
@@ -80,79 +81,74 @@ function WorkspaceTabs({ data }: Context) {
     create: boolean;
     directionId?: string;
   }>();
+  const sections: TimeSection[] = [
+    "planner",
+    "tasks",
+    "projects",
+    "teams",
+    "members",
+    "trash",
+    "profile",
+  ];
+  function changeSection(value: string) {
+    const section = sections.find((key) => key === value);
+    if (!section) return;
+    setTab(section);
+    setTrashEntry(undefined);
+    setProjectContext(undefined);
+  }
   return (
     <Tabs
       value={tab}
-      onValueChange={(value) => {
-        setTab(value);
-        setTrashEntry(undefined);
-        setProjectContext(undefined);
-      }}
-      className="space-y-7 py-2"
+      onValueChange={changeSection}
+      orientation="vertical"
+      className="grid min-w-0 items-start gap-4 lg:grid-cols-[10.75rem_minmax(0,1fr)] lg:gap-8 xl:grid-cols-[11.5rem_minmax(0,1fr)] xl:gap-10"
     >
-      <div className="flex flex-wrap items-center justify-between gap-5">
-        <div className="flex min-w-0 items-center gap-3">
-          <Clock3 className="size-9 shrink-0 text-teal-700 dark:text-teal-400" aria-hidden />
-          <div className="min-w-0">
-            <h1 className="text-2xl font-semibold tracking-tight">{t("title")}</h1>
-            <p className="break-words text-sm text-muted-foreground">
-              {workspace.name} · {workspace.time_zone}
-            </p>
-          </div>
-        </div>
-        <TabsList
-          aria-label={t("title")}
-          className="grid h-auto w-full grid-cols-3 text-foreground/75 sm:inline-flex sm:w-auto"
-        >
-          {(["teams", "projects", "tasks", "trash", "members", "profile"] as const).map((key) => (
-            <TabsTrigger
-              key={key}
-              value={key}
-              className="min-h-9 flex-1 px-2 text-xs sm:px-4 sm:text-sm"
-            >
-              {t(key === "tasks" ? "task.heading" : key === "trash" ? "trash.heading" : key)}
-            </TabsTrigger>
-          ))}
-        </TabsList>
+      <h1 className="sr-only">{t("title")}</h1>
+      <TimeNavigation section={tab} available={sections} onChange={changeSection} />
+      <div className="min-w-0 [&>[role=tabpanel]]:mt-0">
+        <TabsContent value="teams">
+          <Directory data={data} teams />
+        </TabsContent>
+        <TabsContent value="projects">
+          <TimeCatalog
+            data={data}
+            initialWeek={trashEntry?.origin === "projects" ? trashEntry.week : undefined}
+            onOpenTrash={(week, kind) => openTrash({ origin: "projects", week, kind })}
+            onShowTasks={(id, create, directionId) => {
+              setProjectContext({ id, create, directionId });
+              setTab("tasks");
+            }}
+          />
+        </TabsContent>
+        <TabsContent value="tasks">
+          <TimeTasksWithFeatures
+            data={data}
+            projectContext={projectContext}
+            onOpenTrash={() => openTrash({ origin: "tasks", kind: "task" })}
+          />
+        </TabsContent>
+        <TabsContent value="planner">
+          <WeekPlanner data={data} />
+        </TabsContent>
+        <TabsContent value="trash">
+          <TimeTrash
+            data={data}
+            key={trashEntry?.kind ?? "all"}
+            initialKind={trashEntry?.kind}
+            onBack={trashEntry && (() => setTab(trashEntry.origin))}
+            backLabel={
+              trashEntry && t(trashEntry.origin === "tasks" ? "trash.backToTasks" : "catalog.back")
+            }
+          />
+        </TabsContent>
+        <TabsContent value="members">
+          <Directory data={data} />
+        </TabsContent>
+        <TabsContent value="profile">
+          <Profile data={data} />
+        </TabsContent>
       </div>
-      <TabsContent value="teams">
-        <Directory data={data} teams />
-      </TabsContent>
-      <TabsContent value="projects">
-        <TimeCatalog
-          data={data}
-          initialWeek={trashEntry?.origin === "projects" ? trashEntry.week : undefined}
-          onOpenTrash={(week, kind) => openTrash({ origin: "projects", week, kind })}
-          onShowTasks={(id, create, directionId) => {
-            setProjectContext({ id, create, directionId });
-            setTab("tasks");
-          }}
-        />
-      </TabsContent>
-      <TabsContent value="tasks">
-        <TimeTasksWithFeatures
-          data={data}
-          projectContext={projectContext}
-          onOpenTrash={() => openTrash({ origin: "tasks", kind: "task" })}
-        />
-      </TabsContent>
-      <TabsContent value="trash">
-        <TimeTrash
-          data={data}
-          key={trashEntry?.kind ?? "all"}
-          initialKind={trashEntry?.kind}
-          onBack={trashEntry && (() => setTab(trashEntry.origin))}
-          backLabel={
-            trashEntry && t(trashEntry.origin === "tasks" ? "trash.backToTasks" : "catalog.back")
-          }
-        />
-      </TabsContent>
-      <TabsContent value="members">
-        <Directory data={data} />
-      </TabsContent>
-      <TabsContent value="profile">
-        <Profile data={data} />
-      </TabsContent>
     </Tabs>
   );
 }

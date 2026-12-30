@@ -1,9 +1,16 @@
 import { randomUUID } from "node:crypto";
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 
 const ownerEmail = process.env.E2E_TIME_OWNER_EMAIL;
 
 test.use({ viewport: { width: 390, height: 844 }, locale: "en-US" });
+
+async function openSection(page: Page, name: string) {
+  const menu = page.getByRole("button", { name: /^Time sections, current section / });
+  await menu.click();
+  await page.getByRole("menuitemradio", { name, exact: true }).click();
+  await expect(menu).toHaveAccessibleName(`Time sections, current section ${name}`);
+}
 
 test("Time keeps a project, its nested directions, and its weekly goal through reload and trash", async ({
   page,
@@ -30,10 +37,9 @@ test("Time keeps a project, its nested directions, and its weekly goal through r
   login.search = new URLSearchParams({ email: ownerEmail, next: "/time" }).toString();
   await page.goto(login.href);
   await expect(page).toHaveURL(new URL("/time", origin).href);
-  await expect(page.getByRole("tab", { name: "Teams", exact: true })).toHaveAttribute(
-    "aria-selected",
-    "true",
-  );
+  await expect(
+    page.getByRole("button", { name: "Time sections, current section Teams" }),
+  ).toBeVisible();
 
   const project = `E2E Catalog ${randomUUID()}`;
   const parent = "Training";
@@ -48,7 +54,7 @@ test("Time keeps a project, its nested directions, and its weekly goal through r
   const trashRow = page.getByRole("listitem").filter({ has: button(`Actions for ${project}`) });
 
   async function openProjects() {
-    await page.getByRole("tab", { name: "Projects", exact: true }).click();
+    await openSection(page, "Projects");
     await expect(button("Trash")).toBeVisible();
   }
 
@@ -184,7 +190,7 @@ test("Time tasks support editing, subtasks, status, filters, reload, and a 390px
   login.search = new URLSearchParams({ email: ownerEmail, next: "/time" }).toString();
   await page.goto(login.href);
   await expect(page).toHaveURL(new URL("/time", origin).href);
-  await page.getByRole("tab", { name: "Tasks", exact: true }).click();
+  await openSection(page, "Tasks");
 
   const nonce = randomUUID().slice(0, 8);
   const originalTitle = `E2E task ${nonce}`;
@@ -282,7 +288,7 @@ test("Time tasks support editing, subtasks, status, filters, reload, and a 390px
     await expect(page.getByText(childTitle, { exact: true })).toBeVisible();
 
     await page.reload();
-    await page.getByRole("tab", { name: "Tasks", exact: true }).click();
+    await openSection(page, "Tasks");
     await page
       .getByRole("combobox", { name: "View", exact: true })
       .selectOption({ label: "All tasks" });
