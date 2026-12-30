@@ -154,6 +154,9 @@ describe("Weekly goals", () => {
     await user.click(screen.getByRole("button", { name: /Ship release/ }));
     const details = screen.getByRole("dialog", { name: "Ship release" });
     await user.click(within(details).getByRole("button", { name: "Carry over" }));
+    const preview = await within(details).findByRole("status");
+    expect(preview).toHaveTextContent(/link it to “Ship release”/);
+    expect(preview).toHaveTextContent("2027");
     expect(mock.preview).toHaveBeenCalledWith("g1");
     expect(mock.apply).not.toHaveBeenCalled();
     await user.click(await within(details).findByRole("button", { name: "Confirm carry over" }));

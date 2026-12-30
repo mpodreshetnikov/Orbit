@@ -568,18 +568,23 @@ export function TimeCatalog({
                 {current.name}
               </h2>
             </div>
-            <div className="ml-auto flex flex-wrap items-center gap-1.5">
+            <div className="ml-auto flex flex-wrap items-center gap-1.5 max-[359px]:flex-nowrap max-[359px]:gap-1">
               {onShowTasks && (
                 <>
                   {currentWritable && !isClosed(current) && (
-                    <Button size="sm" onClick={() => onShowTasks(current.id, true)}>
-                      <Plus aria-hidden />
+                    <Button
+                      size="sm"
+                      className="max-[359px]:px-2"
+                      onClick={() => onShowTasks(current.id, true)}
+                    >
+                      <Plus aria-hidden className="max-[359px]:hidden" />
                       {task("newTask")}
                     </Button>
                   )}
                   <Button
                     size="sm"
                     variant="outline"
+                    className="max-[359px]:px-2"
                     onClick={() => onShowTasks(current.id, false)}
                   >
                     {task("projectTasks")}
