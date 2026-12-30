@@ -2983,6 +2983,274 @@ export type Database = {
           },
         ]
       }
+      time_calendar_accounts: {
+        Row: {
+          access_mode: string
+          calendar_list_sync_token: string | null
+          connected_at: string
+          consecutive_failures: number
+          granted_scopes: string[]
+          id: string
+          label: string
+          last_attempt_at: string | null
+          last_calendar_list_at: string | null
+          last_success_at: string | null
+          lease_expires_at: string | null
+          member_id: string
+          next_attempt_at: string
+          paused_at: string | null
+          provider: string
+          provider_account_id: string
+          settings: Json
+          status: string
+          status_detail: string | null
+          worker_id: string | null
+          workspace_id: string
+        }
+        Insert: {
+          access_mode: string
+          calendar_list_sync_token?: string | null
+          connected_at?: string
+          consecutive_failures?: number
+          granted_scopes: string[]
+          id?: string
+          label: string
+          last_attempt_at?: string | null
+          last_calendar_list_at?: string | null
+          last_success_at?: string | null
+          lease_expires_at?: string | null
+          member_id: string
+          next_attempt_at?: string
+          paused_at?: string | null
+          provider?: string
+          provider_account_id: string
+          settings?: Json
+          status?: string
+          status_detail?: string | null
+          worker_id?: string | null
+          workspace_id: string
+        }
+        Update: {
+          access_mode?: string
+          calendar_list_sync_token?: string | null
+          connected_at?: string
+          consecutive_failures?: number
+          granted_scopes?: string[]
+          id?: string
+          label?: string
+          last_attempt_at?: string | null
+          last_calendar_list_at?: string | null
+          last_success_at?: string | null
+          lease_expires_at?: string | null
+          member_id?: string
+          next_attempt_at?: string
+          paused_at?: string | null
+          provider?: string
+          provider_account_id?: string
+          settings?: Json
+          status?: string
+          status_detail?: string | null
+          worker_id?: string | null
+          workspace_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "time_calendar_accounts_workspace_id_member_id_fkey"
+            columns: ["workspace_id", "member_id"]
+            isOneToOne: false
+            referencedRelation: "time_members"
+            referencedColumns: ["workspace_id", "id"]
+          },
+        ]
+      }
+      time_calendar_calendars: {
+        Row: {
+          access_role: string
+          account_id: string
+          color_index: number
+          full_sync_time_min: string | null
+          id: string
+          is_destination: boolean
+          is_primary: boolean
+          is_reference: boolean
+          last_full_sync_at: string | null
+          last_incremental_at: string | null
+          member_id: string
+          page_token: string | null
+          provider_calendar_id: string
+          read_enabled: boolean
+          remind_for_imported: boolean
+          share_mode: string
+          state: string
+          summary: string
+          sync_token: string | null
+          team_id: string
+          time_zone: string | null
+          visible_in_view: boolean
+          window_from: string | null
+          window_to: string | null
+          workspace_id: string
+        }
+        Insert: {
+          access_role: string
+          account_id: string
+          color_index?: number
+          full_sync_time_min?: string | null
+          id?: string
+          is_destination?: boolean
+          is_primary?: boolean
+          is_reference?: boolean
+          last_full_sync_at?: string | null
+          last_incremental_at?: string | null
+          member_id: string
+          page_token?: string | null
+          provider_calendar_id: string
+          read_enabled?: boolean
+          remind_for_imported?: boolean
+          share_mode?: string
+          state?: string
+          summary: string
+          sync_token?: string | null
+          team_id: string
+          time_zone?: string | null
+          visible_in_view?: boolean
+          window_from?: string | null
+          window_to?: string | null
+          workspace_id: string
+        }
+        Update: {
+          access_role?: string
+          account_id?: string
+          color_index?: number
+          full_sync_time_min?: string | null
+          id?: string
+          is_destination?: boolean
+          is_primary?: boolean
+          is_reference?: boolean
+          last_full_sync_at?: string | null
+          last_incremental_at?: string | null
+          member_id?: string
+          page_token?: string | null
+          provider_calendar_id?: string
+          read_enabled?: boolean
+          remind_for_imported?: boolean
+          share_mode?: string
+          state?: string
+          summary?: string
+          sync_token?: string | null
+          team_id?: string
+          time_zone?: string | null
+          visible_in_view?: boolean
+          window_from?: string | null
+          window_to?: string | null
+          workspace_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "time_calendar_calendars_workspace_id_member_id_account_id_fkey"
+            columns: ["workspace_id", "member_id", "account_id"]
+            isOneToOne: false
+            referencedRelation: "time_calendar_accounts"
+            referencedColumns: ["workspace_id", "member_id", "id"]
+          },
+          {
+            foreignKeyName: "time_calendar_calendars_workspace_id_team_id_fkey"
+            columns: ["workspace_id", "team_id"]
+            isOneToOne: false
+            referencedRelation: "time_teams"
+            referencedColumns: ["workspace_id", "id"]
+          },
+        ]
+      }
+      time_calendar_credentials: {
+        Row: {
+          account_id: string
+          enc_nonce: string
+          issued_at: string
+          key_version: number
+          refresh_token_enc: string
+        }
+        Insert: {
+          account_id: string
+          enc_nonce: string
+          issued_at?: string
+          key_version: number
+          refresh_token_enc: string
+        }
+        Update: {
+          account_id?: string
+          enc_nonce?: string
+          issued_at?: string
+          key_version?: number
+          refresh_token_enc?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "time_calendar_credentials_account_id_fkey"
+            columns: ["account_id"]
+            isOneToOne: true
+            referencedRelation: "time_calendar_accounts"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      time_calendar_oauth_states: {
+        Row: {
+          access_mode: string
+          account_id: string | null
+          auth_user_id: string
+          consumed_at: string | null
+          expires_at: string
+          id: string
+          member_id: string
+          pkce_verifier: string | null
+          session_id: string
+          state_hash: string
+          workspace_id: string
+        }
+        Insert: {
+          access_mode: string
+          account_id?: string | null
+          auth_user_id: string
+          consumed_at?: string | null
+          expires_at?: string
+          id?: string
+          member_id: string
+          pkce_verifier?: string | null
+          session_id: string
+          state_hash: string
+          workspace_id: string
+        }
+        Update: {
+          access_mode?: string
+          account_id?: string | null
+          auth_user_id?: string
+          consumed_at?: string | null
+          expires_at?: string
+          id?: string
+          member_id?: string
+          pkce_verifier?: string | null
+          session_id?: string
+          state_hash?: string
+          workspace_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "time_calendar_oauth_states_workspace_id_member_id_account__fkey"
+            columns: ["workspace_id", "member_id", "account_id"]
+            isOneToOne: false
+            referencedRelation: "time_calendar_accounts"
+            referencedColumns: ["workspace_id", "member_id", "id"]
+          },
+          {
+            foreignKeyName: "time_calendar_oauth_states_workspace_id_member_id_fkey"
+            columns: ["workspace_id", "member_id"]
+            isOneToOne: false
+            referencedRelation: "time_members"
+            referencedColumns: ["workspace_id", "id"]
+          },
+        ]
+      }
       time_directions: {
         Row: {
           closed_at: string | null
@@ -7436,6 +7704,89 @@ export type Database = {
           p_draft: Database["public"]["Tables"]["time_drafts"]["Row"]
           p_op_keys: string[]
         }
+        Returns: Json
+      }
+      time_calendar_connect_complete: {
+        Args: {
+          p_consent_id: string
+          p_enc_nonce: string
+          p_granted_scopes: string[]
+          p_key_version: number
+          p_label: string
+          p_provider_account_id: string
+          p_refresh_token_enc: string
+        }
+        Returns: Json
+      }
+      time_calendar_connect_consume: {
+        Args: { p_state_hash: string }
+        Returns: Json
+      }
+      time_calendar_connect_start: {
+        Args: {
+          p_access_mode: string
+          p_account_id?: string
+          p_pkce_verifier: string
+          p_state_hash: string
+          p_workspace_id: string
+        }
+        Returns: string
+      }
+      time_calendar_human: { Args: { p_workspace_id: string }; Returns: string }
+      time_calendar_list_accounts: {
+        Args: { p_workspace_id: string }
+        Returns: Json
+      }
+      time_calendar_list_calendars: {
+        Args: { p_workspace_id: string }
+        Returns: Json
+      }
+      time_calendar_owner_account: {
+        Args: { p_account_id: string; p_workspace_id: string }
+        Returns: {
+          access_mode: string
+          calendar_list_sync_token: string | null
+          connected_at: string
+          consecutive_failures: number
+          granted_scopes: string[]
+          id: string
+          label: string
+          last_attempt_at: string | null
+          last_calendar_list_at: string | null
+          last_success_at: string | null
+          lease_expires_at: string | null
+          member_id: string
+          next_attempt_at: string
+          paused_at: string | null
+          provider: string
+          provider_account_id: string
+          settings: Json
+          status: string
+          status_detail: string | null
+          worker_id: string | null
+          workspace_id: string
+        }
+        SetofOptions: {
+          from: "*"
+          to: "time_calendar_accounts"
+          isOneToOne: true
+          isSetofReturn: false
+        }
+      }
+      time_calendar_pause: {
+        Args: { p_account_id: string; p_workspace_id: string }
+        Returns: undefined
+      }
+      time_calendar_resume: {
+        Args: { p_account_id: string; p_workspace_id: string }
+        Returns: undefined
+      }
+      time_calendar_sync_now: {
+        Args: { p_account_id: string; p_workspace_id: string }
+        Returns: undefined
+      }
+      time_calendar_update_account: {
+        Args: { p_account_id: string; p_patch: Json; p_workspace_id: string }
         Returns: Json
       }
       time_can_edit_project: {

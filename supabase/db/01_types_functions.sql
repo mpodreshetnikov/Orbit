@@ -150,6 +150,7 @@ BEGIN;
 \i functions/time_drafts.sql
 \i functions/time_mcp.sql
 \i functions/time_live_updates.sql
+\i functions/time_calendar_accounts.sql
 
 -- Cron entry point functions
 \i functions/run_med_event_generation_for_all_users.sql
