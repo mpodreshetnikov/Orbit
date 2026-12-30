@@ -138,6 +138,7 @@ BEGIN;
 \i functions/time_task_batches.sql
 \i functions/time_workflow_states.sql
 \i functions/time_trash.sql
+\i functions/time_goal_periods.sql
 
 -- Cron entry point functions
 \i functions/run_med_event_generation_for_all_users.sql

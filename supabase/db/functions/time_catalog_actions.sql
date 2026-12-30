@@ -24,6 +24,8 @@ BEGIN
         WHEN 'closed' THEN jsonb_typeof(value) <> 'boolean'
         WHEN 'completed' THEN jsonb_typeof(value) <> 'boolean'
         WHEN 'icon' THEN jsonb_typeof(value) NOT IN ('string', 'null')
+        WHEN 'success_criterion' THEN jsonb_typeof(value) NOT IN ('string', 'null')
+        WHEN 'outcome_note' THEN jsonb_typeof(value) NOT IN ('string', 'null')
         ELSE jsonb_typeof(value) <> 'string'
       END
     ) THEN
@@ -300,9 +302,11 @@ DECLARE
     public.time_catalog_item(p_workspace_id, 'goal', p_goal_id, p_expected_revision, false));
   v_after public.time_weekly_goals;
 BEGIN
-  PERFORM public.time_catalog_patch(p_patch, ARRAY['title', 'week_start', 'completed']);
+  PERFORM public.time_catalog_patch(p_patch, ARRAY['title', 'week_start', 'completed', 'success_criterion', 'outcome_note']);
   v_after := jsonb_populate_record(v_before, p_patch - 'completed');
   v_after.title := btrim(v_after.title);
+  v_after.success_criterion := nullif(btrim(v_after.success_criterion), '');
+  v_after.outcome_note := nullif(btrim(v_after.outcome_note), '');
   IF p_patch ? 'completed' THEN
     v_after.completed_at := CASE WHEN (p_patch->>'completed')::boolean THEN coalesce(v_before.completed_at, clock_timestamp()) END;
   END IF;
@@ -312,7 +316,8 @@ BEGIN
       NULL, v_after.week_start, p_goal_id, NULL, v_actor);
   END IF;
   UPDATE public.time_weekly_goals SET title = v_after.title, week_start = v_after.week_start,
-    completed_at = v_after.completed_at, sort_order = v_after.sort_order, updated_by = v_actor,
+    completed_at = v_after.completed_at, success_criterion = v_after.success_criterion, outcome_note = v_after.outcome_note,
+    sort_order = v_after.sort_order, updated_by = v_actor,
     updated_at = clock_timestamp(), revision = revision + 1
   WHERE workspace_id = p_workspace_id AND id = p_goal_id;
 END;

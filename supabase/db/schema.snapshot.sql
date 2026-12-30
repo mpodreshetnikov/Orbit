@@ -119,6 +119,36 @@ CREATE TABLE "public"."time_tasks" (
 
 
 --
+-- Name: time_weekly_goals; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE "public"."time_weekly_goals" (
+    "id" "uuid" DEFAULT "gen_random_uuid"() NOT NULL,
+    "project_id" "uuid" NOT NULL,
+    "week_start" "date" NOT NULL,
+    "title" "text" NOT NULL,
+    "completed_at" timestamp with time zone,
+    "workspace_id" "uuid" NOT NULL,
+    "sort_order" numeric DEFAULT 0 NOT NULL,
+    "deleted_at" timestamp with time zone,
+    "revision" integer DEFAULT 1 NOT NULL,
+    "created_at" timestamp with time zone DEFAULT "now"() NOT NULL,
+    "updated_at" timestamp with time zone DEFAULT "now"() NOT NULL,
+    "created_by" "uuid",
+    "updated_by" "uuid",
+    "success_criterion" "text",
+    "outcome_note" "text",
+    "period_closed_at" timestamp with time zone,
+    "period_review" "jsonb",
+    "continued_from_goal_id" "uuid",
+    CONSTRAINT "time_catalog_weekly_goals_title_check" CHECK (("title" ~ '[^[:space:]]'::"text")),
+    CONSTRAINT "time_catalog_weekly_goals_week_check" CHECK (("isfinite"("week_start") AND (EXTRACT(isodow FROM "week_start") = (1)::numeric))),
+    CONSTRAINT "time_goal_period_review_shape" CHECK (((("period_closed_at" IS NULL) AND ("period_review" IS NULL)) OR (("period_closed_at" IS NOT NULL) AND (NOT ("jsonb_typeof"("period_review") IS DISTINCT FROM 'object'::"text")) AND ("period_review" ?& ARRAY['captured_at'::"text", 'task_ids'::"text", 'completed_task_ids'::"text", 'work_seconds'::"text", 'task_team_ids'::"text"]) AND ("jsonb_typeof"(("period_review" -> 'captured_at'::"text")) = 'string'::"text") AND ("jsonb_typeof"(("period_review" -> 'task_ids'::"text")) = 'array'::"text") AND ("jsonb_typeof"(("period_review" -> 'completed_task_ids'::"text")) = 'array'::"text") AND ("jsonb_typeof"(("period_review" -> 'work_seconds'::"text")) = 'number'::"text") AND ("jsonb_typeof"(("period_review" -> 'task_team_ids'::"text")) = 'object'::"text")))),
+    CONSTRAINT "time_weekly_goals_revision_catalog" CHECK (("revision" > 0))
+);
+
+
+--
 -- Name: time_activity; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -1280,6 +1310,32 @@ CREATE TABLE "public"."time_event_types" (
 
 
 --
+-- Name: time_goal_directions; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE "public"."time_goal_directions" (
+    "goal_id" "uuid" NOT NULL,
+    "direction_id" "uuid" NOT NULL,
+    "mode" "text" NOT NULL,
+    "bound_at" timestamp with time zone DEFAULT "clock_timestamp"() NOT NULL,
+    CONSTRAINT "time_goal_directions_mode_check" CHECK (("mode" = ANY (ARRAY['include'::"text", 'exclude'::"text"])))
+);
+
+
+--
+-- Name: time_goal_tasks; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE "public"."time_goal_tasks" (
+    "goal_id" "uuid" NOT NULL,
+    "task_id" "uuid" NOT NULL,
+    "mode" "text" NOT NULL,
+    "bound_at" timestamp with time zone DEFAULT "clock_timestamp"() NOT NULL,
+    CONSTRAINT "time_goal_tasks_mode_check" CHECK (("mode" = ANY (ARRAY['include'::"text", 'exclude'::"text"])))
+);
+
+
+--
 -- Name: time_member_settings; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -1735,30 +1791,6 @@ CREATE TABLE "public"."time_teams" (
     CONSTRAINT "time_teams_next_task_number_check" CHECK (("next_task_number" >= 1)),
     CONSTRAINT "time_teams_subtask_close_policy_check" CHECK (("subtask_close_policy" = ANY (ARRAY['ask'::"text", 'cascade'::"text", 'none'::"text"]))),
     CONSTRAINT "time_teams_subtask_max_depth_check" CHECK ((("subtask_max_depth" >= 1) AND ("subtask_max_depth" <= 8)))
-);
-
-
---
--- Name: time_weekly_goals; Type: TABLE; Schema: public; Owner: -
---
-
-CREATE TABLE "public"."time_weekly_goals" (
-    "id" "uuid" DEFAULT "gen_random_uuid"() NOT NULL,
-    "project_id" "uuid" NOT NULL,
-    "week_start" "date" NOT NULL,
-    "title" "text" NOT NULL,
-    "completed_at" timestamp with time zone,
-    "workspace_id" "uuid" NOT NULL,
-    "sort_order" numeric DEFAULT 0 NOT NULL,
-    "deleted_at" timestamp with time zone,
-    "revision" integer DEFAULT 1 NOT NULL,
-    "created_at" timestamp with time zone DEFAULT "now"() NOT NULL,
-    "updated_at" timestamp with time zone DEFAULT "now"() NOT NULL,
-    "created_by" "uuid",
-    "updated_by" "uuid",
-    CONSTRAINT "time_catalog_weekly_goals_title_check" CHECK (("title" ~ '[^[:space:]]'::"text")),
-    CONSTRAINT "time_catalog_weekly_goals_week_check" CHECK (("isfinite"("week_start") AND (EXTRACT(isodow FROM "week_start") = (1)::numeric))),
-    CONSTRAINT "time_weekly_goals_revision_catalog" CHECK (("revision" > 0))
 );
 
 
@@ -2523,6 +2555,22 @@ ALTER TABLE ONLY "public"."time_event_types"
 
 
 --
+-- Name: time_goal_directions time_goal_directions_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_goal_directions"
+    ADD CONSTRAINT "time_goal_directions_pkey" PRIMARY KEY ("goal_id", "direction_id");
+
+
+--
+-- Name: time_goal_tasks time_goal_tasks_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_goal_tasks"
+    ADD CONSTRAINT "time_goal_tasks_pkey" PRIMARY KEY ("goal_id", "task_id");
+
+
+--
 -- Name: time_labels time_labels_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -2880,6 +2928,14 @@ ALTER TABLE ONLY "public"."time_teams"
 
 ALTER TABLE ONLY "public"."time_teams"
     ADD CONSTRAINT "time_teams_workspace_id_key_key" UNIQUE ("workspace_id", "key");
+
+
+--
+-- Name: time_weekly_goals time_weekly_goals_continued_from_goal_id_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_weekly_goals"
+    ADD CONSTRAINT "time_weekly_goals_continued_from_goal_id_key" UNIQUE ("continued_from_goal_id");
 
 
 --
@@ -3989,6 +4045,20 @@ CREATE INDEX "time_entity_feed" ON "public"."time_activity" USING "btree" ("enti
 
 
 --
+-- Name: time_goal_directions_by_direction; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX "time_goal_directions_by_direction" ON "public"."time_goal_directions" USING "btree" ("direction_id");
+
+
+--
+-- Name: time_goal_tasks_by_task; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX "time_goal_tasks_by_task" ON "public"."time_goal_tasks" USING "btree" ("task_id");
+
+
+--
 -- Name: time_labels_parent; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -4251,6 +4321,12 @@ CREATE INDEX "time_workspace_feed" ON "public"."time_activity" USING "btree" ("w
 -- Name: time_directions time_direction_check_ancestry; Type: TRIGGER; Schema: public; Owner: -
 --
 --
+-- Name: time_goal_directions time_goal_direction_guard_binding; Type: TRIGGER; Schema: public; Owner: -
+--
+--
+-- Name: time_goal_tasks time_goal_task_guard_binding; Type: TRIGGER; Schema: public; Owner: -
+--
+--
 -- Name: time_activity time_guard_activity; Type: TRIGGER; Schema: public; Owner: -
 --
 --
@@ -4371,6 +4447,12 @@ CREATE CONSTRAINT TRIGGER "time_task_tree_update" AFTER UPDATE ON "public"."time
 --
 --
 -- Name: time_event_types time_validate_event_names; Type: TRIGGER; Schema: public; Owner: -
+--
+--
+-- Name: time_weekly_goals time_weekly_goal_guard_period; Type: TRIGGER; Schema: public; Owner: -
+--
+--
+-- Name: time_weekly_goals time_weekly_goal_publish_change; Type: TRIGGER; Schema: public; Owner: -
 --
 --
 -- Name: time_workflow_states time_workflow_revision; Type: TRIGGER; Schema: public; Owner: -
@@ -5317,6 +5399,38 @@ ALTER TABLE ONLY "public"."time_directions"
 
 
 --
+-- Name: time_goal_directions time_goal_directions_direction_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_goal_directions"
+    ADD CONSTRAINT "time_goal_directions_direction_id_fkey" FOREIGN KEY ("direction_id") REFERENCES "public"."time_directions"("id") ON DELETE CASCADE;
+
+
+--
+-- Name: time_goal_directions time_goal_directions_goal_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_goal_directions"
+    ADD CONSTRAINT "time_goal_directions_goal_id_fkey" FOREIGN KEY ("goal_id") REFERENCES "public"."time_weekly_goals"("id") ON DELETE CASCADE;
+
+
+--
+-- Name: time_goal_tasks time_goal_tasks_goal_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_goal_tasks"
+    ADD CONSTRAINT "time_goal_tasks_goal_id_fkey" FOREIGN KEY ("goal_id") REFERENCES "public"."time_weekly_goals"("id") ON DELETE CASCADE;
+
+
+--
+-- Name: time_goal_tasks time_goal_tasks_task_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_goal_tasks"
+    ADD CONSTRAINT "time_goal_tasks_task_id_fkey" FOREIGN KEY ("task_id") REFERENCES "public"."time_tasks"("id") ON DELETE CASCADE;
+
+
+--
 -- Name: time_labels time_labels_workspace_id_created_by_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -5858,6 +5972,14 @@ ALTER TABLE ONLY "public"."time_teams"
 
 ALTER TABLE ONLY "public"."time_teams"
     ADD CONSTRAINT "time_teams_workspace_id_updated_by_fkey" FOREIGN KEY ("workspace_id", "updated_by") REFERENCES "public"."time_members"("workspace_id", "id");
+
+
+--
+-- Name: time_weekly_goals time_weekly_goals_continued_from_goal_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_weekly_goals"
+    ADD CONSTRAINT "time_weekly_goals_continued_from_goal_id_fkey" FOREIGN KEY ("continued_from_goal_id") REFERENCES "public"."time_weekly_goals"("id") ON DELETE SET NULL;
 
 
 --

@@ -3088,6 +3088,78 @@ export type Database = {
         }
         Relationships: []
       }
+      time_goal_directions: {
+        Row: {
+          bound_at: string
+          direction_id: string
+          goal_id: string
+          mode: string
+        }
+        Insert: {
+          bound_at?: string
+          direction_id: string
+          goal_id: string
+          mode: string
+        }
+        Update: {
+          bound_at?: string
+          direction_id?: string
+          goal_id?: string
+          mode?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "time_goal_directions_direction_id_fkey"
+            columns: ["direction_id"]
+            isOneToOne: false
+            referencedRelation: "time_directions"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "time_goal_directions_goal_id_fkey"
+            columns: ["goal_id"]
+            isOneToOne: false
+            referencedRelation: "time_weekly_goals"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      time_goal_tasks: {
+        Row: {
+          bound_at: string
+          goal_id: string
+          mode: string
+          task_id: string
+        }
+        Insert: {
+          bound_at?: string
+          goal_id: string
+          mode: string
+          task_id: string
+        }
+        Update: {
+          bound_at?: string
+          goal_id?: string
+          mode?: string
+          task_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "time_goal_tasks_goal_id_fkey"
+            columns: ["goal_id"]
+            isOneToOne: false
+            referencedRelation: "time_weekly_goals"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "time_goal_tasks_task_id_fkey"
+            columns: ["task_id"]
+            isOneToOne: false
+            referencedRelation: "time_tasks"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       time_labels: {
         Row: {
           archived_at: string | null
@@ -4590,13 +4662,18 @@ export type Database = {
       time_weekly_goals: {
         Row: {
           completed_at: string | null
+          continued_from_goal_id: string | null
           created_at: string
           created_by: string | null
           deleted_at: string | null
           id: string
+          outcome_note: string | null
+          period_closed_at: string | null
+          period_review: Json | null
           project_id: string
           revision: number
           sort_order: number
+          success_criterion: string | null
           title: string
           updated_at: string
           updated_by: string | null
@@ -4605,13 +4682,18 @@ export type Database = {
         }
         Insert: {
           completed_at?: string | null
+          continued_from_goal_id?: string | null
           created_at?: string
           created_by?: string | null
           deleted_at?: string | null
           id?: string
+          outcome_note?: string | null
+          period_closed_at?: string | null
+          period_review?: Json | null
           project_id: string
           revision?: number
           sort_order?: number
+          success_criterion?: string | null
           title: string
           updated_at?: string
           updated_by?: string | null
@@ -4620,13 +4702,18 @@ export type Database = {
         }
         Update: {
           completed_at?: string | null
+          continued_from_goal_id?: string | null
           created_at?: string
           created_by?: string | null
           deleted_at?: string | null
           id?: string
+          outcome_note?: string | null
+          period_closed_at?: string | null
+          period_review?: Json | null
           project_id?: string
           revision?: number
           sort_order?: number
+          success_criterion?: string | null
           title?: string
           updated_at?: string
           updated_by?: string | null
@@ -4640,6 +4727,13 @@ export type Database = {
             isOneToOne: false
             referencedRelation: "time_projects"
             referencedColumns: ["workspace_id", "id"]
+          },
+          {
+            foreignKeyName: "time_weekly_goals_continued_from_goal_id_fkey"
+            columns: ["continued_from_goal_id"]
+            isOneToOne: true
+            referencedRelation: "time_weekly_goals"
+            referencedColumns: ["id"]
           },
           {
             foreignKeyName: "time_weekly_goals_created_by_catalog"
@@ -5519,6 +5613,23 @@ export type Database = {
         }
         Returns: undefined
       }
+      time_apply_goal_action: {
+        Args: {
+          p_action: string
+          p_direction_ids?: string[]
+          p_expected_continuation_id?: string
+          p_expected_continuation_revision?: number
+          p_expected_revision: number
+          p_goal_id: string
+          p_note?: string
+          p_task_ids?: string[]
+          p_workspace_id: string
+        }
+        Returns: {
+          continuation_goal_id: string
+          revision: number
+        }[]
+      }
       time_apply_task_batch_item: {
         Args: {
           p_action: Json
@@ -5654,6 +5765,16 @@ export type Database = {
         }[]
       }
       time_catalog_table: { Args: { p_kind: string }; Returns: unknown }
+      time_change_goal_bindings: {
+        Args: {
+          p_action: string
+          p_at: string
+          p_direction_ids: string[]
+          p_goal: Database["public"]["Tables"]["time_weekly_goals"]["Row"]
+          p_task_ids: string[]
+        }
+        Returns: boolean
+      }
       time_change_project_team: {
         Args: {
           p_action: string
@@ -5819,6 +5940,26 @@ export type Database = {
           isOneToOne: true
           isSetofReturn: false
         }
+      }
+      time_goal_continuation_candidate: {
+        Args: {
+          p_goal: Database["public"]["Tables"]["time_weekly_goals"]["Row"]
+        }
+        Returns: {
+          continuation_goal_id: string
+          continuation_revision: number
+          kind: string
+        }[]
+      }
+      time_goal_live_tasks: {
+        Args: {
+          p_goal: Database["public"]["Tables"]["time_weekly_goals"]["Row"]
+        }
+        Returns: {
+          completed: boolean
+          task_id: string
+          team_id: string
+        }[]
       }
       time_has_role: {
         Args: { p_min_role: string; p_workspace_id: string }
@@ -5986,6 +6127,16 @@ export type Database = {
         }
         Returns: Json
       }
+      time_preview_goal_carry: {
+        Args: { p_goal_id: string; p_workspace_id: string }
+        Returns: {
+          continuation_goal_id: string
+          continuation_revision: number
+          kind: string
+          next_week_start: string
+          revision: number
+        }[]
+      }
       time_project_lead_is_eligible: {
         Args: {
           p_member_id: string
@@ -6024,6 +6175,22 @@ export type Database = {
           p_workspace_id: string
         }
         Returns: undefined
+      }
+      time_read_goal_periods: {
+        Args: {
+          p_goal_id?: string
+          p_task_id?: string
+          p_week_start?: string
+          p_workspace_id: string
+        }
+        Returns: {
+          captured_at: string
+          completed_task_ids: string[]
+          goal_id: string
+          status: string
+          task_ids: string[]
+          work_seconds: number
+        }[]
       }
       time_record_catalog_migration: {
         Args: {
