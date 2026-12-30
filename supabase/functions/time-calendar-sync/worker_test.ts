@@ -48,6 +48,8 @@ async function fixture(options: {
         time_zone: "Europe/Berlin",
         access_role: "owner",
         sync_token: "old",
+        window_from: "2026-02-27",
+        window_to: "2026-06-28",
       },
     ],
     ...options.account,
@@ -108,7 +110,7 @@ Deno.test(
     const incremental = new URL(requests[1].slice(4));
     const full = new URL(requests[2].slice(4));
     assertEquals(incremental.searchParams.get("timeMin"), null);
-    assertEquals(full.searchParams.get("timeMin"), "2026-02-26T23:00:00Z");
+    assertEquals(full.searchParams.get("timeMin"), "2026-02-26T17:00:00Z");
     assertEquals(full.searchParams.get("singleEvents"), "false");
   },
 );
@@ -328,5 +330,69 @@ Deno.test(
     const result = writes.find(([name]) => name.endsWith("_complete_outbox"))?.[1];
     assertEquals(result?.p_error_code, "precondition_failed");
     assertEquals(result?.p_retry_at, null);
+  },
+);
+
+Deno.test(
+  "advancing the calendar window loads unchanged occurrences using a bounded expanded list",
+  async () => {
+    const { writes, requests } = await fixture({
+      account: {
+        calendars: [
+          {
+            id: "cal-1",
+            provider_calendar_id: "calendar@example.test",
+            time_zone: "Europe/Berlin",
+            access_role: "reader",
+            sync_token: "old",
+            window_from: "2026-02-26",
+            window_to: "2026-06-27",
+          },
+        ],
+      },
+      google(url) {
+        if (url.searchParams.get("singleEvents") === "true") {
+          return Response.json({
+            items: [
+              event({
+                id: "unchanged-instance",
+                recurringEventId: "master",
+                originalStartTime: { date: "2026-06-27" },
+                start: { date: "2026-06-27" },
+                end: { date: "2026-06-28" },
+                extendedProperties: {},
+              }),
+            ],
+          });
+        }
+        return Response.json({
+          items: [
+            event({
+              id: "far-future",
+              start: { date: "2026-11-10" },
+              end: { date: "2026-11-11" },
+              extendedProperties: {},
+            }),
+          ],
+          nextSyncToken: "delta",
+        });
+      },
+    });
+    const ingest = writes.find(([name]) => name.endsWith("_ingest"))?.[1];
+    assertEquals(ingest?.p_next_sync_token, "delta");
+    assertEquals(ingest?.p_window_to, "2026-06-28");
+    const events = ingest?.p_events as { provider_event_id: string; importable: boolean }[];
+    assertEquals(
+      events.map((event) => [event.provider_event_id, event.importable]),
+      [
+        ["far-future", false],
+        ["unchanged-instance", true],
+      ],
+    );
+
+    const query = new URL(requests[2].slice(4)).searchParams;
+    assertEquals(query.get("syncToken"), null);
+    assertEquals(query.get("timeMin"), "2026-06-26T17:00:00Z");
+    assertEquals(query.get("timeMax"), "2026-06-27T22:00:00Z");
   },
 );

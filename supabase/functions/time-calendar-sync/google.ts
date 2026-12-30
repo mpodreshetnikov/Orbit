@@ -341,6 +341,25 @@ export function googleCalendarClient(options: {
         "calendar#events",
       );
     },
+    async range(
+      calendar: string,
+      timeMin: string,
+      timeMax: string,
+      pageToken?: string,
+    ): Promise<GooglePage<GoogleEvent>> {
+      return readPage(
+        await json(
+          await call(eventPath(calendar), {
+            maxResults: PAGE_SIZE,
+            singleEvents: "true",
+            timeMin,
+            timeMax,
+            pageToken,
+          }),
+        ),
+        "calendar#events",
+      );
+    },
     async instances(
       calendar: string,
       master: string,
