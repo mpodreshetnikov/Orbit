@@ -179,7 +179,6 @@ export async function deliverTimePushes(
       (deliveries ?? []).map((delivery) => deliverTimePush(db, push, delivery, clock)),
     );
     failed ||= results.some((result) => result.status === "rejected");
-    if (results.length < batchSize) break;
   }
   if (failed) throw new Error("Time notification delivery could not finish");
 }

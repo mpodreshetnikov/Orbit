@@ -55,7 +55,10 @@ export interface OutboxClaim {
   series_id?: string | null;
   plan_date?: string | null;
   op: "insert" | "patch" | "delete";
-  payload: Partial<CalendarSnapshot>;
+  payload: Partial<Omit<CalendarSnapshot, "notes" | "location">> & {
+    notes?: string | null;
+    location?: string | null;
+  };
   remote_etag?: string | null;
   send_updates: "none" | "all";
   attempts: number;

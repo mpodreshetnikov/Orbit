@@ -58,10 +58,12 @@ Deno.test(
     const delivered: Array<{ endpoint: string; payload: string; ttl: unknown }> = [];
     const deleted: string[] = [];
     const finished: unknown[] = [];
+    let claims = 0;
     const db = {
       rpc: async (method: string, args: unknown) => {
         if (method === "time_claim_notification_deliveries") {
-          return { data: [reminder], error: null };
+          claims++;
+          return { data: claims === 1 ? [reminder] : [], error: null };
         }
         if (method === "time_finish_notification_delivery") finished.push(args);
         return { data: null, error: null };
@@ -118,6 +120,7 @@ Deno.test(
       },
     };
     await deliverTimePushes(db, push, now, () => now);
+    assertEquals(claims, 2);
     assertEquals(deleted, ["obsolete"]);
     assertEquals(delivered, [
       {
@@ -136,3 +139,34 @@ Deno.test(
     ]);
   },
 );
+
+Deno.test("a short claim still checks the bounded second batch for due reminders", async () => {
+  let claims = 0;
+  const delivered: string[] = [];
+  const db = {
+    rpc: async (method: string) => {
+      if (method === "time_claim_notification_deliveries") {
+        claims++;
+        return { data: claims === 1 ? [] : [reminder], error: null };
+      }
+      return { data: null, error: null };
+    },
+    from: () => ({
+      select: () => ({
+        eq: async () => ({
+          data: [{ id: "active", endpoint: "working", p256dh: "key", auth: "auth" }],
+          error: null,
+        }),
+      }),
+    }),
+  } as unknown as Parameters<typeof deliverTimePushes>[0];
+  const push = {
+    sendNotification: async (subscription: { endpoint: string }) => {
+      delivered.push(subscription.endpoint);
+    },
+  };
+
+  await deliverTimePushes(db, push, now, () => now);
+  assertEquals(claims, 2);
+  assertEquals(delivered, ["working"]);
+});

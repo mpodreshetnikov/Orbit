@@ -25,13 +25,15 @@ export function googleWrite(
   const { payload } = op;
   const body: GoogleEventWrite = {};
   if (typeof payload.title === "string") body.summary = payload.title;
-  if (typeof payload.notes === "string") {
+  if (payload.notes === null) body.description = null;
+  else if (typeof payload.notes === "string") {
     body.description = payload.notes
       .replaceAll("&", "&amp;")
       .replaceAll("<", "&lt;")
       .replaceAll(">", "&gt;");
   }
-  if (typeof payload.location === "string") body.location = payload.location;
+  if (payload.location === null) body.location = null;
+  else if (typeof payload.location === "string") body.location = payload.location;
   if (payload.start !== undefined || payload.end !== undefined || payload.all_day !== undefined) {
     if (!payload.start || !payload.end || typeof payload.all_day !== "boolean") {
       throw new GoogleCalendarError(400, "invalid_event_time");

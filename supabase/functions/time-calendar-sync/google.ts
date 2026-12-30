@@ -60,8 +60,8 @@ export interface GoogleChangeQuery {
 export interface GoogleEventWrite {
   id?: string;
   summary?: string;
-  description?: string;
-  location?: string;
+  description?: string | null;
+  location?: string | null;
   start?: GoogleDate;
   end?: GoogleDate;
   source?: { title: string; url: string };

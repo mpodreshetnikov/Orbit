@@ -254,6 +254,39 @@ Deno.test("outgoing PATCH re-reads on 412 and writes only the selected field gro
   assertEquals(writes.find(([name]) => name.endsWith("_complete_outbox"))?.[1].p_error_code, null);
 });
 
+Deno.test("outgoing PATCH preserves explicit clears for notes and location", async () => {
+  const operation: OutboxClaim = {
+    id: "clear-operation",
+    calendar_id: "cal-1",
+    provider_calendar_id: "calendar@example.test",
+    provider_event_id: PROVIDER_EVENT_ID,
+    access_role: "owner",
+    time_zone: "Europe/Berlin",
+    plan_id: PLAN_ID,
+    op: "patch",
+    payload: { notes: null, location: null },
+    send_updates: "none",
+    attempts: 1,
+    created_at: "2026-03-28T15:00:00Z",
+  };
+  let claimed = false;
+  const sent: unknown[] = [];
+  await fixture({
+    account: { calendars: [] },
+    rpc(name) {
+      if (name.endsWith("_prepare_patch")) return operation;
+      if (!name.endsWith("_claim_outbox") || claimed) return null;
+      claimed = true;
+      return operation;
+    },
+    google(_url, init) {
+      if (init?.method === "PATCH") sent.push(JSON.parse(String(init.body)));
+      return Response.json(event({ location: "", description: "" }));
+    },
+  });
+  assertEquals(sent, [{ description: null, location: null }]);
+});
+
 Deno.test(
   "watch renewal registers and persists a new signed channel before stopping the old one",
   async () => {
