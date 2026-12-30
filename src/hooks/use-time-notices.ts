@@ -6,7 +6,7 @@ import type { Database, Json } from "@/types/database";
 import { authorization, useTimeUserId } from "./use-time-workspace";
 import { plansKey, timeWorkspaceQueries } from "./time-query-keys";
 
-const noticeKey = "time-notifications";
+export const noticeKey = "time-notifications";
 const fields =
   "id,type,entity_id,payload,count,priority,class,expires_at,resolved_at,read_at,snoozed_until,created_at,updated_at";
 export type TimeNotice = Pick<
@@ -54,7 +54,6 @@ export function useTimeNotices(
     enabled: Boolean(userId && memberId),
     retry: false,
     gcTime: 0,
-    refetchInterval: 30_000,
     initialPageParam: 0,
     queryFn: async ({ pageParam, signal }) => {
       const db = createClient();
@@ -85,7 +84,6 @@ export function useTimeNoticeCount({ workspaceId, memberId }: NoticeScope, badge
     queryKey: [noticeKey, userId, workspaceId, "count", memberId, badge],
     enabled: Boolean(userId && memberId && badge !== "off"),
     retry: false,
-    refetchInterval: 30_000,
     queryFn: async ({ signal }) => {
       const db = createClient();
       const auth = await authorization(db, userId);

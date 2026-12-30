@@ -15,6 +15,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Tabs, TabsContent } from "@/components/ui/tabs";
+import { useTimeLiveUpdates } from "@/hooks/use-time-live-updates";
 import {
   useTimeMutation,
   useTimeWorkspace,
@@ -74,6 +75,7 @@ export default function TimePage() {
 
 function WorkspaceTabs({ data }: Context) {
   const t = useTranslations("time");
+  useTimeLiveUpdates(data.workspace.id, data.me.kind === "human" ? data.me.id : undefined);
   const memberTeams = new Set(
     data.links.filter((link) => link.member_id === data.me.id).map((link) => link.team_id),
   );

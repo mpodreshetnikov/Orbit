@@ -106,6 +106,7 @@ echo "== Web app and proxy"
 for c in orbit-web orbit-caddy; do
   echo "$c: $(docker inspect "$c" --format '{{.State.Status}} since {{.State.StartedAt}}, {{.RestartCount}} restart(s), OOM killed {{.State.OOMKilled}}, last exit {{.State.ExitCode}}' 2>/dev/null || echo 'no container')"
 done
+echo "Realtime:    $(docker ps --filter label=com.docker.compose.service=realtime --format '{{.Names}} {{.Status}}' 2>/dev/null | awk 'BEGIN{ORS=" "} {print} END{if (!NR) print "not running"}')"
 echo "memory:"
 free -m 2>/dev/null | sed 's/^/   /'
 docker stats --no-stream --format '{{.Name}} {{.MemUsage}} cpu {{.CPUPerc}}' 2>/dev/null | sort | sed 's/^/   /'

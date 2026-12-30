@@ -13,7 +13,7 @@ import {
   trashKey,
 } from "./time-query-keys";
 
-const draftsKey = "time-drafts";
+export const draftsKey = "time-drafts";
 type DraftRow = Database["public"]["Tables"]["time_drafts"]["Row"];
 const draftFields =
   "id,workspace_id,agent_member_id,sponsor_member_id,title,rationale,status,status_reason,attention,ops_total,ops_applied,ops_skipped,created_at,expires_at,decided_at,decision_note,revision";
@@ -81,7 +81,6 @@ export function useTimeDrafts(workspaceId: string) {
     enabled: Boolean(userId),
     retry: false,
     gcTime: 0,
-    refetchInterval: 30_000,
     queryFn: async ({ signal }) => {
       const db = createClient();
       const auth = await authorization(db, userId);

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useRef } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createClient } from "@/lib/supabase";
 import type { Json } from "@/types/database";
@@ -108,33 +108,10 @@ function timerKey(userId: string | null | undefined, workspaceId: string) {
 
 export function useTimeTimer(workspaceId: string, memberId: string) {
   const userId = useTimeUserId();
-  const cache = useQueryClient();
-  useEffect(() => {
-    if (!userId || !memberId) return;
-    const db = createClient();
-    const channel = db
-      .channel(`time-timer-${memberId}`)
-      .on(
-        "postgres_changes",
-        {
-          event: "*",
-          schema: "public",
-          table: "time_timer_state",
-          filter: `member_id=eq.${memberId}`,
-        },
-        () => void cache.invalidateQueries({ queryKey: timerKey(userId, workspaceId) }),
-      )
-      .subscribe();
-    return () => {
-      void db.removeChannel(channel);
-    };
-  }, [cache, memberId, userId, workspaceId]);
   return useQuery({
     queryKey: timerKey(userId, workspaceId),
     enabled: Boolean(userId && memberId),
     retry: false,
-    refetchOnWindowFocus: "always",
-    refetchInterval: 30_000,
     gcTime: 0,
     queryFn: async ({ signal }) => {
       const db = createClient();

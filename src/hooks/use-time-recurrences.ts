@@ -7,7 +7,7 @@ import { authorization, useTimeUserId } from "./use-time-workspace";
 import { catalogKey, goalsKey, plansKey, tasksKey, timeWorkspaceQueries } from "./time-query-keys";
 import type { TimePlan } from "./use-time-plans";
 
-const recurrenceKey = "time-recurrences";
+export const recurrenceKey = "time-recurrences";
 export type TimeRecurrenceSeries = Database["public"]["Tables"]["time_recurrence_series"]["Row"];
 export type RecurrenceFields = Record<string, Json | undefined>;
 
