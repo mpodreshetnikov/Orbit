@@ -463,6 +463,7 @@ describe("Time catalog screen", () => {
     expect(onOpenTrash).toHaveBeenLastCalledWith(weekStart);
     await user.click(screen.getByRole("button", { name: /AtlasPRJ-1/ }));
     expect(screen.getByRole("heading", { name: "Weekly goals" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: /^Trash$/ })).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Deleted weekly goals" }));
     expect(onOpenTrash).toHaveBeenLastCalledWith(weekStart, "goal");
   });
@@ -476,8 +477,8 @@ describe("Time catalog screen", () => {
     await user.click(screen.getByRole("button", { name: /AtlasPRJ-1/ }));
     fireEvent.change(screen.getByLabelText("Week starts on"), { target: { value: selectedWeek } });
     expect(screen.getByRole("checkbox", { name: "Finish list" })).toBeChecked();
-    await user.click(screen.getByRole("button", { name: /^Trash$/ }));
-    expect(onOpenTrash).toHaveBeenLastCalledWith(selectedWeek);
+    await user.click(screen.getByRole("button", { name: "Deleted weekly goals" }));
+    expect(onOpenTrash).toHaveBeenLastCalledWith(selectedWeek, "goal");
     unmount();
 
     const returned = show({ catalog, initialWeek: onOpenTrash.mock.lastCall?.[0] });

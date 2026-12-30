@@ -29,7 +29,13 @@ export type CatalogItem = {
       closed: boolean;
       color: number;
     }
-  | { kind: "goal"; projectId: string; weekStart: string; completed: boolean }
+  | {
+      kind: "goal";
+      projectId: string;
+      weekStart: string;
+      completed: boolean;
+      periodClosed?: boolean;
+    }
 );
 
 export type CatalogDialogState =
