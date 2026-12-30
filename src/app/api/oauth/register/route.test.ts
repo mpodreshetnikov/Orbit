@@ -31,7 +31,7 @@ describe("POST /api/oauth/register", () => {
       response_types: input.responseTypes,
       token_endpoint_auth_method: "none",
       scope: input.scope,
-      created_at: "2026-08-09T00:00:00.000Z",
+      created_at: "2026-08-09T00:00:00.678Z",
     }));
   });
 
@@ -49,7 +49,9 @@ describe("POST /api/oauth/register", () => {
     expect(body.client_id).toBe("mcp_generated");
     expect(body.token_endpoint_auth_method).toBe("none");
     expect(body.scope).toBe("health:read health:write money:read money:write");
-    expect(typeof body.client_id_issued_at).toBe("number");
+    expect(body.client_id_issued_at).toBe(1_786_233_600);
+    expect(body.grant_types).toEqual(["authorization_code", "refresh_token"]);
+    expect(body.response_types).toEqual(["code"]);
   });
 
   it("accepts a loopback redirect so local clients can connect", async () => {
@@ -97,11 +99,33 @@ describe("POST /api/oauth/register", () => {
     expect(store.registerClient).not.toHaveBeenCalled();
   });
 
-  it("rejects an empty redirect_uris list", async () => {
-    const { response, body } = await post({ redirect_uris: [] });
+  it("reports all invalid registration fields", async () => {
+    const { response, body } = await post({ redirect_uris: [], client_name: 100 });
 
     expect(response.status).toBe(400);
     expect(body.error).toBe("invalid_client_metadata");
+    expect(body.error_description).toContain("redirect_uris:");
+    expect(body.error_description).toContain("client_name:");
+    expect(store.registerClient).not.toHaveBeenCalled();
+  });
+
+  it("accepts explicit public-client metadata and normalizes its scope", async () => {
+    const { response, body } = await post({
+      redirect_uris: ["https://client.example.test/callback"],
+      token_endpoint_auth_method: "none",
+      scope: "  health:read  ",
+      grant_types: ["authorization_code"],
+      response_types: ["code"],
+    });
+
+    expect(response.status).toBe(201);
+    expect(body).toMatchObject({
+      client_name: null,
+      scope: "health:read",
+      grant_types: ["authorization_code"],
+      response_types: ["code"],
+      token_endpoint_auth_method: "none",
+    });
   });
 
   it("rejects more redirect URIs than the cap allows", async () => {
@@ -127,6 +151,8 @@ describe("POST /api/oauth/register", () => {
 
     expect(response.status).toBe(400);
     expect(body.error).toBe("invalid_client_metadata");
+    expect(body.error_description).toBe("Request body must be JSON.");
+    expect(store.registerClient).not.toHaveBeenCalled();
   });
 
   it("surfaces the registration cap as a client error", async () => {

@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { sha256Hex } from "./crypto";
 import {
@@ -91,21 +91,23 @@ function makeClient(queues: Record<string, Result[]>) {
     return builder;
   }
 
+  const rpc = vi.fn(async (): Promise<Result> => ({ error: null }));
   const client = {
     from: vi.fn((table: string) => builderFor(table)),
+    rpc,
   } as unknown as SupabaseClient;
 
   const argsFor = (table: string, method: string) =>
     calls.filter((c) => c.table === table && c.method === method).map((c) => c.args);
 
-  return { client, calls, argsFor };
+  return { client, calls, argsFor, rpc };
 }
 
 const CLIENTS = "mcp_oauth_clients";
 const CODES = "mcp_oauth_authorization_codes";
 const GRANTS = "mcp_oauth_grants";
 
-beforeEach(() => {
+afterEach(() => {
   vi.useRealTimers();
 });
 
@@ -127,7 +129,9 @@ describe("countClients", () => {
 });
 
 describe("pruneUnusedClients", () => {
-  it("deletes only registrations with no grant attached", async () => {
+  it("deletes only registrations with no grant attached after a day", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2028-03-01T10:24:00Z"));
     const { client, argsFor } = makeClient({
       [CLIENTS]: [
         {
@@ -144,6 +148,7 @@ describe("pruneUnusedClients", () => {
     await expect(pruneUnusedClients(client)).resolves.toBe(2);
     // A connector someone actually completed the flow with is never removed.
     expect(argsFor(CLIENTS, "in")).toEqual([["client_id", ["abandoned-1", "abandoned-2"]]]);
+    expect(argsFor(CLIENTS, "lt")).toEqual([["created_at", "2028-02-29T10:24:00.000Z"]]);
   });
 
   it("does nothing when every stale registration is in use", async () => {
@@ -430,14 +435,19 @@ describe("issueGrant", () => {
     expect(tokens.accessToken).not.toBe(tokens.refreshToken);
   });
 
-  it("gives the refresh token a longer life than the access token", async () => {
+  it("stores the configured lifetimes and reports the access token lifetime", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2028-02-01T10:24:00Z"));
     const { client, argsFor } = makeClient({ [GRANTS]: [{ data: { id: "grant-1" } }] });
-    await issueGrant(input, client);
 
+    const tokens = await issueGrant(input, client);
     const [[row]] = argsFor(GRANTS, "insert") as [[Record<string, unknown>]];
-    expect(Date.parse(row.refresh_token_expires_at as string)).toBeGreaterThan(
-      Date.parse(row.access_token_expires_at as string),
-    );
+
+    expect(row).toMatchObject({
+      access_token_expires_at: "2028-03-02T10:24:00.000Z",
+      refresh_token_expires_at: "2028-07-30T10:24:00.000Z",
+    });
+    expect(tokens.expiresInSeconds).toBe(2_592_000);
   });
 
   it("records the grant it rotated from", async () => {
@@ -699,6 +709,20 @@ describe("revokeGrantOwnedByUser", () => {
         ["rotated_from", "grant-1"],
       ]),
     );
+  });
+
+  it("uses the Time chain revocation procedure for an owned Time grant", async () => {
+    const { client, argsFor, rpc } = makeClient({
+      [GRANTS]: [
+        { data: { id: "grant-1", auth_user_id: "user-1", scope: "time:read time:draft" } },
+      ],
+    });
+
+    await expect(revokeGrantOwnedByUser("grant-1", "user-1", client)).resolves.toBe(true);
+    expect(rpc).toHaveBeenCalledExactlyOnceWith("time_mcp_revoke_grant_chain", {
+      p_grant_id: "grant-1",
+    });
+    expect(argsFor(GRANTS, "update")).toEqual([]);
   });
 
   it("refuses another user's grant without touching it", async () => {

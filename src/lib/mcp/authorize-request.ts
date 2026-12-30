@@ -1,7 +1,6 @@
 import {
   MCP_DEFAULT_SCOPE,
   hasTimeMcpScope,
-  isTimeMcpEnabled,
   isTimeMcpScopeSet,
   supportedMcpScopes,
 } from "./config";
@@ -54,20 +53,20 @@ function isRegisteredRedirectUri(client: OAuthClientRow, redirectUri: string): b
 }
 
 function intersectScopes(requested: string | null, clientScope: string): string {
-  if (!requested?.trim()) {
-    return (clientScope || MCP_DEFAULT_SCOPE)
-      .split(/\s+/)
-      .filter((scope) => scope && !hasTimeMcpScope(scope))
-      .join(" ");
+  const requestedScopes = requested?.match(/\S+/g);
+  if (!requestedScopes) {
+    return (
+      (clientScope || MCP_DEFAULT_SCOPE)
+        .match(/\S+/g)
+        ?.filter((scope) => !hasTimeMcpScope(scope))
+        .join(" ") ?? ""
+    );
   }
 
-  const allowed = new Set(clientScope.split(/\s+/).filter(Boolean));
-  const granted = requested
-    .split(/\s+/)
-    .filter(Boolean)
-    .filter((scope) => allowed.has(scope) && supportedMcpScopes().includes(scope));
-
-  return granted.join(" ");
+  const allowed = new Set(clientScope.match(/\S+/g));
+  return requestedScopes
+    .filter((scope) => allowed.has(scope) && supportedMcpScopes().includes(scope))
+    .join(" ");
 }
 
 export function validateAuthorizeRequest(
@@ -149,8 +148,7 @@ export function validateAuthorizeRequest(
   const scope = intersectScopes(requested, client.scope);
   if (
     !scope ||
-    (hasTimeMcpScope(requested) &&
-      (!isTimeMcpEnabled() || !isTimeMcpScopeSet(requested) || !isTimeMcpScopeSet(scope)))
+    (hasTimeMcpScope(requested) && (!isTimeMcpScopeSet(requested) || !isTimeMcpScopeSet(scope)))
   ) {
     return {
       kind: "redirect",

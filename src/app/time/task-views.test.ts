@@ -142,6 +142,10 @@ describe("Time task view helpers", () => {
     const queued = task({ id: "task-queued", state_id: "triage" });
     const cases: [TimeTask, TimeTaskState | undefined, TaskView, boolean][] = [
       [active, todo, "active", true],
+      [active, state("started", "started"), "active", true],
+      [active, undefined, "active", false],
+      [active, undefined, "backlog", false],
+      [active, undefined, "canceled", false],
       [active, todo, "mine", false],
       [{ ...active, assignee_member_id: "member-a" }, todo, "mine", true],
       [active, todo, "created", true],
@@ -203,8 +207,10 @@ describe("Time task view helpers", () => {
         display,
       ).flatMap((section) => section.tasks.map((item) => item.id));
     expect(search("old-4")).toEqual(["task-a"]);
+    expect(search("  NEW-1  ")).toEqual(["task-a"]);
     expect(search("new-3")).toEqual(["task-b"]);
     expect(search("not in my view", "task-b")).toEqual(["task-b"]);
+    expect(search("", "task-b")).toEqual([]);
     expect(taskIdentifier(first, "TEAM")).toBe("TEAM-1");
     expect(taskIdentifier(first)).toBe("task-a");
   });
@@ -283,14 +289,23 @@ describe("Time task view helpers", () => {
       sort_order: 0,
     });
     const second = task({ id: "task-10", number: 10, title: "Second", sort_order: 1 });
-    const tied = buildTaskSections(
-      [second, root, child],
-      { ...criteria, keepFamilies: true },
-      display,
-    );
+    const grandchild = task({
+      id: "task-4",
+      number: 4,
+      title: "Grandchild",
+      parent_task_id: child.id,
+      sort_order: 2,
+    });
+    const tasks = [second, root, child, grandchild];
+    const tied = buildTaskSections(tasks, { ...criteria, keepFamilies: true }, display);
     expect(tied.map((section) => section.tasks.map((item) => item.id))).toEqual([
-      [root.id, child.id, second.id],
+      [root.id, child.id, grandchild.id, second.id],
     ]);
+    expect(
+      buildTaskSections(tasks, criteria, display).map((section) =>
+        section.tasks.map(({ id }) => id),
+      ),
+    ).toEqual([[child.id, root.id, second.id, grandchild.id]]);
   });
 
   it("walks task trees safely across multiple levels, missing parents, and cycles", () => {
@@ -388,6 +403,9 @@ describe("Time task view helpers", () => {
       estimate: null,
       assignee_member_id: null,
     });
+    expect(taskFieldPatch(base, { ...original, description: "  Keep indentation" })).toEqual({
+      description: "  Keep indentation",
+    });
   });
 
   it("keeps estimate scales and filters out directions with a closed, deleted, or missing ancestor", () => {
@@ -466,6 +484,23 @@ describe("Time task view helpers", () => {
     expect(selected({ teamId: "team-a", projectId: "project-b" })).toEqual([]);
   });
 
+  it("filters by labels and excludes tasks without label data", () => {
+    const labeled = task({ id: "labeled" });
+    const differentLabel = task({ id: "different-label" });
+    const unlabeled = task({ id: "unlabeled" });
+    const labelCriteria = { ...criteria, labelId: "chosen-label" };
+    const tasks = [labeled, differentLabel, unlabeled];
+
+    expect(buildTaskSections(tasks, labelCriteria, display)).toEqual([]);
+    const labelsByTask = new Map([
+      [labeled.id, new Set(["chosen-label"])],
+      [differentLabel.id, new Set(["another-label"])],
+    ]);
+    expect(buildTaskSections(tasks, labelCriteria, { ...display, labelsByTask })).toEqual([
+      { id: "", heading: "", tasks: [labeled] },
+    ]);
+  });
+
   it("forms every grouping with null and unknown labels and keeps state position order", () => {
     const second = task({
       id: "second",
@@ -530,6 +565,19 @@ describe("Time task view helpers", () => {
     ).toBeGreaterThan(0);
   });
 
+  it("orders state groups by position before alphabetizing their headings", () => {
+    const first = task({ id: "first", state_id: todo.id, sort_order: 2 });
+    const second = task({ id: "second", state_id: done.id, sort_order: 1 });
+    const third = task({ id: "third", state_id: "missing", sort_order: 0 });
+    const sections = buildTaskSections(
+      [third, second, first],
+      { ...criteria, group: "state" },
+      { ...display, unknownState: "A missing state" },
+    );
+
+    expect(sections.map(({ heading }) => heading)).toEqual(["Todo", "Done", "A missing state"]);
+  });
+
   it("handles due dates, recent-close cutoff, and final-state negatives at boundaries", () => {
     const dueToday = task({ due_date: criteria.today });
     const pastDue = task({ due_date: "2027-01-14" });
@@ -548,10 +596,23 @@ describe("Time task view helpers", () => {
     expect(check(dueToday, todo, "overdue")).toBe(false);
     expect(check(pastDue, todo, "overdue")).toBe(true);
     expect(check(closedPastDue, done, "overdue")).toBe(false);
+    expect(check(task(), todo, "overdue")).toBe(false);
     expect(check(atCutoff, done, "recentlyClosed")).toBe(true);
     expect(check(missingClose, done, "recentlyClosed")).toBe(false);
     expect(
       check(task({ delegate_member_id: "agent-a", state_id: "done" }), done, "withAgents"),
+    ).toBe(false);
+    expect(check(task(), todo, "withAgents")).toBe(false);
+    expect(
+      check(
+        task({ delegate_member_id: "agent-a", creator_member_id: "member-b" }),
+        todo,
+        "withAgents",
+      ),
+    ).toBe(true);
+    expect(check(task(), todo, "delegated")).toBe(false);
+    expect(
+      check(task({ delegate_member_id: "agent-a", state_id: "done" }), done, "delegated"),
     ).toBe(false);
     expect(
       check(
@@ -590,6 +651,7 @@ describe("Time task view helpers", () => {
     expect(retiredAlias).toEqual(["task-a"]);
     expect(byUuid).toEqual([uuid]);
     expect(find("different text", uuid)).toEqual([uuid]);
+    expect(find("absent text")).toEqual([]);
 
     const nullable: TimeTaskDetail = {
       id: "task-null",

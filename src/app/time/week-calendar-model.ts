@@ -28,7 +28,10 @@ export function calendarWindow(view: CalendarView, selected: string, visible: st
 }
 
 export function shiftCalendarPeriod(view: CalendarView, date: string, delta: -1 | 1) {
-  if (view !== "month") return shiftPlanDate(date, (view === "day" ? 1 : 7) * delta);
+  if (view !== "month") {
+    const days = view === "day" ? 1 : 7;
+    return shiftPlanDate(date, delta === -1 ? -days : days);
+  }
   const first = monthStart(date, delta);
   const last = shiftPlanDate(monthStart(first, 1), -1);
   return shiftPlanDate(first, Math.min(Number(date.slice(8)), Number(last.slice(8))) - 1);

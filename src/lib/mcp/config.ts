@@ -69,12 +69,17 @@ export function isTimeMcpEnabled(): boolean {
   return isMcpServerEnabled() && process.env.MCP_TIME_ENABLED === "1";
 }
 
+function readScopes(scope: string | null | undefined) {
+  return scope?.match(/\S+/g);
+}
+
 export function hasTimeMcpScope(scope: string | null | undefined): boolean {
-  return scope?.split(/\s+/).some((value) => value.startsWith("time:")) ?? false;
+  return readScopes(scope)?.some((value) => value.startsWith("time:")) ?? false;
 }
 
 export function isTimeMcpScopeSet(scope: string | null | undefined): boolean {
-  const values = (scope?.split(/\s+/) ?? []).filter(Boolean);
+  const values = readScopes(scope);
+  if (!values) return false;
   return (
     values.includes(MCP_SCOPE_TIME_READ) &&
     values.every((value) => value === MCP_SCOPE_TIME_READ || value === MCP_SCOPE_TIME_DRAFT)

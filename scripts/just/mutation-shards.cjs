@@ -23,7 +23,7 @@ function planShards(files) {
   const total = lines <= 2500 ? 1 : Math.min(Math.ceil(lines / 1000), files.length, 36);
   const shards = Array.from({ length: total }, () => ({ lines: 0, files: [] }));
   const ordered = files.toSorted(
-    (a, b) => b.lines - a.lines || (a.path < b.path ? -1 : Number(a.path > b.path)),
+    (a, b) => b.lines - a.lines || Buffer.compare(Buffer.from(a.path), Buffer.from(b.path)),
   );
   for (const file of ordered) {
     const lightest = shards.reduce((a, b) => (a.lines <= b.lines ? a : b));
@@ -37,7 +37,6 @@ function readPlan({ cwd, env, spawn }) {
   const base = resolveBase({}, env);
   const targets = resolveMutate(base, (command, args, options) => {
     const result = spawn(command, [...args, "-z"], { ...options, cwd });
-    if (result.status !== 0) return result;
     const entries = result.stdout.split("\0");
     if (entries.some((entry) => entry.trim() !== entry || /[\r\n]/.test(entry))) {
       throw new Error("Cannot represent a changed path with ambiguous whitespace.");
@@ -61,35 +60,43 @@ function mutatePattern(file) {
 function validateSelection(stdout, plannedCount) {
   // The CLI receives literal patterns. Verify all of them matched because the
   // JSON report can omit input files that produce zero mutants.
-  const selected = stdout.match(
-    /^\d{2}:\d{2}:\d{2} \(\d+\) INFO ProjectReader Found (\d+) of \d+ file\(s\) to be mutated/m,
+  const counts = Array.from(
+    stdout.matchAll(
+      /^\d{2}:\d{2}:\d{2} \(\d+\) INFO ProjectReader Found (\d+) of \d+ file\(s\) to be mutated/gm,
+    ),
+    ([, count]) => Number(count),
   );
-  if (Number(selected?.[1]) !== plannedCount) {
+  if (counts.length !== 1 || counts[0] !== plannedCount) {
     throw new Error("Stryker's file selection did not match the shard manifest.");
   }
 }
 
 function readReport(reportPath, plannedFiles) {
-  const report = JSON.parse(fs.readFileSync(reportPath, "utf8"));
+  const { schemaVersion, files: reportFiles } = JSON.parse(fs.readFileSync(reportPath, "utf8"));
   if (
-    report?.schemaVersion !== "1.0" ||
-    !report.files ||
-    Array.isArray(report.files) ||
-    typeof report.files !== "object"
+    schemaVersion !== "1.0" ||
+    !reportFiles ||
+    Array.isArray(reportFiles) ||
+    typeof reportFiles !== "object"
   ) {
     throw new Error("Invalid Stryker report.");
   }
   const survivors = [];
-  const files = Object.keys(report.files).sort();
+  const files = Object.keys(reportFiles).sort();
   const expected = new Set(plannedFiles);
   for (const file of files) {
-    const mutants = report.files[file]?.mutants;
+    const { mutants } = reportFiles[file];
     if (!expected.has(file) || !Array.isArray(mutants)) throw new Error("Invalid Stryker file.");
     for (const mutant of mutants) {
-      if (!statuses.has(mutant?.status)) throw new Error("Invalid Stryker mutant status.");
+      if (!statuses.has(mutant.status)) throw new Error("Invalid Stryker mutant status.");
       if (mutant.status !== "Survived") continue;
-      const { id, mutatorName: mutator, location } = mutant;
-      const { line, column } = location?.start ?? {};
+      const {
+        id,
+        mutatorName: mutator,
+        location: {
+          start: { line, column },
+        },
+      } = mutant;
       if (
         !Number.isSafeInteger(line) ||
         line < 1 ||
@@ -106,7 +113,7 @@ function readReport(reportPath, plannedFiles) {
     }
   }
   return {
-    summary: { mode: "incremental", ...summarizeMutantStatuses(report.files), files },
+    summary: { mode: "incremental", ...summarizeMutantStatuses(reportFiles), files },
     survivors,
   };
 }
@@ -253,6 +260,18 @@ function executeShard(args, options) {
   }
 }
 
+/**
+ * @callback SpawnCommand
+ * @param {string} command
+ * @param {string[]} args
+ * @param {import("node:child_process").SpawnSyncOptionsWithStringEncoding} options
+ * @returns {{status: number | null, stdout: string, stderr?: string, error?: Error}}
+ */
+
+/**
+ * @param {string[]} args
+ * @param {{cwd?: string, env?: Record<string, string | undefined>, spawn?: SpawnCommand, log?: (message: string) => void}} [options]
+ */
 function runCli(
   args,
   { cwd = root, env = process.env, spawn = spawnSync, log = console.log } = {},
@@ -277,5 +296,5 @@ function runCli(
 
 module.exports = { planShards, runCli };
 
-// Stryker disable next-line all: CLI entry is unreachable when imported by the unit tests.
+// Stryker disable next-line ConditionalExpression,EqualityOperator,MethodExpression: The CLI entry is unreachable in imported tests.
 if (require.main === module) process.exitCode = runCli(process.argv.slice(2));

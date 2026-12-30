@@ -63,6 +63,13 @@ describe("POST /api/time/calendar/webhook", () => {
     expect((await POST(await notification())).status).toBe(503);
   });
 
+  it("lets Google retry a rejected RPC without exposing the exception", async () => {
+    rpc.mockRejectedValueOnce(new Error("internal RPC failure"));
+    const response = await POST(await notification());
+    expect(response.status).toBe(503);
+    await expect(response.text()).resolves.toBe("");
+  });
+
   it.each([
     ["disabled integration", "TIME_CALENDAR_ENABLED", "false"],
     ["missing watch secret", "TIME_CALENDAR_WATCH_SECRET", undefined],

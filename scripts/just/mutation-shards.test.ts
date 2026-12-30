@@ -4,6 +4,16 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { planShards, runCli } from "./mutation-shards.cjs";
 
+type SpawnCommand = NonNullable<NonNullable<Parameters<typeof runCli>[1]>["spawn"]>;
+type FixtureOptions = {
+  files?: string[];
+  selected?: string[];
+  selectionPrefix?: string;
+  selectionCopies?: number;
+  report?: unknown;
+  result?: Pick<ReturnType<SpawnCommand>, "status" | "error">;
+};
+
 describe("planShards", () => {
   it("plans a single empty shard for an empty diff", () => {
     expect(planShards([])).toEqual([{ index: 0, total: 1, lines: 0, files: [] }]);
@@ -31,6 +41,26 @@ describe("planShards", () => {
     );
     const weights = shards.map((shard) => shard.lines);
     expect(Math.max(...weights) - Math.min(...weights)).toBeLessThanOrEqual(124);
+  });
+
+  it("uses lexical file ordering and the first shard on ties", () => {
+    const files = [
+      { path: "src/z.ts", lines: 900 },
+      { path: "src/b.ts", lines: 900 },
+      { path: "src/c.ts", lines: 200 },
+      { path: "src/a.ts", lines: 900 },
+    ];
+    expect(planShards(files).map((shard) => shard.files)).toEqual([
+      ["src/a.ts", "src/c.ts"],
+      ["src/b.ts"],
+      ["src/z.ts"],
+    ]);
+    expect(
+      planShards([
+        { path: "z.ts", lines: 9 },
+        { path: "a.ts", lines: 2 },
+      ])[0].files,
+    ).toEqual(["a.ts", "z.ts"]);
   });
 
   it("keeps shards nonempty and caps the matrix for very large diffs", () => {
@@ -65,9 +95,11 @@ describe("mutation shard CLI", () => {
   function runOptions({
     files = [target, secondTarget],
     selected = files,
-    report = { schemaVersion: "1.0", files: {} } as unknown,
-    result = { status: 0 } as { status: number | null; error?: Error },
-  } = {}) {
+    selectionPrefix = "",
+    selectionCopies = 1,
+    report = { schemaVersion: "1.0", files: {} },
+    result = { status: 0 },
+  }: FixtureOptions = {}) {
     for (const file of files) {
       const absolute = path.join(cwd, file);
       fs.mkdirSync(path.dirname(absolute), { recursive: true });
@@ -80,7 +112,7 @@ describe("mutation shard CLI", () => {
       GITHUB_ACTIONS: "true",
       GITHUB_STEP_SUMMARY: stepSummary,
     };
-    const spawn = vi.fn((command: string) => {
+    const spawn = vi.fn<SpawnCommand>((command) => {
       if (command === "git") {
         return {
           status: 0,
@@ -94,7 +126,11 @@ describe("mutation shard CLI", () => {
         ...result,
         stdout: [
           rawSource,
-          `12:34:56 (9000) INFO ProjectReader Found ${selected.length} of 500 file(s) to be mutated.`,
+          ...Array.from(
+            { length: selectionCopies },
+            () =>
+              `${selectionPrefix}12:34:56 (9000) INFO ProjectReader Found ${selected.length} of 500 file(s) to be mutated.`,
+          ),
           "12:34:56 (9000) INFO example",
         ].join("\n"),
       };
@@ -134,8 +170,33 @@ describe("mutation shard CLI", () => {
     options.spawn.mockReturnValueOnce({ status: 128, stdout: rawSource });
     expect(runCli(["--plan", output], options)).toBe(1);
     expect(fs.existsSync(output)).toBe(false);
-    expect(options.log.mock.calls.flat().join("\n")).not.toContain(rawSource);
+    expect(options.log).toHaveBeenCalledExactlyOnceWith(
+      "Could not write the mutation shard matrix.",
+    );
   });
+
+  it.each([["--plan"], ["--plan", "value", "extra"], ["--unknown", "value"]])(
+    "reports usage for invalid plan commands",
+    (...args) => {
+      const options = runOptions();
+      expect(runCli(args, options)).toBe(1);
+      expect(options.spawn).not.toHaveBeenCalled();
+      expect(options.log).toHaveBeenCalledWith(
+        "Usage: mutation-shards.cjs --plan GITHUB_OUTPUT | --run INDEX TOTAL",
+      );
+    },
+  );
+
+  it.each(["src/leading.ts ", "src/file\npart.ts", "src/file\rpart.ts"])(
+    "fails planning on an ambiguous Git path",
+    (file) => {
+      const output = path.join(cwd, "output");
+      const options = runOptions({ files: [file.trim().replace(/[\r\n]/g, "")] });
+      options.spawn.mockReturnValueOnce({ status: 0, stdout: `${file}\0` });
+      expect(runCli(["--plan", output], options)).toBe(1);
+      expect(fs.existsSync(output)).toBe(false);
+    },
+  );
 
   it("skips an empty mutable diff with a passing report", () => {
     const options = runOptions({ files: [] });
@@ -144,7 +205,11 @@ describe("mutation shard CLI", () => {
     expect(artifact()).toEqual(
       expect.objectContaining({
         manifest: { base: "custom-base", index: 0, total: 1, lines: 0, files: [] },
-        summary: expect.objectContaining({ mode: "incremental-skip", mutationScoreCovered: 100 }),
+        summary: expect.objectContaining({
+          mode: "incremental-skip",
+          mutationScoreCovered: 100,
+          files: [],
+        }),
         survivors: [],
         failure: null,
       }),
@@ -155,6 +220,7 @@ describe("mutation shard CLI", () => {
     [],
     ["0"],
     ["0", "1", "extra"],
+    ["0", "1", "2"],
     ["1", "1"],
     ["0", "2"],
     ["-1", "1"],
@@ -182,6 +248,19 @@ describe("mutation shard CLI", () => {
       lines: 900,
       files: ["src/b.ts"],
     });
+  });
+
+  it("accepts a multi-digit shard index and total", () => {
+    const files = Array.from({ length: 12 }, (_, i) => `src/${String(i).padStart(2, "0")}.ts`);
+    const options = runOptions({ files, selected: [files[11]] });
+    for (const file of files)
+      fs.writeFileSync(path.join(cwd, file), "const b = true;\n".repeat(1000));
+    expect(runCli(["--run", "11", "12"], options)).toBe(0);
+    expect(artifact().manifest.files).toEqual(["src/11.ts"]);
+    expect(options.log).toHaveBeenCalledWith("Running mutation shard 12/12 (1 files).");
+    expect(fs.readFileSync(stepSummary, "utf8")).toContain(
+      "### Mutation shard 12/12\n\n0 surviving mutant(s)",
+    );
   });
 
   it("escapes literal glob characters and permits covered kills, timeouts, and uncovered mutations", () => {
@@ -239,6 +318,36 @@ describe("mutation shard CLI", () => {
     },
   );
 
+  it("does not accept an unrelated log line with a matching selection count", () => {
+    const options = runOptions({ selectionPrefix: "Unrelated output: " });
+    expect(runCli(["--run", "0", "1"], options)).toBe(1);
+    expect(artifact().failure).toBe("Stryker's file selection did not match the shard manifest.");
+  });
+
+  it("fails closed when the runner reports more than one file selection", () => {
+    const options = runOptions({ selectionCopies: 2 });
+    expect(runCli(["--run", "0", "1"], options)).toBe(1);
+    expect(artifact().failure).toBe("Stryker's file selection did not match the shard manifest.");
+  });
+
+  it("sorts report paths before emitting survivor diagnostics", () => {
+    const options = runOptions({
+      report: {
+        schemaVersion: "1.0",
+        files: {
+          [target]: { mutants: [survivor()] },
+          [secondTarget]: { mutants: [survivor("8")] },
+        },
+      },
+    });
+    expect(runCli(["--run", "0", "1"], options)).toBe(1);
+    expect(artifact().summary.files).toEqual([secondTarget, target]);
+    expect(artifact().survivors.map(({ path }: { path: string }) => path)).toEqual([
+      secondTarget,
+      target,
+    ]);
+  });
+
   it("rejects a missing report and removes any stale report before the runner starts", () => {
     fs.mkdirSync(reportDir, { recursive: true });
     fs.writeFileSync(rawReport, JSON.stringify({ schemaVersion: "1.0", files: {} }));
@@ -250,6 +359,7 @@ describe("mutation shard CLI", () => {
   it.each([
     ["broken JSON", "{"],
     ["missing file map", { schemaVersion: "1.0" }],
+    ["numeric file map", { schemaVersion: "1.0", files: 1 }],
     ["invalid file map", { schemaVersion: "1.0", files: [] }],
     ["invalid schema", { schemaVersion: "2.0", files: {} }],
     ["unassigned file", { schemaVersion: "1.0", files: { "src/other.ts": { mutants: [] } } }],
@@ -265,6 +375,35 @@ describe("mutation shard CLI", () => {
   ])("rejects malformed reports with %s", (_, report) => {
     expect(runCli(["--run", "0", "1"], runOptions({ report }))).toBe(1);
     expect(artifact().failure).toBe("Missing or invalid Stryker JSON report.");
+  });
+
+  it.each([
+    [{ id: 7 }],
+    [{ id: "x7" }],
+    [{ id: "7x" }],
+    [{ mutatorName: ["BooleanLiteral"] }],
+    [{ mutatorName: "!BooleanLiteral" }],
+    [{ mutatorName: "BooleanLiteral!" }],
+    [{ location: { start: { line: 1.1, column: 8 } } }],
+    [{ location: { start: { line: 0, column: 8 } } }],
+    [{ location: { start: { line: 23, column: 1.1 } } }],
+    [{ location: { start: { line: 23, column: 0 } } }],
+  ])("rejects malformed survivor metadata %j", (overrides) => {
+    const options = runOptions({
+      report: {
+        schemaVersion: "1.0",
+        files: {
+          [target]: { mutants: [{ ...survivor(), ...overrides }] },
+        },
+      },
+    });
+    expect(runCli(["--run", "0", "1"], options)).toBe(1);
+    expect(artifact()).toEqual(
+      expect.objectContaining({
+        failure: "Missing or invalid Stryker JSON report.",
+        survivors: [],
+      }),
+    );
   });
 
   it.each([{ status: 2 }, { status: null }, { status: null, error: new Error(rawSource) }])(
@@ -302,6 +441,56 @@ describe("mutation shard CLI", () => {
     expect(summary + annotations.join("\n") + fs.readFileSync(artifactPath, "utf8")).not.toContain(
       rawSource,
     );
+  });
+
+  it("writes the shard artifact without GitHub-specific files or log commands off CI", () => {
+    const options = runOptions({
+      report: {
+        schemaVersion: "1.0",
+        files: {
+          [target]: { mutants: [{ ...survivor(), location: { start: { line: 1, column: 1 } } }] },
+        },
+      },
+    });
+    const env = { STRYKER_BASE: options.env.STRYKER_BASE, TZ: options.env.TZ };
+    expect(runCli(["--run", "0", "1"], { ...options, env })).toBe(1);
+    expect(artifact().survivors).toEqual([
+      { path: target, line: 1, column: 1, mutator: "BooleanLiteral", id: "7" },
+    ]);
+    expect(fs.existsSync(stepSummary)).toBe(false);
+    expect(options.log.mock.calls.flat().join("\n")).not.toContain("::error");
+  });
+
+  it("groups lines under one path per annotation", () => {
+    const options = runOptions({
+      report: {
+        schemaVersion: "1.0",
+        files: {
+          [target]: { mutants: [survivor("7", 23), survivor("8", 24)] },
+        },
+      },
+    });
+    expect(runCli(["--run", "0", "1"], options)).toBe(1);
+    expect(options.log).toHaveBeenCalledWith(
+      `::error file=${target},line=23,col=8::${target}%0A23:8 BooleanLiteral (#7)%0A24:8 BooleanLiteral (#8)`,
+    );
+  });
+
+  it("keeps a survivor at the annotation byte limit and puts the next one in the artifact", () => {
+    const file = "src/a.ts";
+    const mutants = Array.from({ length: 136 }, (_, i) => ({
+      ...survivor(String(i + 100), 1),
+      mutatorName: i === 134 ? "BooleanLiteralExtendedX" : "BooleanLiteral",
+    }));
+    const options = runOptions({
+      files: [file],
+      report: { schemaVersion: "1.0", files: { [file]: { mutants } } },
+    });
+    expect(runCli(["--run", "0", "1"], options)).toBe(1);
+    const annotation = options.log.mock.calls.flat().find((line) => line.startsWith("::error"));
+    expect(annotation).toContain("BooleanLiteralExtendedX (#234)%0A1 more in shard.json.");
+    expect(annotation).not.toContain("BooleanLiteral (#235)");
+    expect(artifact().survivors).toHaveLength(136);
   });
 
   it("caps annotations at ten while retaining complete survivor data in the artifact", () => {

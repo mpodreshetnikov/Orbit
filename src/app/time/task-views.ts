@@ -35,9 +35,8 @@ export function localDay(date: Date, zone: string) {
     month: "2-digit",
     day: "2-digit",
   }).formatToParts(date);
-  return ["year", "month", "day"]
-    .map((type) => parts.find((part) => part.type === type)?.value)
-    .join("-");
+  const { year, month, day } = Object.fromEntries(parts.map(({ type, value }) => [type, value]));
+  return [year, month, day].join("-");
 }
 
 export function isClosedTask(task: TimeTaskState | undefined) {
@@ -82,7 +81,7 @@ export function matchesTaskView(
     case "backlog":
       return state?.type === "backlog";
     case "overdue":
-      return open && task.due_date !== null && task.due_date < today;
+      return open && (task.due_date ?? today) < today;
     case "urgent":
       return open && task.priority === 1;
     case "noProject":

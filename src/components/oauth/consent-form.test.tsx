@@ -1,5 +1,5 @@
 import React from "react";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { NextIntlClientProvider } from "next-intl";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
@@ -57,22 +57,46 @@ function renderForm(overrides: Partial<ConsentFormProps> = {}, locale: "en" | "r
 }
 
 describe("ConsentForm", () => {
-  it("submits the form when Approve is clicked", async () => {
-    const user = userEvent.setup();
-    const { sent } = renderForm();
+  it.each(["approve", "deny"] as const)(
+    "shows pending feedback on the %s submission",
+    async (decision) => {
+      const user = userEvent.setup();
+      const { form, sent } = renderForm();
+      const buttons = {
+        approve: screen.getByRole("button", { name: /approve/i }),
+        deny: screen.getByRole("button", { name: /deny/i }),
+      };
+      const selected = buttons[decision];
+      const other = buttons[decision === "approve" ? "deny" : "approve"];
 
-    await user.click(screen.getByRole("button", { name: /approve/i }));
+      expect(form).toHaveAttribute("aria-busy", "false");
+      for (const button of [selected, other]) {
+        expect(button).toHaveAttribute("aria-disabled", "false");
+        expect(button.querySelector("svg.animate-spin")).not.toBeInTheDocument();
+      }
+
+      await user.click(selected);
+
+      expect(sent()).toBe(1);
+      expect(form).toHaveAttribute("aria-busy", "true");
+      expect(selected).toHaveAttribute("aria-disabled", "true");
+      expect(other).toHaveAttribute("aria-disabled", "true");
+      expect(selected.querySelector("svg.animate-spin")).toBeInTheDocument();
+      expect(other.querySelector("svg.animate-spin")).not.toBeInTheDocument();
+    },
+  );
+
+  it("handles a submission without a submitter as the default decision", () => {
+    const { form, sent } = renderForm();
+    const approve = screen.getByRole("button", { name: /approve/i });
+    const deny = screen.getByRole("button", { name: /deny/i });
+
+    fireEvent(form, new SubmitEvent("submit", { bubbles: true, cancelable: true }));
 
     expect(sent()).toBe(1);
-  });
-
-  it("submits the form when Deny is clicked", async () => {
-    const user = userEvent.setup();
-    const { sent } = renderForm();
-
-    await user.click(screen.getByRole("button", { name: /deny/i }));
-
-    expect(sent()).toBe(1);
+    expect(form).toHaveAttribute("aria-busy", "true");
+    expect(approve.querySelector("svg.animate-spin")).toBeInTheDocument();
+    expect(deny.querySelector("svg.animate-spin")).not.toBeInTheDocument();
   });
 
   it("waits for a team selection before submitting or showing a spinner", async () => {
