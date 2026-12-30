@@ -218,6 +218,11 @@ BEGIN;
 \i policies/med_inventory_transactions.sql
 COMMIT;
 
+-- Time
+BEGIN;
+\i policies/time_access.sql
+COMMIT;
+
 -- ============================================================================
 -- Notifications
 -- ============================================================================
