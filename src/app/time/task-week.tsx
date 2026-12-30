@@ -2,7 +2,7 @@
 
 import React, { useState } from "react";
 import { useTranslations } from "next-intl";
-import { CalendarPlus, Goal } from "lucide-react";
+import { CalendarPlus, Goal, Repeat2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -212,6 +212,7 @@ export function TaskWeekPanel({
   canEdit,
   onSchedule,
   onAttach,
+  onRepeat,
   onOpenGoal,
 }: {
   data: TimeWorkspace;
@@ -221,9 +222,11 @@ export function TaskWeekPanel({
   canEdit?: boolean;
   onSchedule?: (target: PlanEditorTarget) => void;
   onAttach?: () => void;
+  onRepeat?: () => void;
   onOpenGoal?: OpenTaskGoal;
 }) {
   const t = useTranslations("time.taskWeek");
+  const repeatText = useTranslations("time.repeat");
   const common = useTranslations("common");
   const [historyOpen, setHistoryOpen] = useState(false);
   const [error, setError] = useState<"saveError" | "stale">();
@@ -262,6 +265,12 @@ export function TaskWeekPanel({
             >
               <CalendarPlus aria-hidden />
               {t("schedule")}
+            </Button>
+          )}
+          {onRepeat && (
+            <Button size="sm" variant="outline" onClick={onRepeat}>
+              <Repeat2 aria-hidden />
+              {repeatText("repeat")}
             </Button>
           )}
           {onAttach && (

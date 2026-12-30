@@ -53,6 +53,7 @@ import { TaskDate } from "./task-date";
 import { TaskGoalDialog, TaskWeekPanel, taskCanJoinGoal, type OpenTaskGoal } from "./task-week";
 import { WeekPlanEditor, type PlanEditorTarget } from "./week-plan-editor";
 import { weekDates } from "./week-plan-model";
+import { WeekRepeatEditor, type RepeatTarget } from "./week-repeat-editor";
 import { TaskParentPicker, TaskRelations, type TaskLinkChoice } from "./task-relations";
 import { TaskTransitionDialog, type TaskTransition } from "./task-transition";
 import { TaskBatchDialog, type TaskBatchIntent } from "./task-batch-dialog";
@@ -99,6 +100,7 @@ export function TimeTasks({
   const t = useTranslations("time.task");
   const bt = useTranslations("time.batch");
   const weekText = useTranslations("time.taskWeek");
+  const repeatText = useTranslations("time.repeat");
   const common = useTranslations("common");
   const locale = useLocale();
   const workspaceId = data.workspace.id;
@@ -129,6 +131,7 @@ export function TimeTasks({
   const [lastTeam, setLastTeam] = useState(data.settings.default_team_id ?? "");
   const [selectedId, setSelectedId] = useState<string>();
   const [planTarget, setPlanTarget] = useState<PlanEditorTarget>();
+  const [repeatTarget, setRepeatTarget] = useState<RepeatTarget>();
   const [goalTasks, setGoalTasks] = useState<TimeTask[]>();
   const [notice, setNotice] = useState<string>();
   const [closedNotice, setClosedNotice] = useState(false);
@@ -833,6 +836,11 @@ export function TimeTasks({
                 run: () => setPlanTarget({ date: today, taskId: task.id }),
               },
             planning &&
+              canSchedule(task) && {
+                label: repeatText("repeat"),
+                run: () => setRepeatTarget({ date: today, task }),
+              },
+            planning &&
               canSchedule(task) &&
               taskCanJoinGoal(task) && {
                 label: weekText("attachGoal"),
@@ -1407,12 +1415,10 @@ export function TimeTasks({
             blockers={
               isClosedTask(stateById.get(selected.state_id))
                 ? undefined
-                : blockersByTask
-                    .get(selected.id)
-                    ?.map((blocker) => ({
-                      id: blocker.id,
-                      label: `${shownId(blocker)} · ${blocker.title}`,
-                    }))
+                : blockersByTask.get(selected.id)?.map((blocker) => ({
+                    id: blocker.id,
+                    label: `${shownId(blocker)} · ${blocker.title}`,
+                  }))
             }
             canWrite={
               canWrite &&
@@ -1460,6 +1466,11 @@ export function TimeTasks({
                   canEdit={writableTask(selected) && !offline && !busy}
                   onSchedule={
                     canSchedule(selected) && !offline && !busy ? setPlanTarget : undefined
+                  }
+                  onRepeat={
+                    canSchedule(selected) && !offline && !busy
+                      ? () => setRepeatTarget({ date: today, task: selected })
+                      : undefined
                   }
                   onAttach={
                     canSchedule(selected) && taskCanJoinGoal(selected) && !offline && !busy
@@ -1540,6 +1551,13 @@ export function TimeTasks({
         ))}
       {planTarget && (
         <WeekPlanEditor data={data} target={planTarget} onClose={() => setPlanTarget(undefined)} />
+      )}
+      {repeatTarget && (
+        <WeekRepeatEditor
+          data={data}
+          target={repeatTarget}
+          onClose={() => setRepeatTarget(undefined)}
+        />
       )}
       {goalTasks && (
         <TaskGoalDialog
