@@ -49,7 +49,7 @@ export function WeekGoals({
   const common = useTranslations("common");
   const locale = useLocale();
   const { workspace, me } = data;
-  const [week, setWeek] = useState(initialWeek ?? goalWeekStart(workspace.time_zone));
+  const [week, setWeek] = useState(() => initialWeek ?? goalWeekStart(workspace.time_zone));
   const [projectId, setProjectId] = useState(initialProjectId ?? "");
   const [detailId, setDetailId] = useState(initialGoalId);
   const [creating, setCreating] = useState(false);

@@ -141,6 +141,7 @@ BEGIN;
 \i functions/time_goal_periods.sql
 \i functions/time_plans.sql
 \i functions/time_recurrences.sql
+\i functions/time_notifications.sql
 
 -- Cron entry point functions
 \i functions/run_med_event_generation_for_all_users.sql

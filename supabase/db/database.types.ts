@@ -3436,6 +3436,206 @@ export type Database = {
           },
         ]
       }
+      time_notification_deliveries: {
+        Row: {
+          attempt_count: number
+          attempt_log: Json
+          digest_id: string | null
+          finished_at: string | null
+          id: string
+          lease_until: string | null
+          next_attempt_at: string
+          notification_id: string
+          scheduled_at: string
+          suppressed_reason: string | null
+        }
+        Insert: {
+          attempt_count?: number
+          attempt_log?: Json
+          digest_id?: string | null
+          finished_at?: string | null
+          id?: string
+          lease_until?: string | null
+          next_attempt_at: string
+          notification_id: string
+          scheduled_at: string
+          suppressed_reason?: string | null
+        }
+        Update: {
+          attempt_count?: number
+          attempt_log?: Json
+          digest_id?: string | null
+          finished_at?: string | null
+          id?: string
+          lease_until?: string | null
+          next_attempt_at?: string
+          notification_id?: string
+          scheduled_at?: string
+          suppressed_reason?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "time_notification_deliveries_digest_id_fkey"
+            columns: ["digest_id"]
+            isOneToOne: true
+            referencedRelation: "notification_digests"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "time_notification_deliveries_notification_id_fkey"
+            columns: ["notification_id"]
+            isOneToOne: false
+            referencedRelation: "time_notifications"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      time_notification_prefs: {
+        Row: {
+          category: string
+          email: string
+          member_id: string
+          web_push: boolean
+          workspace_id: string
+        }
+        Insert: {
+          category: string
+          email?: string
+          member_id: string
+          web_push: boolean
+          workspace_id: string
+        }
+        Update: {
+          category?: string
+          email?: string
+          member_id?: string
+          web_push?: boolean
+          workspace_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "time_notification_prefs_workspace_id_member_id_fkey"
+            columns: ["workspace_id", "member_id"]
+            isOneToOne: false
+            referencedRelation: "time_members"
+            referencedColumns: ["workspace_id", "id"]
+          },
+        ]
+      }
+      time_notification_types: {
+        Row: {
+          category: string
+          class: string
+          entity_type: string
+          priority: string
+          type: string
+          web_push_default: boolean
+        }
+        Insert: {
+          category: string
+          class: string
+          entity_type: string
+          priority: string
+          type: string
+          web_push_default: boolean
+        }
+        Update: {
+          category?: string
+          class?: string
+          entity_type?: string
+          priority?: string
+          type?: string
+          web_push_default?: boolean
+        }
+        Relationships: []
+      }
+      time_notifications: {
+        Row: {
+          category: string
+          class: string
+          count: number
+          created_at: string
+          dedupe_key: string
+          deleted_at: string | null
+          entity_id: string
+          entity_type: string
+          expires_at: string | null
+          id: string
+          payload: Json
+          priority: string
+          read_at: string | null
+          recipient_member_id: string
+          resolved_at: string | null
+          snoozed_until: string | null
+          type: string
+          updated_at: string
+          workspace_id: string
+        }
+        Insert: {
+          category: string
+          class: string
+          count?: number
+          created_at?: string
+          dedupe_key: string
+          deleted_at?: string | null
+          entity_id: string
+          entity_type: string
+          expires_at?: string | null
+          id?: string
+          payload: Json
+          priority: string
+          read_at?: string | null
+          recipient_member_id: string
+          resolved_at?: string | null
+          snoozed_until?: string | null
+          type: string
+          updated_at?: string
+          workspace_id: string
+        }
+        Update: {
+          category?: string
+          class?: string
+          count?: number
+          created_at?: string
+          dedupe_key?: string
+          deleted_at?: string | null
+          entity_id?: string
+          entity_type?: string
+          expires_at?: string | null
+          id?: string
+          payload?: Json
+          priority?: string
+          read_at?: string | null
+          recipient_member_id?: string
+          resolved_at?: string | null
+          snoozed_until?: string | null
+          type?: string
+          updated_at?: string
+          workspace_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "time_notifications_type_category_entity_type_class_priorit_fkey"
+            columns: ["type", "category", "entity_type", "class", "priority"]
+            isOneToOne: false
+            referencedRelation: "time_notification_types"
+            referencedColumns: [
+              "type",
+              "category",
+              "entity_type",
+              "class",
+              "priority",
+            ]
+          },
+          {
+            foreignKeyName: "time_notifications_workspace_id_recipient_member_id_fkey"
+            columns: ["workspace_id", "recipient_member_id"]
+            isOneToOne: false
+            referencedRelation: "time_members"
+            referencedColumns: ["workspace_id", "id"]
+          },
+        ]
+      }
       time_plan_create_requests: {
         Row: {
           actor_member_id: string
@@ -3476,8 +3676,13 @@ export type Database = {
           goal_minutes: number
           goals_grouping: string
           member_id: string
+          morning_digest_enabled: boolean
+          morning_digest_time: string
           planner_agenda: string
           planner_sort: string
+          reminder_offsets_minutes: number[]
+          reminders_enabled: boolean
+          reminders_updated_at: string
           revision: number
           today_goals_collapsed: boolean
           updated_at: string
@@ -3492,8 +3697,13 @@ export type Database = {
           goal_minutes?: number
           goals_grouping?: string
           member_id: string
+          morning_digest_enabled?: boolean
+          morning_digest_time?: string
           planner_agenda?: string
           planner_sort?: string
+          reminder_offsets_minutes?: number[]
+          reminders_enabled?: boolean
+          reminders_updated_at?: string
           revision?: number
           today_goals_collapsed?: boolean
           updated_at?: string
@@ -3508,8 +3718,13 @@ export type Database = {
           goal_minutes?: number
           goals_grouping?: string
           member_id?: string
+          morning_digest_enabled?: boolean
+          morning_digest_time?: string
           planner_agenda?: string
           planner_sort?: string
+          reminder_offsets_minutes?: number[]
+          reminders_enabled?: boolean
+          reminders_updated_at?: string
           revision?: number
           today_goals_collapsed?: boolean
           updated_at?: string
@@ -3562,6 +3777,7 @@ export type Database = {
           occurrence_date: string | null
           plan_date: string
           priority_override: number | null
+          reminder_schedule_changed_at: string
           revision: number
           series_id: string | null
           sort_order: number
@@ -3598,6 +3814,7 @@ export type Database = {
           occurrence_date?: string | null
           plan_date: string
           priority_override?: number | null
+          reminder_schedule_changed_at?: string
           revision?: number
           series_id?: string | null
           sort_order: number
@@ -3634,6 +3851,7 @@ export type Database = {
           occurrence_date?: string | null
           plan_date?: string
           priority_override?: number | null
+          reminder_schedule_changed_at?: string
           revision?: number
           series_id?: string | null
           sort_order?: number
@@ -6150,6 +6368,15 @@ export type Database = {
           revision: number
         }[]
       }
+      time_apply_notification_action: {
+        Args: {
+          p_action: string
+          p_notification_ids: string[]
+          p_snoozed_until?: string
+          p_workspace_id: string
+        }
+        Returns: undefined
+      }
       time_apply_plan_action: {
         Args: {
           p_action: Json
@@ -6177,6 +6404,7 @@ export type Database = {
           occurrence_date: string | null
           plan_date: string
           priority_override: number | null
+          reminder_schedule_changed_at: string
           revision: number
           series_id: string | null
           sort_order: number
@@ -6295,6 +6523,10 @@ export type Database = {
       }
       time_can_read_label: { Args: { p_label_id: string }; Returns: boolean }
       time_can_read_live_task: { Args: { p_task_id: string }; Returns: boolean }
+      time_can_read_notification: {
+        Args: { p_notification_id: string }
+        Returns: boolean
+      }
       time_can_read_project: {
         Args: { p_project_id: string }
         Returns: boolean
@@ -6419,6 +6651,22 @@ export type Database = {
         }
         Returns: undefined
       }
+      time_claim_notification_deliveries: {
+        Args: { p_limit?: number; p_now?: string }
+        Returns: {
+          attempt: number
+          auth_user_id: string
+          delivery_id: string
+          entity_id: string
+          expires_at: string
+          hide_content: boolean
+          locale: string
+          notification_id: string
+          notification_type: string
+          payload: Json
+          time_zone: string
+        }[]
+      }
       time_complete_task: {
         Args: {
           p_expected_revision: number
@@ -6472,6 +6720,7 @@ export type Database = {
           occurrence_date: string | null
           plan_date: string
           priority_override: number | null
+          reminder_schedule_changed_at: string
           revision: number
           series_id: string | null
           sort_order: number
@@ -6606,6 +6855,25 @@ export type Database = {
         }
         Returns: undefined
       }
+      time_dispatch_plan_reminders: {
+        Args: { p_now?: string }
+        Returns: undefined
+      }
+      time_emit_notification: {
+        Args: {
+          p_class: string
+          p_dedupe_key: string
+          p_delivery_at?: string
+          p_entity_id: string
+          p_entity_type: string
+          p_expires_at?: string
+          p_now?: string
+          p_payload: Json
+          p_recipient_member_id: string
+          p_type: string
+        }
+        Returns: string
+      }
       time_family_gate: { Args: never; Returns: boolean }
       time_fill_recurrence: {
         Args: {
@@ -6623,6 +6891,15 @@ export type Database = {
       time_find_task: {
         Args: { p_reference: string; p_workspace_id: string }
         Returns: string
+      }
+      time_finish_notification_delivery: {
+        Args: {
+          p_attempt: number
+          p_delivery_id: string
+          p_now?: string
+          p_outcome: string
+        }
+        Returns: undefined
       }
       time_generate_recurrences: { Args: { p_now?: string }; Returns: number }
       time_get_project_assignments: {
@@ -6927,6 +7204,7 @@ export type Database = {
           occurrence_date: string | null
           plan_date: string
           priority_override: number | null
+          reminder_schedule_changed_at: string
           revision: number
           series_id: string | null
           sort_order: number
@@ -7018,6 +7296,32 @@ export type Database = {
           display_name: string
           handle: string
         }[]
+      }
+      time_notification_plan_visible: {
+        Args: {
+          p_member_id: string
+          p_plan: Database["public"]["Tables"]["time_plans"]["Row"]
+        }
+        Returns: boolean
+      }
+      time_notification_push_enabled: {
+        Args: {
+          p_notice: Database["public"]["Tables"]["time_notifications"]["Row"]
+        }
+        Returns: boolean
+      }
+      time_notification_recipient_active: {
+        Args: { p_member_id: string; p_workspace_id: string }
+        Returns: boolean
+      }
+      time_notification_subject_visible: {
+        Args: {
+          p_entity_id: string
+          p_entity_type: string
+          p_member_id: string
+          p_workspace_id: string
+        }
+        Returns: boolean
       }
       time_plan_append_order: {
         Args: { p_member_id: string; p_plan_date: string }
@@ -7140,6 +7444,13 @@ export type Database = {
           p_id: string
           p_kind: string
           p_workspace_id: string
+        }
+        Returns: undefined
+      }
+      time_queue_notification_delivery: {
+        Args: {
+          p_due: string
+          p_notice: Database["public"]["Tables"]["time_notifications"]["Row"]
         }
         Returns: undefined
       }
@@ -7267,6 +7578,7 @@ export type Database = {
           occurrence_date: string | null
           plan_date: string
           priority_override: number | null
+          reminder_schedule_changed_at: string
           revision: number
           series_id: string | null
           sort_order: number
@@ -7361,6 +7673,7 @@ export type Database = {
           occurrence_date: string | null
           plan_date: string
           priority_override: number | null
+          reminder_schedule_changed_at: string
           revision: number
           series_id: string | null
           sort_order: number
@@ -7418,6 +7731,10 @@ export type Database = {
         }
         Returns: undefined
       }
+      time_save_notification_preferences: {
+        Args: { p_patch: Json; p_workspace_id: string }
+        Returns: undefined
+      }
       time_save_planner_preferences: {
         Args: { p_patch: Json; p_workspace_id: string }
         Returns: {
@@ -7427,8 +7744,13 @@ export type Database = {
           goal_minutes: number
           goals_grouping: string
           member_id: string
+          morning_digest_enabled: boolean
+          morning_digest_time: string
           planner_agenda: string
           planner_sort: string
+          reminder_offsets_minutes: number[]
+          reminders_enabled: boolean
+          reminders_updated_at: string
           revision: number
           today_goals_collapsed: boolean
           updated_at: string
@@ -7450,6 +7772,10 @@ export type Database = {
       time_seed_workflow_states: {
         Args: { p_team_id: string }
         Returns: undefined
+      }
+      time_send_test_notification: {
+        Args: { p_workspace_id: string }
+        Returns: string
       }
       time_series_for_update: {
         Args: {

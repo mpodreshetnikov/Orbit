@@ -103,6 +103,7 @@ CREATE TABLE "public"."time_plans" (
     "occurrence_date" "date",
     "is_exception" boolean DEFAULT false NOT NULL,
     "hidden_by_series" boolean DEFAULT false NOT NULL,
+    "reminder_schedule_changed_at" timestamp with time zone DEFAULT "clock_timestamp"() NOT NULL,
     CONSTRAINT "time_plans_check1" CHECK (
 CASE "time_mode"
     WHEN 'timed'::"text" THEN (("starts_at" IS NOT NULL) AND ("duration_minutes" IS NOT NULL))
@@ -377,6 +378,37 @@ CREATE TABLE "public"."time_labels" (
 
 
 --
+-- Name: time_notifications; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE "public"."time_notifications" (
+    "id" "uuid" DEFAULT "gen_random_uuid"() NOT NULL,
+    "workspace_id" "uuid" NOT NULL,
+    "recipient_member_id" "uuid" NOT NULL,
+    "type" "text" NOT NULL,
+    "category" "text" NOT NULL,
+    "entity_type" "text" NOT NULL,
+    "entity_id" "uuid" NOT NULL,
+    "payload" "jsonb" NOT NULL,
+    "count" integer DEFAULT 1 NOT NULL,
+    "dedupe_key" "text" NOT NULL,
+    "priority" "text" NOT NULL,
+    "class" "text" NOT NULL,
+    "expires_at" timestamp with time zone,
+    "resolved_at" timestamp with time zone,
+    "read_at" timestamp with time zone,
+    "snoozed_until" timestamp with time zone,
+    "deleted_at" timestamp with time zone,
+    "created_at" timestamp with time zone DEFAULT "clock_timestamp"() NOT NULL,
+    "updated_at" timestamp with time zone DEFAULT "clock_timestamp"() NOT NULL,
+    CONSTRAINT "time_notifications_check" CHECK ((("class" <> 'transient'::"text") OR ("expires_at" IS NOT NULL))),
+    CONSTRAINT "time_notifications_count_check" CHECK (("count" > 0)),
+    CONSTRAINT "time_notifications_dedupe_key_check" CHECK (("dedupe_key" <> ''::"text")),
+    CONSTRAINT "time_notifications_payload_check" CHECK (("jsonb_typeof"("payload") = 'object'::"text"))
+);
+
+
+--
 -- Name: time_planner_preferences; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -395,11 +427,18 @@ CREATE TABLE "public"."time_planner_preferences" (
     "updated_at" timestamp with time zone DEFAULT "now"() NOT NULL,
     "created_by" "uuid" NOT NULL,
     "updated_by" "uuid" NOT NULL,
+    "reminders_enabled" boolean DEFAULT true NOT NULL,
+    "reminder_offsets_minutes" smallint[] DEFAULT '{30,10}'::smallint[] NOT NULL,
+    "reminders_updated_at" timestamp with time zone DEFAULT '-infinity'::timestamp with time zone NOT NULL,
+    "morning_digest_enabled" boolean DEFAULT false NOT NULL,
+    "morning_digest_time" time without time zone DEFAULT '08:00:00'::time without time zone NOT NULL,
     CONSTRAINT "time_planner_preferences_default_slot_minutes_check" CHECK ((("default_slot_minutes" >= 1) AND ("default_slot_minutes" <= 1440))),
     CONSTRAINT "time_planner_preferences_goal_minutes_check" CHECK ((("goal_minutes" >= 60) AND ("goal_minutes" <= 960))),
     CONSTRAINT "time_planner_preferences_goals_grouping_check" CHECK (("goals_grouping" = ANY (ARRAY['project'::"text", 'manual'::"text"]))),
+    CONSTRAINT "time_planner_preferences_morning_digest_time_check" CHECK (("morning_digest_time" < '24:00:00'::time without time zone)),
     CONSTRAINT "time_planner_preferences_planner_agenda_check" CHECK (("planner_agenda" = ANY (ARRAY['week_grid'::"text", 'by_day'::"text"]))),
     CONSTRAINT "time_planner_preferences_planner_sort_check" CHECK (("planner_sort" = ANY (ARRAY['manual'::"text", 'project'::"text", 'priority'::"text", 'time'::"text"]))),
+    CONSTRAINT "time_planner_preferences_reminder_offsets_minutes_check" CHECK (((COALESCE("array_ndims"("reminder_offsets_minutes"), 1) = 1) AND ("cardinality"("reminder_offsets_minutes") <= 4) AND ("array_position"("reminder_offsets_minutes", NULL::smallint) IS NULL) AND (0 <= ALL ("reminder_offsets_minutes")) AND (1440 >= ALL ("reminder_offsets_minutes")))),
     CONSTRAINT "time_planner_preferences_revision_check" CHECK (("revision" > 0)),
     CONSTRAINT "time_planner_preferences_work_weekdays_check" CHECK (((COALESCE("array_ndims"("work_weekdays"), 1) = 1) AND ("cardinality"("work_weekdays") <= 7) AND ("work_weekdays" <@ '{1,2,3,4,5,6,7}'::smallint[]) AND ("array_position"("work_weekdays", NULL::smallint) IS NULL)))
 );
@@ -1581,6 +1620,58 @@ END),
     CONSTRAINT "time_members_origin_check" CHECK (("origin" = ANY (ARRAY['manual'::"text", 'invitation'::"text", 'agent'::"text", 'migration'::"text"]))),
     CONSTRAINT "time_members_role_check" CHECK (("role" = ANY (ARRAY['owner'::"text", 'admin'::"text", 'member'::"text", 'guest'::"text", 'agent'::"text"]))),
     CONSTRAINT "time_members_status_check" CHECK (("status" = ANY (ARRAY['active'::"text", 'deactivated'::"text"])))
+);
+
+
+--
+-- Name: time_notification_deliveries; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE "public"."time_notification_deliveries" (
+    "id" "uuid" DEFAULT "gen_random_uuid"() NOT NULL,
+    "notification_id" "uuid" NOT NULL,
+    "digest_id" "uuid",
+    "scheduled_at" timestamp with time zone NOT NULL,
+    "next_attempt_at" timestamp with time zone NOT NULL,
+    "lease_until" timestamp with time zone,
+    "attempt_count" integer DEFAULT 0 NOT NULL,
+    "attempt_log" "jsonb" DEFAULT '[]'::"jsonb" NOT NULL,
+    "finished_at" timestamp with time zone,
+    "suppressed_reason" "text",
+    CONSTRAINT "time_notification_deliveries_attempt_count_check" CHECK ((("attempt_count" >= 0) AND ("attempt_count" <= 3))),
+    CONSTRAINT "time_notification_deliveries_attempt_log_check" CHECK (("jsonb_typeof"("attempt_log") = 'array'::"text"))
+);
+
+
+--
+-- Name: time_notification_prefs; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE "public"."time_notification_prefs" (
+    "member_id" "uuid" NOT NULL,
+    "workspace_id" "uuid" NOT NULL,
+    "category" "text" NOT NULL,
+    "web_push" boolean NOT NULL,
+    "email" "text" DEFAULT 'off'::"text" NOT NULL,
+    CONSTRAINT "time_notification_prefs_category_check" CHECK (("category" ~ '^[a-z][a-z_]*$'::"text")),
+    CONSTRAINT "time_notification_prefs_email_check" CHECK (("email" = ANY (ARRAY['off'::"text", 'digest'::"text", 'instant'::"text"])))
+);
+
+
+--
+-- Name: time_notification_types; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE "public"."time_notification_types" (
+    "type" "text" NOT NULL,
+    "category" "text" NOT NULL,
+    "entity_type" "text" NOT NULL,
+    "class" "text" NOT NULL,
+    "priority" "text" NOT NULL,
+    "web_push_default" boolean NOT NULL,
+    CONSTRAINT "time_notification_types_class_check" CHECK (("class" = ANY (ARRAY['persistent'::"text", 'transient'::"text"]))),
+    CONSTRAINT "time_notification_types_priority_check" CHECK (("priority" = ANY (ARRAY['important'::"text", 'other'::"text"]))),
+    CONSTRAINT "time_notification_types_type_check" CHECK (("type" ~ '^[a-z][a-z_]*[.][a-z][a-z_]*$'::"text"))
 );
 
 
@@ -2876,6 +2967,70 @@ ALTER TABLE ONLY "public"."time_members"
 
 ALTER TABLE ONLY "public"."time_members"
     ADD CONSTRAINT "time_members_workspace_id_person_id_key" UNIQUE ("workspace_id", "person_id");
+
+
+--
+-- Name: time_notification_deliveries time_notification_deliveries_digest_id_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_notification_deliveries"
+    ADD CONSTRAINT "time_notification_deliveries_digest_id_key" UNIQUE ("digest_id");
+
+
+--
+-- Name: time_notification_deliveries time_notification_deliveries_notification_id_scheduled_at_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_notification_deliveries"
+    ADD CONSTRAINT "time_notification_deliveries_notification_id_scheduled_at_key" UNIQUE ("notification_id", "scheduled_at");
+
+
+--
+-- Name: time_notification_deliveries time_notification_deliveries_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_notification_deliveries"
+    ADD CONSTRAINT "time_notification_deliveries_pkey" PRIMARY KEY ("id");
+
+
+--
+-- Name: time_notification_prefs time_notification_prefs_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_notification_prefs"
+    ADD CONSTRAINT "time_notification_prefs_pkey" PRIMARY KEY ("member_id", "category");
+
+
+--
+-- Name: time_notification_types time_notification_types_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_notification_types"
+    ADD CONSTRAINT "time_notification_types_pkey" PRIMARY KEY ("type");
+
+
+--
+-- Name: time_notification_types time_notification_types_type_category_entity_type_class_pri_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_notification_types"
+    ADD CONSTRAINT "time_notification_types_type_category_entity_type_class_pri_key" UNIQUE ("type", "category", "entity_type", "class", "priority");
+
+
+--
+-- Name: time_notifications time_notifications_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_notifications"
+    ADD CONSTRAINT "time_notifications_pkey" PRIMARY KEY ("id");
+
+
+--
+-- Name: time_notifications time_notifications_recipient_member_id_dedupe_key_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_notifications"
+    ADD CONSTRAINT "time_notifications_recipient_member_id_dedupe_key_key" UNIQUE ("recipient_member_id", "dedupe_key");
 
 
 --
@@ -4380,6 +4535,34 @@ CREATE INDEX "time_members_by_user" ON "public"."time_members" USING "btree" ("a
 
 
 --
+-- Name: time_notification_deliveries_due; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX "time_notification_deliveries_due" ON "public"."time_notification_deliveries" USING "btree" ("next_attempt_at") WHERE ("finished_at" IS NULL);
+
+
+--
+-- Name: time_notifications_inbox; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX "time_notifications_inbox" ON "public"."time_notifications" USING "btree" ("recipient_member_id", "updated_at" DESC, "id") WHERE ("deleted_at" IS NULL);
+
+
+--
+-- Name: time_notifications_plan; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX "time_notifications_plan" ON "public"."time_notifications" USING "btree" ("entity_id") WHERE (("entity_type" = 'plan'::"text") AND ("resolved_at" IS NULL) AND ("deleted_at" IS NULL));
+
+
+--
+-- Name: time_notifications_snoozed; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX "time_notifications_snoozed" ON "public"."time_notifications" USING "btree" ("snoozed_until") WHERE ("deleted_at" IS NULL);
+
+
+--
 -- Name: time_one_catalog_migration; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -4398,6 +4581,13 @@ CREATE UNIQUE INDEX "time_one_family" ON "public"."time_workspaces" USING "btree
 --
 
 CREATE INDEX "time_plans_by_task" ON "public"."time_plans" USING "btree" ("task_id") WHERE ("task_id" IS NOT NULL);
+
+
+--
+-- Name: time_plans_pending_reminder_start; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX "time_plans_pending_reminder_start" ON "public"."time_plans" USING "btree" ("starts_at") WHERE (("time_mode" = 'timed'::"text") AND ("completed_at" IS NULL) AND ("canceled_at" IS NULL) AND ("deleted_at" IS NULL));
 
 
 --
@@ -4676,6 +4866,9 @@ CREATE INDEX "time_workspace_feed" ON "public"."time_activity" USING "btree" ("w
 --
 --
 -- Name: time_plans time_plan_publish_change; Type: TRIGGER; Schema: public; Owner: -
+--
+--
+-- Name: time_plans time_plan_sync_reminders; Type: TRIGGER; Schema: public; Owner: -
 --
 --
 -- Name: time_activity time_prepare_activity; Type: TRIGGER; Schema: public; Owner: -
@@ -5895,6 +6088,46 @@ ALTER TABLE ONLY "public"."time_members"
 
 ALTER TABLE ONLY "public"."time_members"
     ADD CONSTRAINT "time_members_workspace_id_updated_by_fkey" FOREIGN KEY ("workspace_id", "updated_by") REFERENCES "public"."time_members"("workspace_id", "id");
+
+
+--
+-- Name: time_notification_deliveries time_notification_deliveries_digest_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_notification_deliveries"
+    ADD CONSTRAINT "time_notification_deliveries_digest_id_fkey" FOREIGN KEY ("digest_id") REFERENCES "public"."notification_digests"("id") ON DELETE SET NULL;
+
+
+--
+-- Name: time_notification_deliveries time_notification_deliveries_notification_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_notification_deliveries"
+    ADD CONSTRAINT "time_notification_deliveries_notification_id_fkey" FOREIGN KEY ("notification_id") REFERENCES "public"."time_notifications"("id") ON DELETE CASCADE;
+
+
+--
+-- Name: time_notification_prefs time_notification_prefs_workspace_id_member_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_notification_prefs"
+    ADD CONSTRAINT "time_notification_prefs_workspace_id_member_id_fkey" FOREIGN KEY ("workspace_id", "member_id") REFERENCES "public"."time_members"("workspace_id", "id");
+
+
+--
+-- Name: time_notifications time_notifications_type_category_entity_type_class_priorit_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_notifications"
+    ADD CONSTRAINT "time_notifications_type_category_entity_type_class_priorit_fkey" FOREIGN KEY ("type", "category", "entity_type", "class", "priority") REFERENCES "public"."time_notification_types"("type", "category", "entity_type", "class", "priority");
+
+
+--
+-- Name: time_notifications time_notifications_workspace_id_recipient_member_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_notifications"
+    ADD CONSTRAINT "time_notifications_workspace_id_recipient_member_id_fkey" FOREIGN KEY ("workspace_id", "recipient_member_id") REFERENCES "public"."time_members"("workspace_id", "id");
 
 
 --
