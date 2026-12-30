@@ -31,8 +31,10 @@ $$;
 CREATE OR REPLACE FUNCTION public.time_timer_close_sessions(p_timer public.time_timer_state,p_session_id uuid,p_at timestamptz,
   p_reason text,p_finish boolean,p_actor uuid)
 RETURNS void LANGUAGE plpgsql SET search_path = '' AS $$
+DECLARE
+  v_system_stop boolean := p_reason = 'stop' AND p_actor IS NULL;
 BEGIN
-  IF p_reason NOT IN ('auto_cap','task_closed') AND EXISTS (SELECT FROM public.time_work_sessions s
+  IF p_reason NOT IN ('auto_cap','task_closed') AND NOT v_system_stop AND EXISTS (SELECT FROM public.time_work_sessions s
     LEFT JOIN public.time_work_intervals i ON i.session_id = s.id AND i.end_at IS NULL AND i.deleted_at IS NULL
     WHERE s.member_id = p_timer.member_id AND s.parallel_group_id = p_timer.parallel_group_id AND s.finished_at IS NULL
       AND (p_session_id IS NULL OR s.id = p_session_id) AND p_at < greatest(s.started_at,i.start_at)) THEN
@@ -41,7 +43,8 @@ BEGIN
   UPDATE public.time_work_intervals i SET
     end_at = CASE WHEN p_at > i.start_at THEN least(p_at,i.start_at + interval '24 hours') END,
     closed_reason = CASE WHEN p_at > i.start_at THEN p_reason END,
-    deleted_at = CASE WHEN p_at < i.start_at + interval '5 seconds' THEN statement_timestamp() END,
+    deleted_at = CASE WHEN p_at <= i.start_at OR (NOT v_system_stop AND p_at < i.start_at + interval '5 seconds')
+      THEN statement_timestamp() END,
     needs_review = p_reason = 'auto_cap' OR p_at > i.start_at + interval '24 hours',updated_by = p_actor
   FROM public.time_work_sessions s WHERE s.id = i.session_id AND s.member_id = p_timer.member_id
     AND s.parallel_group_id = p_timer.parallel_group_id AND s.finished_at IS NULL

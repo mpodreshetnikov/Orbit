@@ -15,17 +15,22 @@ CREATE FUNCTION pg_temp.wtm_revision() RETURNS integer LANGUAGE sql STABLE AS $$
 $$;
 
 INSERT INTO auth.users(id,email,aud,role)
-SELECT pg_temp.wtm('user-' || label),'wtm-' || label || '@example.test','authenticated','authenticated' FROM unnest(ARRAY['owner','peer']) label;
+SELECT pg_temp.wtm('user-' || label),'wtm-' || label || '@example.test','authenticated','authenticated'
+FROM unnest(ARRAY['owner','peer','revoked','paused']) label;
 INSERT INTO public.allowed_users(auth_user_id,email)
-SELECT id,email FROM auth.users WHERE id IN (pg_temp.wtm('user-owner'),pg_temp.wtm('user-peer'));
+SELECT pg_temp.wtm('user-' || label),'wtm-' || label || '@example.test'
+FROM unnest(ARRAY['owner','peer','revoked','paused']) label;
 INSERT INTO public.time_workspaces(id,slug,name,mode,auto_join_all_teams)
 VALUES (pg_temp.wtm('ws'),'time-timer-test','Timer','organization',false);
 INSERT INTO public.time_members(id,workspace_id,auth_user_id,email,display_name,handle,role)
 SELECT pg_temp.wtm(label),pg_temp.wtm('ws'),pg_temp.wtm('user-' || label),'wtm-' || label || '@example.test',
-  initcap(label),'wtm-' || label,CASE WHEN label = 'owner' THEN 'owner' ELSE 'member' END FROM unnest(ARRAY['owner','peer']) label;
+  initcap(label),'wtm-' || label,CASE WHEN label = 'owner' THEN 'owner' ELSE 'member' END
+FROM unnest(ARRAY['owner','peer','revoked','paused']) label;
 INSERT INTO public.time_member_settings(workspace_id,member_id,time_zone,prefs)
 VALUES (pg_temp.wtm('ws'),pg_temp.wtm('owner'),'UTC','{}'),
-  (pg_temp.wtm('ws'),pg_temp.wtm('peer'),'UTC','{"time_tracking":{"timer_cap_hours":4,"forgotten_notify_after_min":60}}');
+  (pg_temp.wtm('ws'),pg_temp.wtm('peer'),'UTC','{"time_tracking":{"timer_cap_hours":4,"forgotten_notify_after_min":60}}'),
+  (pg_temp.wtm('ws'),pg_temp.wtm('revoked'),'UTC','{}'),
+  (pg_temp.wtm('ws'),pg_temp.wtm('paused'),'UTC','{}');
 INSERT INTO public.time_teams(id,workspace_id,key,name,auto_start_on_timer) VALUES (pg_temp.wtm('team'),pg_temp.wtm('ws'),'TMR','Timer',true);
 INSERT INTO public.time_team_members(workspace_id,team_id,member_id,team_role)
 VALUES (pg_temp.wtm('ws'),pg_temp.wtm('team'),pg_temp.wtm('owner'),'team_admin'),(pg_temp.wtm('ws'),pg_temp.wtm('team'),pg_temp.wtm('peer'),'member');
@@ -131,7 +136,49 @@ SELECT public.time_apply_work_action(pg_temp.wtm('ws'),(SELECT (discarded->0->>'
   (SELECT (discarded->0->>'revision')::integer FROM wtm_ids),'{"type":"restore_interval"}');
 SELECT ok((SELECT i.deleted_at IS NULL AND i.end_at - i.start_at = interval '3 seconds' FROM public.time_work_intervals i
   JOIN wtm_ids w ON i.id = (w.discarded->0->>'id')::uuid),'undo restores the exact time without extending the interval');
+
+SELECT pg_temp.wtm_login('revoked');
+SELECT public.time_apply_timer_command(pg_temp.wtm('ws'),pg_temp.wtm('revoke-start'),0,
+  '{"type":"start","started_ago":20}');
+SELECT public.time_apply_timer_command(pg_temp.wtm('ws'),pg_temp.wtm('revoke-parallel'),pg_temp.wtm_revision(),
+  jsonb_build_object('type','add_parallel','client_at',pg_temp.wtm_before(10)));
+SELECT pg_temp.wtm_login('paused');
+SELECT public.time_apply_timer_command(pg_temp.wtm('ws'),pg_temp.wtm('revoke-paused-start'),0,
+  '{"type":"start","started_ago":20}');
+UPDATE wtm_ids SET pause_at = pg_temp.wtm_before(10);
+SELECT public.time_apply_timer_command(pg_temp.wtm('ws'),pg_temp.wtm('revoke-pause'),pg_temp.wtm_revision(),
+  jsonb_build_object('type','pause','at',(SELECT pause_at FROM wtm_ids)));
+
+SELECT pg_temp.wtm_login('owner');
+SELECT public.time_set_member_active(pg_temp.wtm('ws'),pg_temp.wtm('revoked'),false);
+SELECT is((SELECT count(*) FROM public.time_focus_events WHERE member_id = pg_temp.wtm('revoked')),
+  0::bigint,'deactivating another member does not expose their private timer history');
+SELECT pg_temp.wtm_login('revoked');
+SELECT throws_ok(format('SELECT public.time_read_timer(%L)',pg_temp.wtm('ws')),
+  '42501','Forbidden','the deactivated member cannot read timer state');
 RESET ROLE;
+SELECT is((SELECT count(*) FROM public.time_timer_state WHERE member_id = pg_temp.wtm('revoked')),
+  0::bigint,'manual deactivation immediately clears the running timer');
+SELECT is((SELECT count(*) FROM public.time_work_intervals i
+  JOIN public.time_members m ON m.id = i.member_id
+  WHERE i.member_id = pg_temp.wtm('revoked') AND i.end_at = m.deactivated_at
+    AND i.updated_by IS NULL AND i.deleted_at IS NULL),
+  2::bigint,'both parallel intervals are retained and end at deactivation');
+SELECT is((SELECT count(*) FROM public.time_focus_events
+  WHERE member_id = pg_temp.wtm('revoked') AND kind = 'auto_stop' AND device_id IS NULL),
+  1::bigint,'the stop is recorded as a system event');
+SELECT is((SELECT status FROM public.time_timer_state WHERE member_id = pg_temp.wtm('paused')),
+  'paused','other members keep their own timer state');
+
+DELETE FROM public.allowed_users WHERE auth_user_id = pg_temp.wtm('user-paused');
+SELECT is((SELECT count(*) FROM public.time_timer_state WHERE member_id = pg_temp.wtm('paused')),
+  0::bigint,'allowlist removal clears a paused timer');
+SELECT results_eq($$SELECT i.end_at FROM public.time_work_intervals i
+  WHERE i.member_id = pg_temp.wtm('paused') AND i.deleted_at IS NULL$$,
+  'SELECT pause_at FROM wtm_ids','deactivation adds no elapsed work beyond the pause');
+SELECT is((SELECT count(*) FROM public.time_work_sessions
+  WHERE member_id IN (pg_temp.wtm('revoked'),pg_temp.wtm('paused')) AND finished_at IS NULL),
+  0::bigint,'deactivation finishes every session in a running or paused group');
 SET CONSTRAINTS ALL IMMEDIATE;
 SELECT * FROM finish();
 ROLLBACK;
