@@ -151,6 +151,14 @@ CREATE TABLE "public"."time_plans" (
     "is_exception" boolean DEFAULT false NOT NULL,
     "hidden_by_series" boolean DEFAULT false NOT NULL,
     "reminder_schedule_changed_at" timestamp with time zone DEFAULT "clock_timestamp"() NOT NULL,
+    CONSTRAINT "time_plans_calendar_duration" CHECK ((("duration_minutes" >= 1) AND ("duration_minutes" <=
+CASE "source"
+    WHEN 'calendar'::"text" THEN 527040
+    ELSE 1440
+END))),
+    CONSTRAINT "time_plans_calendar_privacy" CHECK ((("visibility" = ANY (ARRAY['full'::"text", 'busy'::"text", 'private'::"text"])) AND (("source" = 'calendar'::"text") OR (("visibility" = 'full'::"text") AND (NOT "is_read_only"))))),
+    CONSTRAINT "time_plans_calendar_source" CHECK ((("source" = ANY (ARRAY['native'::"text", 'calendar'::"text"])) AND (("source" = 'native'::"text") OR (("kind" = 'meeting'::"text") AND ("task_id" IS NULL) AND ("series_id" IS NULL))))),
+    CONSTRAINT "time_plans_calendar_span" CHECK (((("span_days" >= 1) AND ("span_days" <= 366)) AND ((("source" = 'calendar'::"text") AND ("time_mode" = 'all_day'::"text")) OR ("span_days" = 1)))),
     CONSTRAINT "time_plans_check1" CHECK (
 CASE "time_mode"
     WHEN 'timed'::"text" THEN (("starts_at" IS NOT NULL) AND ("duration_minutes" IS NOT NULL))
@@ -159,9 +167,7 @@ END),
     CONSTRAINT "time_plans_check2" CHECK ((("time_mode" = 'date_only'::"text") OR ("estimate_minutes" IS NULL))),
     CONSTRAINT "time_plans_check3" CHECK ((("completed_at" IS NULL) OR ("canceled_at" IS NULL))),
     CONSTRAINT "time_plans_check4" CHECK ((("closed_by_event_id" IS NULL) OR (("completed_at" IS NOT NULL) OR ("canceled_at" IS NOT NULL)))),
-    CONSTRAINT "time_plans_duration_minutes_check" CHECK ((("duration_minutes" >= 1) AND ("duration_minutes" <= 1440))),
     CONSTRAINT "time_plans_estimate_minutes_check" CHECK ((("estimate_minutes" >= 1) AND ("estimate_minutes" <= 14400))),
-    CONSTRAINT "time_plans_is_read_only_check" CHECK ((NOT "is_read_only")),
     CONSTRAINT "time_plans_kind_binding" CHECK (
 CASE "kind"
     WHEN 'task'::"text" THEN (("task_id" IS NOT NULL) OR (("series_id" IS NOT NULL) AND ("title" IS NOT NULL)))
@@ -175,12 +181,9 @@ END),
     CONSTRAINT "time_plans_priority_override_check" CHECK ((("priority_override" >= 1) AND ("priority_override" <= 4))),
     CONSTRAINT "time_plans_revision_check" CHECK (("revision" > 0)),
     CONSTRAINT "time_plans_series_binding" CHECK (((("series_id" IS NULL) = ("occurrence_date" IS NULL)) AND (("series_id" IS NOT NULL) OR ((NOT "is_exception") AND (NOT "hidden_by_series"))))),
-    CONSTRAINT "time_plans_source_check" CHECK (("source" = 'native'::"text")),
-    CONSTRAINT "time_plans_span_days_check" CHECK (("span_days" = 1)),
     CONSTRAINT "time_plans_starts_at_check" CHECK ("isfinite"("starts_at")),
     CONSTRAINT "time_plans_time_mode_check" CHECK (("time_mode" = ANY (ARRAY['timed'::"text", 'date_only'::"text", 'all_day'::"text"]))),
-    CONSTRAINT "time_plans_title_check" CHECK ((("title" ~ '[^[:space:]]'::"text") AND ("char_length"("title") <= 500))),
-    CONSTRAINT "time_plans_visibility_check" CHECK (("visibility" = 'full'::"text"))
+    CONSTRAINT "time_plans_title_check" CHECK ((("title" ~ '[^[:space:]]'::"text") AND ("char_length"("title") <= 500)))
 );
 
 
@@ -322,6 +325,47 @@ CREATE TABLE "public"."time_tasks" (
 
 
 --
+-- Name: time_calendar_calendars; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE "public"."time_calendar_calendars" (
+    "id" "uuid" DEFAULT "gen_random_uuid"() NOT NULL,
+    "account_id" "uuid" NOT NULL,
+    "workspace_id" "uuid" NOT NULL,
+    "member_id" "uuid" NOT NULL,
+    "provider_calendar_id" "text" NOT NULL,
+    "summary" "text" NOT NULL,
+    "color_index" smallint DEFAULT 0 NOT NULL,
+    "time_zone" "text",
+    "access_role" "text" NOT NULL,
+    "is_primary" boolean DEFAULT false NOT NULL,
+    "is_reference" boolean DEFAULT false NOT NULL,
+    "read_enabled" boolean DEFAULT false NOT NULL,
+    "is_destination" boolean DEFAULT false NOT NULL,
+    "team_id" "uuid" NOT NULL,
+    "share_mode" "text" DEFAULT 'private'::"text" NOT NULL,
+    "remind_for_imported" boolean DEFAULT true NOT NULL,
+    "visible_in_view" boolean DEFAULT true NOT NULL,
+    "sync_token" "text",
+    "page_token" "text",
+    "full_sync_time_min" timestamp with time zone,
+    "window_from" "date",
+    "window_to" "date",
+    "last_full_sync_at" timestamp with time zone,
+    "last_incremental_at" timestamp with time zone,
+    "state" "text" DEFAULT 'active'::"text" NOT NULL,
+    CONSTRAINT "time_calendar_calendars_access_role_check" CHECK (("access_role" = ANY (ARRAY['owner'::"text", 'writer'::"text", 'reader'::"text", 'free_busy_reader'::"text"]))),
+    CONSTRAINT "time_calendar_calendars_check" CHECK (((NOT "is_destination") OR ("read_enabled" AND ("access_role" = ANY (ARRAY['owner'::"text", 'writer'::"text"])) AND ("state" = 'active'::"text")))),
+    CONSTRAINT "time_calendar_calendars_check1" CHECK (("window_from" <= "window_to")),
+    CONSTRAINT "time_calendar_calendars_color_index_check" CHECK ((("color_index" >= 0) AND ("color_index" <= 4))),
+    CONSTRAINT "time_calendar_calendars_provider_calendar_id_check" CHECK ((("char_length"("provider_calendar_id") >= 1) AND ("char_length"("provider_calendar_id") <= 1024))),
+    CONSTRAINT "time_calendar_calendars_share_mode_check" CHECK (("share_mode" = ANY (ARRAY['private'::"text", 'busy'::"text", 'details'::"text"]))),
+    CONSTRAINT "time_calendar_calendars_state_check" CHECK (("state" = ANY (ARRAY['active'::"text", 'unavailable'::"text", 'removed'::"text"]))),
+    CONSTRAINT "time_calendar_calendars_summary_check" CHECK ((("char_length"("summary") >= 1) AND ("char_length"("summary") <= 500)))
+);
+
+
+--
 -- Name: time_calendar_accounts; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -356,6 +400,32 @@ CREATE TABLE "public"."time_calendar_accounts" (
     CONSTRAINT "time_calendar_accounts_settings_check" CHECK (("jsonb_typeof"("settings") = 'object'::"text")),
     CONSTRAINT "time_calendar_accounts_status_check" CHECK (("status" = ANY (ARRAY['active'::"text", 'delayed'::"text", 'error'::"text", 'needs_reauth'::"text", 'insufficient_scope'::"text", 'blocked_by_admin'::"text", 'suspended'::"text", 'paused'::"text", 'disconnected'::"text"]))),
     CONSTRAINT "time_calendar_accounts_status_detail_check" CHECK (("status_detail" ~ '^[a-zA-Z0-9_]{1,80}$'::"text"))
+);
+
+
+--
+-- Name: time_calendar_events; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE "public"."time_calendar_events" (
+    "id" "uuid" DEFAULT "gen_random_uuid"() NOT NULL,
+    "calendar_id" "uuid" NOT NULL,
+    "provider_event_id" "text" NOT NULL,
+    "recurring_event_id" "text",
+    "original_start" "text",
+    "ical_uid" "text",
+    "etag" "text",
+    "remote_updated_at" timestamp with time zone,
+    "status" "text" NOT NULL,
+    "kind" "text" NOT NULL,
+    "snapshot" "jsonb" DEFAULT '{}'::"jsonb" NOT NULL,
+    "payload" "jsonb" DEFAULT '{}'::"jsonb" NOT NULL,
+    "can_write" boolean DEFAULT false NOT NULL,
+    CONSTRAINT "time_calendar_events_kind_check" CHECK (("kind" = ANY (ARRAY['single'::"text", 'master'::"text", 'instance'::"text", 'exception'::"text"]))),
+    CONSTRAINT "time_calendar_events_payload_check" CHECK ((("jsonb_typeof"("payload") = 'object'::"text") AND (("payload" - ARRAY['description_has_markup'::"text", 'recurrence'::"text", 'event_type'::"text", 'transparency'::"text", 'visibility'::"text", 'html_link'::"text", 'conference_url'::"text", 'has_guests'::"text", 'guest_count'::"text", 'self_response'::"text", 'organizer_is_self'::"text", 'guests_can_modify'::"text", 'orbit_plan_id'::"text"]) = '{}'::"jsonb"))),
+    CONSTRAINT "time_calendar_events_provider_event_id_check" CHECK ((("char_length"("provider_event_id") >= 1) AND ("char_length"("provider_event_id") <= 1024))),
+    CONSTRAINT "time_calendar_events_snapshot_check" CHECK ((("jsonb_typeof"("snapshot") = 'object'::"text") AND (("snapshot" - ARRAY['title'::"text", 'start'::"text", 'end'::"text", 'all_day'::"text", 'time_zone'::"text", 'notes'::"text", 'location'::"text"]) = '{}'::"jsonb"))),
+    CONSTRAINT "time_calendar_events_status_check" CHECK (("status" = ANY (ARRAY['confirmed'::"text", 'tentative'::"text", 'cancelled'::"text"])))
 );
 
 
@@ -1705,47 +1775,6 @@ CREATE TABLE "public"."time_audit_events" (
 
 
 --
--- Name: time_calendar_calendars; Type: TABLE; Schema: public; Owner: -
---
-
-CREATE TABLE "public"."time_calendar_calendars" (
-    "id" "uuid" DEFAULT "gen_random_uuid"() NOT NULL,
-    "account_id" "uuid" NOT NULL,
-    "workspace_id" "uuid" NOT NULL,
-    "member_id" "uuid" NOT NULL,
-    "provider_calendar_id" "text" NOT NULL,
-    "summary" "text" NOT NULL,
-    "color_index" smallint DEFAULT 0 NOT NULL,
-    "time_zone" "text",
-    "access_role" "text" NOT NULL,
-    "is_primary" boolean DEFAULT false NOT NULL,
-    "is_reference" boolean DEFAULT false NOT NULL,
-    "read_enabled" boolean DEFAULT false NOT NULL,
-    "is_destination" boolean DEFAULT false NOT NULL,
-    "team_id" "uuid" NOT NULL,
-    "share_mode" "text" DEFAULT 'private'::"text" NOT NULL,
-    "remind_for_imported" boolean DEFAULT true NOT NULL,
-    "visible_in_view" boolean DEFAULT true NOT NULL,
-    "sync_token" "text",
-    "page_token" "text",
-    "full_sync_time_min" timestamp with time zone,
-    "window_from" "date",
-    "window_to" "date",
-    "last_full_sync_at" timestamp with time zone,
-    "last_incremental_at" timestamp with time zone,
-    "state" "text" DEFAULT 'active'::"text" NOT NULL,
-    CONSTRAINT "time_calendar_calendars_access_role_check" CHECK (("access_role" = ANY (ARRAY['owner'::"text", 'writer'::"text", 'reader'::"text", 'free_busy_reader'::"text"]))),
-    CONSTRAINT "time_calendar_calendars_check" CHECK (((NOT "is_destination") OR ("read_enabled" AND ("access_role" = ANY (ARRAY['owner'::"text", 'writer'::"text"])) AND ("state" = 'active'::"text")))),
-    CONSTRAINT "time_calendar_calendars_check1" CHECK (("window_from" <= "window_to")),
-    CONSTRAINT "time_calendar_calendars_color_index_check" CHECK ((("color_index" >= 0) AND ("color_index" <= 4))),
-    CONSTRAINT "time_calendar_calendars_provider_calendar_id_check" CHECK ((("char_length"("provider_calendar_id") >= 1) AND ("char_length"("provider_calendar_id") <= 1024))),
-    CONSTRAINT "time_calendar_calendars_share_mode_check" CHECK (("share_mode" = ANY (ARRAY['private'::"text", 'busy'::"text", 'details'::"text"]))),
-    CONSTRAINT "time_calendar_calendars_state_check" CHECK (("state" = ANY (ARRAY['active'::"text", 'unavailable'::"text", 'removed'::"text"]))),
-    CONSTRAINT "time_calendar_calendars_summary_check" CHECK ((("char_length"("summary") >= 1) AND ("char_length"("summary") <= 500)))
-);
-
-
---
 -- Name: time_calendar_credentials; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -1758,6 +1787,55 @@ CREATE TABLE "public"."time_calendar_credentials" (
     CONSTRAINT "time_calendar_credentials_enc_nonce_check" CHECK ((("char_length"("enc_nonce") >= 16) AND ("char_length"("enc_nonce") <= 64))),
     CONSTRAINT "time_calendar_credentials_key_version_check" CHECK (("key_version" > 0)),
     CONSTRAINT "time_calendar_credentials_refresh_token_enc_check" CHECK ((("char_length"("refresh_token_enc") >= 24) AND ("char_length"("refresh_token_enc") <= 32768)))
+);
+
+
+--
+-- Name: time_calendar_ignored; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE "public"."time_calendar_ignored" (
+    "calendar_id" "uuid" NOT NULL,
+    "scope" "text" NOT NULL,
+    "provider_event_id" "text" NOT NULL,
+    "created_at" timestamp with time zone DEFAULT "now"() NOT NULL,
+    CONSTRAINT "time_calendar_ignored_scope_check" CHECK (("scope" = ANY (ARRAY['event'::"text", 'series'::"text"])))
+);
+
+
+--
+-- Name: time_calendar_links; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE "public"."time_calendar_links" (
+    "id" "uuid" DEFAULT "gen_random_uuid"() NOT NULL,
+    "workspace_id" "uuid" NOT NULL,
+    "member_id" "uuid" NOT NULL,
+    "plan_id" "uuid",
+    "calendar_id" "uuid" NOT NULL,
+    "provider_event_id" "text" NOT NULL,
+    "recurring_event_id" "text",
+    "original_start" "text",
+    "origin" "text" NOT NULL,
+    "state" "text" NOT NULL,
+    "can_write" boolean NOT NULL,
+    "baseline" "jsonb" DEFAULT '{}'::"jsonb" NOT NULL,
+    "remote_etag" "text",
+    "local_revision" integer,
+    "conflict" "jsonb",
+    "last_pulled_at" timestamp with time zone,
+    "last_pushed_at" timestamp with time zone,
+    "error_code" "text",
+    "detached_at" timestamp with time zone,
+    "detached_reason" "text",
+    CONSTRAINT "time_calendar_links_baseline_check" CHECK ((("jsonb_typeof"("baseline") = 'object'::"text") AND (("baseline" - ARRAY['title'::"text", 'start'::"text", 'end'::"text", 'all_day'::"text", 'time_zone'::"text", 'notes'::"text", 'location'::"text"]) = '{}'::"jsonb"))),
+    CONSTRAINT "time_calendar_links_check" CHECK ((("state" = 'conflict'::"text") = ("conflict" IS NOT NULL))),
+    CONSTRAINT "time_calendar_links_check1" CHECK ((("state" = 'detached'::"text") = ("detached_at" IS NOT NULL))),
+    CONSTRAINT "time_calendar_links_check2" CHECK ((("state" <> 'detached'::"text") OR ("plan_id" IS NULL))),
+    CONSTRAINT "time_calendar_links_detached_reason_check" CHECK (("detached_reason" = ANY (ARRAY['only_in_orbit'::"text", 'purged'::"text", 'calendar_removed'::"text", 'disconnected'::"text", 'canceled'::"text"]))),
+    CONSTRAINT "time_calendar_links_error_code_check" CHECK (("error_code" ~ '^[a-zA-Z0-9_]{1,80}$'::"text")),
+    CONSTRAINT "time_calendar_links_origin_check" CHECK (("origin" = ANY (ARRAY['orbit'::"text", 'google'::"text"]))),
+    CONSTRAINT "time_calendar_links_state_check" CHECK (("state" = ANY (ARRAY['pending_export'::"text", 'synced'::"text", 'pending_push'::"text", 'conflict'::"text", 'remote_deleted'::"text", 'read_only'::"text", 'paused'::"text", 'error'::"text", 'detached'::"text"])))
 );
 
 
@@ -1781,6 +1859,76 @@ CREATE TABLE "public"."time_calendar_oauth_states" (
     CONSTRAINT "time_calendar_oauth_states_check" CHECK ((("consumed_at" IS NULL) = ("pkce_verifier" IS NOT NULL))),
     CONSTRAINT "time_calendar_oauth_states_pkce_verifier_check" CHECK (("pkce_verifier" ~ '^[a-zA-Z0-9._~-]{43,128}$'::"text")),
     CONSTRAINT "time_calendar_oauth_states_state_hash_check" CHECK (("state_hash" ~ '^[a-f0-9]{64}$'::"text"))
+);
+
+
+--
+-- Name: time_calendar_outbox; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE "public"."time_calendar_outbox" (
+    "id" "uuid" DEFAULT "gen_random_uuid"() NOT NULL,
+    "account_id" "uuid" NOT NULL,
+    "link_id" "uuid" NOT NULL,
+    "op" "text" NOT NULL,
+    "payload" "jsonb" DEFAULT '{}'::"jsonb" NOT NULL,
+    "send_updates" "text" DEFAULT 'none'::"text" NOT NULL,
+    "status" "text" DEFAULT 'pending'::"text" NOT NULL,
+    "worker_id" "uuid",
+    "attempts" integer DEFAULT 0 NOT NULL,
+    "local_revision" integer,
+    "next_attempt_at" timestamp with time zone DEFAULT "now"() NOT NULL,
+    "last_error_code" "text",
+    "created_at" timestamp with time zone DEFAULT "now"() NOT NULL,
+    "done_at" timestamp with time zone,
+    CONSTRAINT "time_calendar_outbox_attempts_check" CHECK (("attempts" >= 0)),
+    CONSTRAINT "time_calendar_outbox_check" CHECK ((("status" = 'in_flight'::"text") = ("worker_id" IS NOT NULL))),
+    CONSTRAINT "time_calendar_outbox_last_error_code_check" CHECK (("last_error_code" ~ '^[a-zA-Z0-9_]{1,80}$'::"text")),
+    CONSTRAINT "time_calendar_outbox_op_check" CHECK (("op" = ANY (ARRAY['insert'::"text", 'patch'::"text", 'delete'::"text"]))),
+    CONSTRAINT "time_calendar_outbox_payload_check" CHECK ((("jsonb_typeof"("payload") = 'object'::"text") AND (("payload" - ARRAY['title'::"text", 'start'::"text", 'end'::"text", 'all_day'::"text", 'time_zone'::"text", 'notes'::"text", 'location'::"text"]) = '{}'::"jsonb"))),
+    CONSTRAINT "time_calendar_outbox_send_updates_check" CHECK (("send_updates" = ANY (ARRAY['none'::"text", 'all'::"text"]))),
+    CONSTRAINT "time_calendar_outbox_status_check" CHECK (("status" = ANY (ARRAY['pending'::"text", 'in_flight'::"text", 'done'::"text", 'failed'::"text", 'dead'::"text"])))
+);
+
+
+--
+-- Name: time_calendar_pending_deletions; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE "public"."time_calendar_pending_deletions" (
+    "calendar_id" "uuid" NOT NULL,
+    "provider_event_id" "text" NOT NULL,
+    "event" "jsonb" NOT NULL,
+    "held" boolean DEFAULT false NOT NULL
+);
+
+
+--
+-- Name: time_calendar_sync_log; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE "public"."time_calendar_sync_log" (
+    "id" bigint NOT NULL,
+    "account_id" "uuid" NOT NULL,
+    "at" timestamp with time zone DEFAULT "now"() NOT NULL,
+    "result" "text" NOT NULL,
+    "error_code" "text",
+    CONSTRAINT "time_calendar_sync_log_error_code_check" CHECK (("error_code" ~ '^[a-zA-Z0-9_]{1,80}$'::"text")),
+    CONSTRAINT "time_calendar_sync_log_result_check" CHECK (("result" = ANY (ARRAY['ok'::"text", 'error'::"text", 'held'::"text"])))
+);
+
+
+--
+-- Name: time_calendar_sync_log_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+ALTER TABLE "public"."time_calendar_sync_log" ALTER COLUMN "id" ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME "public"."time_calendar_sync_log_id_seq"
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
 );
 
 
@@ -3302,6 +3450,54 @@ ALTER TABLE ONLY "public"."time_calendar_credentials"
 
 
 --
+-- Name: time_calendar_events time_calendar_events_calendar_id_provider_event_id_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_calendar_events"
+    ADD CONSTRAINT "time_calendar_events_calendar_id_provider_event_id_key" UNIQUE ("calendar_id", "provider_event_id");
+
+
+--
+-- Name: time_calendar_events time_calendar_events_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_calendar_events"
+    ADD CONSTRAINT "time_calendar_events_pkey" PRIMARY KEY ("id");
+
+
+--
+-- Name: time_calendar_ignored time_calendar_ignored_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_calendar_ignored"
+    ADD CONSTRAINT "time_calendar_ignored_pkey" PRIMARY KEY ("calendar_id", "scope", "provider_event_id");
+
+
+--
+-- Name: time_calendar_links time_calendar_links_calendar_id_provider_event_id_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_calendar_links"
+    ADD CONSTRAINT "time_calendar_links_calendar_id_provider_event_id_key" UNIQUE ("calendar_id", "provider_event_id");
+
+
+--
+-- Name: time_calendar_links time_calendar_links_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_calendar_links"
+    ADD CONSTRAINT "time_calendar_links_pkey" PRIMARY KEY ("id");
+
+
+--
+-- Name: time_calendar_links time_calendar_links_plan_id_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_calendar_links"
+    ADD CONSTRAINT "time_calendar_links_plan_id_key" UNIQUE ("plan_id");
+
+
+--
 -- Name: time_calendar_oauth_states time_calendar_oauth_states_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -3315,6 +3511,30 @@ ALTER TABLE ONLY "public"."time_calendar_oauth_states"
 
 ALTER TABLE ONLY "public"."time_calendar_oauth_states"
     ADD CONSTRAINT "time_calendar_oauth_states_state_hash_key" UNIQUE ("state_hash");
+
+
+--
+-- Name: time_calendar_outbox time_calendar_outbox_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_calendar_outbox"
+    ADD CONSTRAINT "time_calendar_outbox_pkey" PRIMARY KEY ("id");
+
+
+--
+-- Name: time_calendar_pending_deletions time_calendar_pending_deletions_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_calendar_pending_deletions"
+    ADD CONSTRAINT "time_calendar_pending_deletions_pkey" PRIMARY KEY ("calendar_id", "provider_event_id");
+
+
+--
+-- Name: time_calendar_sync_log time_calendar_sync_log_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_calendar_sync_log"
+    ADD CONSTRAINT "time_calendar_sync_log_pkey" PRIMARY KEY ("id");
 
 
 --
@@ -5161,6 +5381,13 @@ CREATE INDEX "time_calendar_accounts_due" ON "public"."time_calendar_accounts" U
 
 
 --
+-- Name: time_calendar_log_recent; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX "time_calendar_log_recent" ON "public"."time_calendar_sync_log" USING "btree" ("account_id", "id" DESC);
+
+
+--
 -- Name: time_calendar_oauth_states_expiry; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -5172,6 +5399,34 @@ CREATE INDEX "time_calendar_oauth_states_expiry" ON "public"."time_calendar_oaut
 --
 
 CREATE UNIQUE INDEX "time_calendar_one_destination" ON "public"."time_calendar_calendars" USING "btree" ("account_id") WHERE "is_destination";
+
+
+--
+-- Name: time_calendar_one_in_flight_operation; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX "time_calendar_one_in_flight_operation" ON "public"."time_calendar_outbox" USING "btree" ("link_id") WHERE ("status" = 'in_flight'::"text");
+
+
+--
+-- Name: time_calendar_one_queued_operation; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE UNIQUE INDEX "time_calendar_one_queued_operation" ON "public"."time_calendar_outbox" USING "btree" ("link_id") WHERE ("status" = ANY (ARRAY['pending'::"text", 'failed'::"text"]));
+
+
+--
+-- Name: time_calendar_outbox_due; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX "time_calendar_outbox_due" ON "public"."time_calendar_outbox" USING "btree" ("account_id", "next_attempt_at") WHERE ("status" = ANY (ARRAY['pending'::"text", 'failed'::"text"]));
+
+
+--
+-- Name: time_calendar_recurring_links; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX "time_calendar_recurring_links" ON "public"."time_calendar_links" USING "btree" ("calendar_id", "recurring_event_id", "original_start") WHERE ("recurring_event_id" IS NOT NULL);
 
 
 --
@@ -5312,6 +5567,13 @@ CREATE INDEX "time_plans_by_task" ON "public"."time_plans" USING "btree" ("task_
 --
 
 CREATE INDEX "time_plans_pending_reminder_start" ON "public"."time_plans" USING "btree" ("starts_at") WHERE (("time_mode" = 'timed'::"text") AND ("completed_at" IS NULL) AND ("canceled_at" IS NULL) AND ("deleted_at" IS NULL));
+
+
+--
+-- Name: time_plans_range_by_workspace; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX "time_plans_range_by_workspace" ON "public"."time_plans" USING "btree" ("workspace_id", "plan_date") WHERE ("deleted_at" IS NULL);
 
 
 --
@@ -6818,6 +7080,38 @@ ALTER TABLE ONLY "public"."time_calendar_credentials"
 
 
 --
+-- Name: time_calendar_events time_calendar_events_calendar_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_calendar_events"
+    ADD CONSTRAINT "time_calendar_events_calendar_id_fkey" FOREIGN KEY ("calendar_id") REFERENCES "public"."time_calendar_calendars"("id") ON DELETE CASCADE;
+
+
+--
+-- Name: time_calendar_ignored time_calendar_ignored_calendar_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_calendar_ignored"
+    ADD CONSTRAINT "time_calendar_ignored_calendar_id_fkey" FOREIGN KEY ("calendar_id") REFERENCES "public"."time_calendar_calendars"("id") ON DELETE CASCADE;
+
+
+--
+-- Name: time_calendar_links time_calendar_links_plan_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_calendar_links"
+    ADD CONSTRAINT "time_calendar_links_plan_id_fkey" FOREIGN KEY ("plan_id") REFERENCES "public"."time_plans"("id") ON DELETE SET NULL;
+
+
+--
+-- Name: time_calendar_links time_calendar_links_workspace_id_member_id_calendar_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_calendar_links"
+    ADD CONSTRAINT "time_calendar_links_workspace_id_member_id_calendar_id_fkey" FOREIGN KEY ("workspace_id", "member_id", "calendar_id") REFERENCES "public"."time_calendar_calendars"("workspace_id", "member_id", "id") ON DELETE CASCADE;
+
+
+--
 -- Name: time_calendar_oauth_states time_calendar_oauth_states_auth_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -6839,6 +7133,38 @@ ALTER TABLE ONLY "public"."time_calendar_oauth_states"
 
 ALTER TABLE ONLY "public"."time_calendar_oauth_states"
     ADD CONSTRAINT "time_calendar_oauth_states_workspace_id_member_id_fkey" FOREIGN KEY ("workspace_id", "member_id") REFERENCES "public"."time_members"("workspace_id", "id");
+
+
+--
+-- Name: time_calendar_outbox time_calendar_outbox_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_calendar_outbox"
+    ADD CONSTRAINT "time_calendar_outbox_account_id_fkey" FOREIGN KEY ("account_id") REFERENCES "public"."time_calendar_accounts"("id") ON DELETE CASCADE;
+
+
+--
+-- Name: time_calendar_outbox time_calendar_outbox_link_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_calendar_outbox"
+    ADD CONSTRAINT "time_calendar_outbox_link_id_fkey" FOREIGN KEY ("link_id") REFERENCES "public"."time_calendar_links"("id") ON DELETE CASCADE;
+
+
+--
+-- Name: time_calendar_pending_deletions time_calendar_pending_deletions_calendar_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_calendar_pending_deletions"
+    ADD CONSTRAINT "time_calendar_pending_deletions_calendar_id_fkey" FOREIGN KEY ("calendar_id") REFERENCES "public"."time_calendar_calendars"("id") ON DELETE CASCADE;
+
+
+--
+-- Name: time_calendar_sync_log time_calendar_sync_log_account_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_calendar_sync_log"
+    ADD CONSTRAINT "time_calendar_sync_log_account_id_fkey" FOREIGN KEY ("account_id") REFERENCES "public"."time_calendar_accounts"("id") ON DELETE CASCADE;
 
 
 --

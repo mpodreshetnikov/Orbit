@@ -88,7 +88,8 @@ BEGIN
 
   DELETE FROM public.time_calendar_oauth_states s WHERE s.id = p_consent_id AND s.consumed_at IS NOT NULL
     AND s.expires_at > clock_timestamp()
-    AND EXISTS (SELECT FROM public.time_members m JOIN public.allowed_users a ON a.auth_user_id = m.auth_user_id
+    AND EXISTS (SELECT FROM public.time_members m JOIN public.allowed_users a
+      ON a.auth_user_id = m.auth_user_id OR a.email = m.email
       WHERE m.id = s.member_id AND m.auth_user_id = s.auth_user_id AND m.status = 'active'
         AND m.kind = 'human' AND m.role IN ('owner','admin','member'))
   RETURNING s.* INTO v_state;

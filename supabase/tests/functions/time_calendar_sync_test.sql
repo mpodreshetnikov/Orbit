@@ -1,0 +1,118 @@
+BEGIN;
+SELECT no_plan();
+
+CREATE FUNCTION pg_temp.s6(label text) RETURNS uuid LANGUAGE sql IMMUTABLE AS $$
+  SELECT md5('time-calendar-sync-' || label)::uuid
+$$;
+CREATE FUNCTION pg_temp.s6_sign_in(label text) RETURNS void LANGUAGE sql AS $$
+  SELECT set_config('request.jwt.claims',jsonb_build_object('sub',pg_temp.s6('user-' || label),
+    'email','s6-sync-' || label || '@example.test','role','authenticated','session_id',pg_temp.s6('session'))::text,true)
+$$;
+CREATE FUNCTION pg_temp.s6_event(p_id text,p_title text,p_start text,p_end text,p_visibility text DEFAULT 'default',
+  p_orbit_id uuid DEFAULT NULL,p_etag text DEFAULT 'etag1') RETURNS jsonb LANGUAGE sql IMMUTABLE AS $$
+  SELECT jsonb_build_object('provider_event_id',p_id,'status','confirmed','kind','single','etag',p_etag,
+    'snapshot',jsonb_build_object('title',p_title,'start',p_start,'end',p_end,'all_day',length(p_start) = 10,
+      'time_zone','UTC','notes','private-note-marker','location','private-location-marker'),
+    'payload',jsonb_build_object('visibility',p_visibility,'orbit_plan_id',p_orbit_id),
+    'can_write',true,'importable',true)
+$$;
+
+INSERT INTO auth.users(id,email,aud,role)
+SELECT pg_temp.s6('user-' || label),'s6-sync-' || label || '@example.test','authenticated','authenticated'
+FROM unnest(ARRAY['owner','member']) label;
+INSERT INTO public.allowed_users(auth_user_id,email)
+SELECT id,email FROM auth.users WHERE id IN (pg_temp.s6('user-owner'),pg_temp.s6('user-member'));
+INSERT INTO public.time_workspaces(id,slug,name,mode,time_zone)
+VALUES (pg_temp.s6('workspace'),'time-calendar-sync-test','Calendar sync test','organization','Europe/Berlin');
+INSERT INTO public.time_members(id,workspace_id,auth_user_id,email,display_name,handle,role)
+SELECT pg_temp.s6(label),pg_temp.s6('workspace'),pg_temp.s6('user-' || label),'s6-sync-' || label || '@example.test',
+  initcap(label),'s6-sync-' || label,label FROM unnest(ARRAY['owner','member']) label;
+INSERT INTO public.time_teams(id,workspace_id,key,name) VALUES (pg_temp.s6('team'),pg_temp.s6('workspace'),'GSY','Calendar');
+INSERT INTO public.time_team_members(workspace_id,team_id,member_id,team_role)
+SELECT pg_temp.s6('workspace'),pg_temp.s6('team'),pg_temp.s6(label),
+  CASE WHEN label = 'owner' THEN 'team_admin' ELSE 'member' END FROM unnest(ARRAY['owner','member']) label;
+UPDATE public.time_calendar_accounts SET next_attempt_at = 'infinity';
+INSERT INTO public.time_calendar_accounts(id,workspace_id,member_id,provider_account_id,label,access_mode,granted_scopes)
+VALUES (pg_temp.s6('account'),pg_temp.s6('workspace'),pg_temp.s6('member'),'google-user','Remote account','read_write','{}');
+INSERT INTO public.time_calendar_credentials(account_id,refresh_token_enc,key_version,enc_nonce)
+VALUES (pg_temp.s6('account'),repeat('x',32),1,repeat('y',16));
+
+SET LOCAL ROLE service_role;
+SELECT is((public.time_calendar_worker_claim(pg_temp.s6('worker'),1)->0->>'account_id')::uuid,
+  pg_temp.s6('account'),'an eligible account is leased to the service worker');
+SELECT is(public.time_calendar_worker_claim(pg_temp.s6('other-worker'),1),'[]'::jsonb,
+  'a second worker cannot lease a running sync');
+SELECT public.time_calendar_worker_update_calendars(pg_temp.s6('worker'),pg_temp.s6('account'),
+  '[{"provider_calendar_id":"primary","summary":"Calendar","access_role":"owner","is_primary":true}]');
+RESET ROLE;
+SELECT set_config('test.s6.calendar',(SELECT id::text FROM public.time_calendar_calendars WHERE account_id = pg_temp.s6('account')),true);
+SELECT ok((SELECT read_enabled AND NOT is_destination FROM public.time_calendar_calendars
+  WHERE id = current_setting('test.s6.calendar')::uuid),'reading the primary requires no implicit authorization to write');
+
+SET LOCAL ROLE service_role;
+SELECT is((public.time_calendar_worker_ingest(pg_temp.s6('worker'),current_setting('test.s6.calendar')::uuid,
+  jsonb_build_array(pg_temp.s6_event('event1','private-title-marker','2030-03-30T23:30:00Z','2030-03-31T01:00:00Z','private')),
+  'page2',NULL,'2030-03-01T00:00:00Z','2030-03-01','2030-05-01')->>'imported')::int,1,'service imported the first page');
+RESET ROLE;
+SELECT ok((SELECT page_token = 'page2' AND sync_token IS NULL FROM public.time_calendar_calendars
+  WHERE id = current_setting('test.s6.calendar')::uuid),'page progress does not advance the final cursor');
+SELECT ok((SELECT plan_date = '2030-03-31' AND time_zone = 'Europe/Berlin' AND duration_minutes = 90
+  AND source = 'calendar' AND task_id IS NULL AND visibility = 'private' FROM public.time_plans WHERE workspace_id = pg_temp.s6('workspace') AND title = 'private-title-marker'),
+  'imports use the member’s local day and preserve real duration across DST');
+SELECT ok(NOT EXISTS (SELECT FROM public.time_activity WHERE workspace_id = pg_temp.s6('workspace')
+  AND (context::text LIKE '%private-title-marker%' OR changes::text LIKE '%private-note-marker%'
+    OR changes::text LIKE '%private-location-marker%')),
+  'activity omits imported titles, notes, and locations');
+
+SET LOCAL ROLE service_role;
+SELECT public.time_calendar_worker_ingest(pg_temp.s6('worker'),current_setting('test.s6.calendar')::uuid,
+  jsonb_build_array(pg_temp.s6_event('event2','All day event','2030-03-30','2030-04-03')),
+  NULL,'sync1','2030-03-01T00:00:00Z','2030-03-01','2030-05-01');
+RESET ROLE;
+SELECT ok((SELECT time_mode = 'all_day' AND starts_at IS NULL AND span_days = 4
+  FROM public.time_plans WHERE workspace_id = pg_temp.s6('workspace') AND title = 'All day event'),'all-day spans use exclusive end dates');
+SELECT ok((SELECT page_token IS NULL AND sync_token = 'sync1' FROM public.time_calendar_calendars
+  WHERE id = current_setting('test.s6.calendar')::uuid),'the terminal page advances the increment cursor');
+SELECT set_config('test.s6.plan',(SELECT id::text FROM public.time_plans WHERE workspace_id = pg_temp.s6('workspace') AND title = 'private-title-marker'),true);
+
+SET LOCAL ROLE authenticated;
+SELECT pg_temp.s6_sign_in('owner');
+SELECT is(public.time_calendar_range(pg_temp.s6('workspace'),'2030-03-30','2030-04-04'),'[]'::jsonb,
+  'workspace owner and team admin do not see private imported slots');
+SELECT is((SELECT count(*) FROM public.time_plans WHERE id = current_setting('test.s6.plan')::uuid),0::bigint,
+  'direct slot reads cannot bypass privacy');
+SELECT pg_temp.s6_sign_in('member');
+SELECT public.time_calendar_update_calendar(pg_temp.s6('workspace'),current_setting('test.s6.calendar')::uuid,'{"share_mode":"details"}');
+SELECT pg_temp.s6_sign_in('owner');
+SELECT is((SELECT row->>'title' FROM jsonb_array_elements(public.time_calendar_range(pg_temp.s6('workspace'),
+  '2030-03-31','2030-03-31')) row WHERE row->>'visibility' = 'busy'),'Busy',
+  'Google-private events are masked even on a detailed calendar');
+SELECT ok((SELECT NOT (row ?| ARRAY['calendar','notes','location','task_id','source'])
+  FROM jsonb_array_elements(public.time_calendar_range(pg_temp.s6('workspace'),'2030-03-31','2030-03-31')) row
+  WHERE row->>'visibility' = 'busy'),'busy projections contain no notes, location, task or connection markers');
+SELECT is((SELECT row->>'title' FROM jsonb_array_elements(public.time_calendar_range(pg_temp.s6('workspace'),
+  '2030-04-02','2030-04-02')) row),'All day event','detailed all-day event is visible on the final covered day');
+
+SET LOCAL ROLE service_role;
+SELECT public.time_calendar_worker_reset_cursor(pg_temp.s6('worker'),current_setting('test.s6.calendar')::uuid);
+SELECT public.time_calendar_worker_ingest(pg_temp.s6('worker'),current_setting('test.s6.calendar')::uuid,'[]',
+  NULL,'sync2','2030-03-01T00:00:00Z','2030-03-01','2030-05-01');
+RESET ROLE;
+SELECT is((SELECT count(*) FROM public.time_plans WHERE workspace_id = pg_temp.s6('workspace') AND deleted_at IS NULL AND source = 'calendar'),2::bigint,
+  'an empty healthy response after 410 does not remove local data');
+SET LOCAL ROLE service_role;
+SELECT public.time_calendar_worker_ingest(pg_temp.s6('worker'),current_setting('test.s6.calendar')::uuid,
+  '[{"provider_event_id":"event1","status":"cancelled","kind":"single"}]',
+  'page3',NULL,NULL,'2030-03-01','2030-05-01');
+RESET ROLE;
+SELECT ok((SELECT deleted_at IS NULL FROM public.time_plans WHERE id = current_setting('test.s6.plan')::uuid),
+  'a cancellation does not apply until all pages are available');
+SET LOCAL ROLE service_role;
+SELECT public.time_calendar_worker_ingest(pg_temp.s6('worker'),current_setting('test.s6.calendar')::uuid,'[]',
+  NULL,'sync3',NULL,'2030-03-01','2030-05-01');
+RESET ROLE;
+SELECT ok((SELECT deleted_at IS NOT NULL FROM public.time_plans WHERE id = current_setting('test.s6.plan')::uuid),
+  'explicit cancellation trashes an imported meeting without dependents');
+
+SELECT * FROM finish();
+ROLLBACK;

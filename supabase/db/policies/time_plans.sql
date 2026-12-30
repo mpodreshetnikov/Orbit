@@ -5,6 +5,8 @@ GRANT SELECT ON public.time_plans,public.time_planner_preferences TO authenticat
 DROP POLICY IF EXISTS time_plans_read ON public.time_plans;
 CREATE POLICY time_plans_read ON public.time_plans FOR SELECT TO authenticated
   USING ((SELECT public.time_is_team_member(team_id))
+    AND (source = 'native' OR ((SELECT public.time_is_human_actor())
+      AND member_id = (SELECT public.time_current_member(workspace_id))))
     AND (deleted_at IS NULL OR ((SELECT public.time_is_human_actor()) AND
       (member_id = (SELECT public.time_current_member(workspace_id)) OR
         (SELECT public.time_has_team_role(team_id,'team_admin')))))

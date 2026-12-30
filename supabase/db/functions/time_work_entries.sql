@@ -85,7 +85,8 @@ BEGIN
   END IF;
   INSERT INTO public.time_work_sessions (workspace_id,member_id,task_id,plan_id,title,note,source,parallel_group_id,
     is_unplanned,started_at,finished_at,created_by,updated_by)
-  VALUES (p_workspace_id,v_actor,v_task.id,v_plan.id,coalesce(nullif(btrim(p_fields->>'title'),''),v_plan.title),
+  VALUES (p_workspace_id,v_actor,v_task.id,v_plan.id,coalesce(nullif(btrim(p_fields->>'title'),''),
+    CASE WHEN v_plan.source = 'calendar' THEN 'Calendar meeting' ELSE v_plan.title END),
     nullif(btrim(p_fields->>'note'),''),'manual',v_group,v_task.id IS NULL OR v_plan.id IS NULL
       OR (v_start AT TIME ZONE v_plan.time_zone)::date <> v_plan.plan_date,v_start,v_end,v_actor,v_actor)
   RETURNING * INTO v_session;
@@ -212,7 +213,7 @@ BEGIN
     WHERE p.task_id = NEW.id AND p.deleted_at IS NULL AND p.canceled_at IS NULL
   ), inserted AS (
     INSERT INTO public.time_work_sessions (workspace_id,member_id,task_id,plan_id,title,source,is_unplanned,started_at,finished_at)
-    SELECT p.workspace_id,p.member_id,p.task_id,p.id,coalesce(p.title,NEW.title),'from_plan',false,date_trunc('second',p.starts),
+    SELECT p.workspace_id,p.member_id,p.task_id,p.id,CASE WHEN p.source = 'calendar' THEN 'Calendar meeting' ELSE coalesce(p.title,NEW.title) END,'from_plan',false,date_trunc('second',p.starts),
       date_trunc('second',p.starts) + make_interval(mins => p.minutes) FROM candidates p WHERE p.minutes > 0
     ON CONFLICT (plan_id) WHERE source = 'from_plan' AND plan_id IS NOT NULL DO NOTHING RETURNING *
   )

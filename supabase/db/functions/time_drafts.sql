@@ -96,6 +96,7 @@ BEGIN
     WHEN 'plan' THEN
       SELECT to_jsonb(p) - ARRAY['created_by','updated_by','created_at','updated_at','closed_by_event_id','reminder_schedule_changed_at']
       INTO v_current FROM public.time_plans p WHERE p.workspace_id = p_workspace_id AND p.id = p_id AND p.member_id = p_owner
+        AND (p.source = 'native' OR public.time_calendar_read_level(p) = 'full')
         AND p.deleted_at IS NULL AND (p.task_id IS NULL OR EXISTS (SELECT FROM public.time_tasks t
           WHERE t.id = p.task_id AND t.deleted_at IS NULL AND t.archived_at IS NULL));
     WHEN 'interval' THEN

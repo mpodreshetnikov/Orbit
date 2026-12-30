@@ -105,7 +105,8 @@ BEGIN
   END IF;
   INSERT INTO public.time_work_sessions (workspace_id,member_id,task_id,plan_id,title,source,parallel_group_id,is_unplanned,
     started_at,created_by,updated_by)
-  VALUES (p_timer.workspace_id,v_member,v_task.id,v_plan.id,coalesce(nullif(btrim(p_action->>'title'),''),v_plan.title),'timer',
+  VALUES (p_timer.workspace_id,v_member,v_task.id,v_plan.id,coalesce(nullif(btrim(p_action->>'title'),''),
+    CASE WHEN v_plan.source = 'calendar' THEN 'Calendar meeting' ELSE v_plan.title END),'timer',
     p_timer.parallel_group_id,v_task.id IS NULL OR v_plan.id IS NULL OR v_today <> v_plan.plan_date,p_started,v_member,v_member)
   RETURNING * INTO v_session;
   PERFORM public.time_work_mark_unplanned(v_session,p_tz,v_member);

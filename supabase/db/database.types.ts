@@ -3194,6 +3194,175 @@ export type Database = {
           },
         ]
       }
+      time_calendar_events: {
+        Row: {
+          calendar_id: string
+          can_write: boolean
+          etag: string | null
+          ical_uid: string | null
+          id: string
+          kind: string
+          original_start: string | null
+          payload: Json
+          provider_event_id: string
+          recurring_event_id: string | null
+          remote_updated_at: string | null
+          snapshot: Json
+          status: string
+        }
+        Insert: {
+          calendar_id: string
+          can_write?: boolean
+          etag?: string | null
+          ical_uid?: string | null
+          id?: string
+          kind: string
+          original_start?: string | null
+          payload?: Json
+          provider_event_id: string
+          recurring_event_id?: string | null
+          remote_updated_at?: string | null
+          snapshot?: Json
+          status: string
+        }
+        Update: {
+          calendar_id?: string
+          can_write?: boolean
+          etag?: string | null
+          ical_uid?: string | null
+          id?: string
+          kind?: string
+          original_start?: string | null
+          payload?: Json
+          provider_event_id?: string
+          recurring_event_id?: string | null
+          remote_updated_at?: string | null
+          snapshot?: Json
+          status?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "time_calendar_events_calendar_id_fkey"
+            columns: ["calendar_id"]
+            isOneToOne: false
+            referencedRelation: "time_calendar_calendars"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      time_calendar_ignored: {
+        Row: {
+          calendar_id: string
+          created_at: string
+          provider_event_id: string
+          scope: string
+        }
+        Insert: {
+          calendar_id: string
+          created_at?: string
+          provider_event_id: string
+          scope: string
+        }
+        Update: {
+          calendar_id?: string
+          created_at?: string
+          provider_event_id?: string
+          scope?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "time_calendar_ignored_calendar_id_fkey"
+            columns: ["calendar_id"]
+            isOneToOne: false
+            referencedRelation: "time_calendar_calendars"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      time_calendar_links: {
+        Row: {
+          baseline: Json
+          calendar_id: string
+          can_write: boolean
+          conflict: Json | null
+          detached_at: string | null
+          detached_reason: string | null
+          error_code: string | null
+          id: string
+          last_pulled_at: string | null
+          last_pushed_at: string | null
+          local_revision: number | null
+          member_id: string
+          origin: string
+          original_start: string | null
+          plan_id: string | null
+          provider_event_id: string
+          recurring_event_id: string | null
+          remote_etag: string | null
+          state: string
+          workspace_id: string
+        }
+        Insert: {
+          baseline?: Json
+          calendar_id: string
+          can_write: boolean
+          conflict?: Json | null
+          detached_at?: string | null
+          detached_reason?: string | null
+          error_code?: string | null
+          id?: string
+          last_pulled_at?: string | null
+          last_pushed_at?: string | null
+          local_revision?: number | null
+          member_id: string
+          origin: string
+          original_start?: string | null
+          plan_id?: string | null
+          provider_event_id: string
+          recurring_event_id?: string | null
+          remote_etag?: string | null
+          state: string
+          workspace_id: string
+        }
+        Update: {
+          baseline?: Json
+          calendar_id?: string
+          can_write?: boolean
+          conflict?: Json | null
+          detached_at?: string | null
+          detached_reason?: string | null
+          error_code?: string | null
+          id?: string
+          last_pulled_at?: string | null
+          last_pushed_at?: string | null
+          local_revision?: number | null
+          member_id?: string
+          origin?: string
+          original_start?: string | null
+          plan_id?: string | null
+          provider_event_id?: string
+          recurring_event_id?: string | null
+          remote_etag?: string | null
+          state?: string
+          workspace_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "time_calendar_links_plan_id_fkey"
+            columns: ["plan_id"]
+            isOneToOne: true
+            referencedRelation: "time_plans"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "time_calendar_links_workspace_id_member_id_calendar_id_fkey"
+            columns: ["workspace_id", "member_id", "calendar_id"]
+            isOneToOne: false
+            referencedRelation: "time_calendar_calendars"
+            referencedColumns: ["workspace_id", "member_id", "id"]
+          },
+        ]
+      }
       time_calendar_oauth_states: {
         Row: {
           access_mode: string
@@ -3248,6 +3417,133 @@ export type Database = {
             isOneToOne: false
             referencedRelation: "time_members"
             referencedColumns: ["workspace_id", "id"]
+          },
+        ]
+      }
+      time_calendar_outbox: {
+        Row: {
+          account_id: string
+          attempts: number
+          created_at: string
+          done_at: string | null
+          id: string
+          last_error_code: string | null
+          link_id: string
+          local_revision: number | null
+          next_attempt_at: string
+          op: string
+          payload: Json
+          send_updates: string
+          status: string
+          worker_id: string | null
+        }
+        Insert: {
+          account_id: string
+          attempts?: number
+          created_at?: string
+          done_at?: string | null
+          id?: string
+          last_error_code?: string | null
+          link_id: string
+          local_revision?: number | null
+          next_attempt_at?: string
+          op: string
+          payload?: Json
+          send_updates?: string
+          status?: string
+          worker_id?: string | null
+        }
+        Update: {
+          account_id?: string
+          attempts?: number
+          created_at?: string
+          done_at?: string | null
+          id?: string
+          last_error_code?: string | null
+          link_id?: string
+          local_revision?: number | null
+          next_attempt_at?: string
+          op?: string
+          payload?: Json
+          send_updates?: string
+          status?: string
+          worker_id?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "time_calendar_outbox_account_id_fkey"
+            columns: ["account_id"]
+            isOneToOne: false
+            referencedRelation: "time_calendar_accounts"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "time_calendar_outbox_link_id_fkey"
+            columns: ["link_id"]
+            isOneToOne: false
+            referencedRelation: "time_calendar_links"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      time_calendar_pending_deletions: {
+        Row: {
+          calendar_id: string
+          event: Json
+          held: boolean
+          provider_event_id: string
+        }
+        Insert: {
+          calendar_id: string
+          event: Json
+          held?: boolean
+          provider_event_id: string
+        }
+        Update: {
+          calendar_id?: string
+          event?: Json
+          held?: boolean
+          provider_event_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "time_calendar_pending_deletions_calendar_id_fkey"
+            columns: ["calendar_id"]
+            isOneToOne: false
+            referencedRelation: "time_calendar_calendars"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      time_calendar_sync_log: {
+        Row: {
+          account_id: string
+          at: string
+          error_code: string | null
+          id: number
+          result: string
+        }
+        Insert: {
+          account_id: string
+          at?: string
+          error_code?: string | null
+          id?: never
+          result: string
+        }
+        Update: {
+          account_id?: string
+          at?: string
+          error_code?: string | null
+          id?: never
+          result?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "time_calendar_sync_log_account_id_fkey"
+            columns: ["account_id"]
+            isOneToOne: false
+            referencedRelation: "time_calendar_accounts"
+            referencedColumns: ["id"]
           },
         ]
       }
@@ -7732,6 +8028,19 @@ export type Database = {
         }
         Returns: string
       }
+      time_calendar_disconnect: {
+        Args: {
+          p_account_id: string
+          p_keep_imported?: boolean
+          p_workspace_id: string
+        }
+        Returns: undefined
+      }
+      time_calendar_group_keys: { Args: { p_group: string }; Returns: string[] }
+      time_calendar_groups_equal: {
+        Args: { p_group: string; p_left: Json; p_right: Json }
+        Returns: boolean
+      }
       time_calendar_human: { Args: { p_workspace_id: string }; Returns: string }
       time_calendar_list_accounts: {
         Args: { p_workspace_id: string }
@@ -7740,6 +8049,22 @@ export type Database = {
       time_calendar_list_calendars: {
         Args: { p_workspace_id: string }
         Returns: Json
+      }
+      time_calendar_mark_remote_deleted: {
+        Args: { p_link_id: string }
+        Returns: undefined
+      }
+      time_calendar_member_zone: {
+        Args: { p_member_id: string; p_workspace_id: string }
+        Returns: string
+      }
+      time_calendar_merge_event: {
+        Args: {
+          p_calendar: Database["public"]["Tables"]["time_calendar_calendars"]["Row"]
+          p_event: Json
+          p_worker_id: string
+        }
+        Returns: string
       }
       time_calendar_owner_account: {
         Args: { p_account_id: string; p_workspace_id: string }
@@ -7777,9 +8102,41 @@ export type Database = {
         Args: { p_account_id: string; p_workspace_id: string }
         Returns: undefined
       }
+      time_calendar_plan_snapshot: {
+        Args: {
+          p_plan: Database["public"]["Tables"]["time_plans"]["Row"]
+          p_settings: Json
+        }
+        Returns: Json
+      }
+      time_calendar_range: {
+        Args: {
+          p_from: string
+          p_member_id?: string
+          p_to: string
+          p_workspace_id: string
+        }
+        Returns: Json
+      }
+      time_calendar_read_level: {
+        Args: { p_plan: Database["public"]["Tables"]["time_plans"]["Row"] }
+        Returns: string
+      }
+      time_calendar_remove_imports: {
+        Args: {
+          p_calendar_id: string
+          p_keep_imported: boolean
+          p_reason: string
+        }
+        Returns: undefined
+      }
       time_calendar_resume: {
         Args: { p_account_id: string; p_workspace_id: string }
         Returns: undefined
+      }
+      time_calendar_snapshot_group: {
+        Args: { p_group: string; p_snapshot: Json }
+        Returns: Json
       }
       time_calendar_sync_now: {
         Args: { p_account_id: string; p_workspace_id: string }
@@ -7788,6 +8145,147 @@ export type Database = {
       time_calendar_update_account: {
         Args: { p_account_id: string; p_patch: Json; p_workspace_id: string }
         Returns: Json
+      }
+      time_calendar_update_calendar: {
+        Args: { p_calendar_id: string; p_patch: Json; p_workspace_id: string }
+        Returns: undefined
+      }
+      time_calendar_visibility: {
+        Args: { p_google_visibility: string; p_share_mode: string }
+        Returns: string
+      }
+      time_calendar_worker_account: {
+        Args: { p_account_id: string; p_worker_id: string }
+        Returns: {
+          access_mode: string
+          calendar_list_sync_token: string | null
+          connected_at: string
+          consecutive_failures: number
+          granted_scopes: string[]
+          id: string
+          label: string
+          last_attempt_at: string | null
+          last_calendar_list_at: string | null
+          last_success_at: string | null
+          lease_expires_at: string | null
+          member_id: string
+          next_attempt_at: string
+          paused_at: string | null
+          provider: string
+          provider_account_id: string
+          settings: Json
+          status: string
+          status_detail: string | null
+          worker_id: string | null
+          workspace_id: string
+        }
+        SetofOptions: {
+          from: "*"
+          to: "time_calendar_accounts"
+          isOneToOne: true
+          isSetofReturn: false
+        }
+      }
+      time_calendar_worker_calendar_error: {
+        Args: {
+          p_calendar_id: string
+          p_error_code: string
+          p_worker_id: string
+        }
+        Returns: undefined
+      }
+      time_calendar_worker_claim: {
+        Args: { p_limit?: number; p_worker_id: string }
+        Returns: Json
+      }
+      time_calendar_worker_finish: {
+        Args: {
+          p_account_id: string
+          p_error_code?: string
+          p_retry_at?: string
+          p_status?: string
+          p_worker_id: string
+        }
+        Returns: undefined
+      }
+      time_calendar_worker_ingest: {
+        Args: {
+          p_calendar_id: string
+          p_events: Json
+          p_full_sync_time_min: string
+          p_next_page_token: string
+          p_next_sync_token: string
+          p_warning_count?: number
+          p_window_from: string
+          p_window_to: string
+          p_worker_id: string
+        }
+        Returns: Json
+      }
+      time_calendar_worker_reset_cursor: {
+        Args: { p_calendar_id: string; p_worker_id: string }
+        Returns: undefined
+      }
+      time_calendar_worker_series: {
+        Args: { p_calendar_id: string; p_worker_id: string }
+        Returns: Json
+      }
+      time_calendar_worker_update_calendars: {
+        Args: { p_account_id: string; p_calendars: Json; p_worker_id: string }
+        Returns: Json
+      }
+      time_calendar_write_plan: {
+        Args: {
+          p_calendar: Database["public"]["Tables"]["time_calendar_calendars"]["Row"]
+          p_event: Database["public"]["Tables"]["time_calendar_events"]["Row"]
+          p_fields: Json
+          p_plan: Database["public"]["Tables"]["time_plans"]["Row"]
+          p_read_only: boolean
+          p_restore: boolean
+        }
+        Returns: {
+          canceled_at: string | null
+          closed_by_event_id: string | null
+          completed_at: string | null
+          created_at: string
+          created_by: string | null
+          deleted_at: string | null
+          duration_minutes: number | null
+          estimate_minutes: number | null
+          hidden_by_series: boolean
+          id: string
+          is_exception: boolean
+          is_read_only: boolean
+          kind: string
+          location: string | null
+          member_id: string
+          notes: string | null
+          occurrence_date: string | null
+          plan_date: string
+          priority_override: number | null
+          reminder_schedule_changed_at: string
+          revision: number
+          series_id: string | null
+          sort_order: number
+          source: string
+          span_days: number
+          starts_at: string | null
+          task_id: string | null
+          team_id: string
+          time_mode: string
+          time_zone: string
+          title: string | null
+          updated_at: string
+          updated_by: string | null
+          visibility: string
+          workspace_id: string
+        }
+        SetofOptions: {
+          from: "*"
+          to: "time_plans"
+          isOneToOne: true
+          isSetofReturn: false
+        }
       }
       time_can_edit_project: {
         Args: { p_project_id: string }

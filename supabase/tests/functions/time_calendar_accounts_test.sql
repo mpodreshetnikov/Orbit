@@ -11,7 +11,7 @@ $$;
 INSERT INTO auth.users(id,email,aud,role)
 SELECT pg_temp.cal('user-' || label),'cal-' || label || '@example.test','authenticated','authenticated' FROM unnest(ARRAY['owner','peer']) label;
 INSERT INTO public.allowed_users(auth_user_id,email)
-SELECT id,email FROM auth.users WHERE id IN (pg_temp.cal('user-owner'),pg_temp.cal('user-peer'));
+SELECT NULL::uuid,email FROM auth.users WHERE id IN (pg_temp.cal('user-owner'),pg_temp.cal('user-peer'));
 INSERT INTO public.time_workspaces(id,slug,name,mode,auto_join_all_teams)
 VALUES (pg_temp.cal('ws'),'calendar-account-test','Calendar','organization',false);
 INSERT INTO public.time_members(id,workspace_id,auth_user_id,email,display_name,handle,role)

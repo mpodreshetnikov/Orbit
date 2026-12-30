@@ -51,7 +51,8 @@ BEGIN
     SELECT * INTO v_plan FROM public.time_plans p WHERE p.id = NEW.plan_id AND p.workspace_id = NEW.workspace_id
       AND p.member_id = NEW.member_id AND p.task_id IS NOT DISTINCT FROM NEW.task_id AND p.deleted_at IS NULL;
     IF NOT FOUND THEN RAISE check_violation USING MESSAGE = 'Work plan must belong to this member and match the task'; END IF;
-    NEW.plan_snapshot := jsonb_build_object('id',v_plan.id,'title',v_plan.title,'team_id',v_plan.team_id,
+    NEW.plan_snapshot := jsonb_build_object('id',v_plan.id,
+      'title',CASE WHEN v_plan.source = 'calendar' THEN 'Calendar meeting' ELSE v_plan.title END,'team_id',v_plan.team_id,
       'start_at',v_plan.starts_at,'duration_minutes',v_plan.duration_minutes,'estimate_minutes',v_plan.estimate_minutes,
       'time_mode',v_plan.time_mode,'date',v_plan.plan_date,'tz',v_plan.time_zone);
   END IF;

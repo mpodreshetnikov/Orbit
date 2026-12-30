@@ -16,6 +16,10 @@ $$;
 CREATE OR REPLACE FUNCTION public.time_notification_plan_visible(p_plan public.time_plans,p_member_id uuid)
 RETURNS boolean LANGUAGE sql STABLE SET search_path = '' AS $$
   SELECT p_plan.deleted_at IS NULL AND NOT coalesce((to_jsonb(p_plan)->>'hidden_by_series')::boolean,false)
+    AND (p_plan.source <> 'calendar' OR (p_plan.member_id = p_member_id AND NOT EXISTS (
+      SELECT FROM public.time_calendar_links l JOIN public.time_calendar_calendars c ON c.id = l.calendar_id
+      WHERE l.plan_id = p_plan.id AND NOT c.remind_for_imported
+    )))
     AND EXISTS (
     SELECT FROM public.time_team_members tm WHERE tm.team_id = p_plan.team_id AND tm.member_id = p_member_id
   ) AND (p_plan.task_id IS NULL OR EXISTS (

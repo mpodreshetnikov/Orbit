@@ -237,6 +237,13 @@ BEGIN
   SELECT * INTO v_before FROM public.time_plans WHERE workspace_id = p_workspace_id AND id = p_plan_id FOR UPDATE;
   IF NOT FOUND THEN RAISE insufficient_privilege USING MESSAGE = 'Forbidden'; END IF;
   PERFORM public.time_require_plan_editor(p_workspace_id,v_before.team_id,v_before.member_id,v_actor);
+  IF v_before.source = 'calendar' AND v_before.member_id <> v_actor THEN
+    RAISE insufficient_privilege USING MESSAGE = 'Forbidden';
+  END IF;
+  IF v_before.is_read_only AND v_type IN ('update','move') AND
+    v_fields ?| ARRAY['title','plan_date','time_mode','start_time','duration_minutes','notes','location'] THEN
+    RAISE check_violation USING MESSAGE = 'Calendar event is read only';
+  END IF;
   IF v_before.revision IS DISTINCT FROM p_expected_revision THEN
     RAISE SQLSTATE 'PT409' USING MESSAGE = 'stale_revision';
   END IF;
@@ -301,6 +308,9 @@ BEGIN
     PERFORM public.time_require_plan_editor(p_workspace_id,v_plan.team_id,v_plan.member_id,v_actor);
     PERFORM public.time_plan_task(p_workspace_id,v_plan.task_id);
     SELECT * INTO v_plan FROM public.time_plans p WHERE p.id = v_item.id FOR UPDATE;
+    IF v_plan.source = 'calendar' AND v_plan.member_id <> v_actor THEN
+      RAISE insufficient_privilege USING MESSAGE = 'Forbidden';
+    END IF;
     IF NOT FOUND THEN RAISE insufficient_privilege USING MESSAGE = 'Forbidden'; END IF;
     PERFORM public.time_require_plan_editor(p_workspace_id,v_plan.team_id,v_plan.member_id,v_actor);
     IF v_plan.revision IS DISTINCT FROM v_item.revision THEN
@@ -416,6 +426,12 @@ BEGIN
       AND v_before->f.key IS DISTINCT FROM f.value;
     IF v_changes = '[]' THEN RETURN NULL; END IF;
   END IF;
+  -- Imported titles and descriptions stay in the plan and the private mirror.
+  IF v_plan.source = 'calendar' THEN
+    v_context := '{}';
+    SELECT coalesce(jsonb_agg(change),'[]') INTO v_changes
+    FROM jsonb_array_elements(v_changes) change WHERE change->>'field' NOT IN ('title','notes','location');
+  END IF;
   -- Keep source-team history behind both the old and current team boundaries.
   IF v_plan.updated_by IS NOT NULL AND public.time_is_human_actor() AND public.time_is_team_member(v_team_id) THEN
     PERFORM public.time_append_activity(v_plan.workspace_id,v_team_id,v_code,v_plan.id,v_changes,v_context,v_plan.revision);
@@ -423,7 +439,7 @@ BEGIN
     INSERT INTO public.time_activity (workspace_id,team_id,event_type,entity_id,changes,context,revision_after,
       actor_kind,via,system_reason,group_kind)
     VALUES (v_plan.workspace_id,v_team_id,v_code,v_plan.id,v_changes,v_context,v_plan.revision,
-      'system','db','plan_lifecycle','system_run');
+      'system',CASE WHEN v_plan.source = 'calendar' THEN 'calendar_sync' ELSE 'db' END,'plan_lifecycle','system_run');
   END IF;
   RETURN NULL;
 END;
