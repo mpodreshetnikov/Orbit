@@ -2,10 +2,9 @@
 
 import React, { useRef, useState, useSyncExternalStore } from "react";
 import { useLocale, useTranslations } from "next-intl";
-import { CheckCircle2, Circle, Plus, Search, X } from "lucide-react";
+import { CheckCircle2, Circle, Plus, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
-import { Input } from "@/components/ui/input";
 import { TimeCatalogError, useTimeCatalog } from "@/hooks/use-time-catalog";
 import {
   useTimeTaskFeatureMutation,
@@ -49,6 +48,11 @@ import {
 } from "./task-views";
 import { TaskLabelChip, TaskLabelManager, TaskLabels } from "./task-labels";
 import { TaskRowMenu } from "./task-row-menu";
+import { TaskFilters } from "./task-filters";
+import { TaskDate } from "./task-date";
+import { TaskGoalDialog, TaskWeekPanel, taskCanJoinGoal, type OpenTaskGoal } from "./task-week";
+import { WeekPlanEditor, type PlanEditorTarget } from "./week-plan-editor";
+import { weekDates } from "./week-plan-model";
 import { TaskParentPicker, TaskRelations, type TaskLinkChoice } from "./task-relations";
 import { TaskTransitionDialog, type TaskTransition } from "./task-transition";
 import { TaskBatchDialog, type TaskBatchIntent } from "./task-batch-dialog";
@@ -81,15 +85,20 @@ export function TimeTasks({
   features,
   batch,
   onOpenTrash,
+  onOpenGoal,
+  planning = false,
 }: {
   data: TimeWorkspace;
   projectContext?: ProjectContext;
   features?: TaskFeatures;
   batch?: ReturnType<typeof useTimeTaskBatch>;
   onOpenTrash?: () => void;
+  onOpenGoal?: OpenTaskGoal;
+  planning?: boolean;
 }) {
   const t = useTranslations("time.task");
   const bt = useTranslations("time.batch");
+  const weekText = useTranslations("time.taskWeek");
   const common = useTranslations("common");
   const locale = useLocale();
   const workspaceId = data.workspace.id;
@@ -119,6 +128,8 @@ export function TimeTasks({
   const [labelFilter, setLabelFilter] = useState("");
   const [lastTeam, setLastTeam] = useState(data.settings.default_team_id ?? "");
   const [selectedId, setSelectedId] = useState<string>();
+  const [planTarget, setPlanTarget] = useState<PlanEditorTarget>();
+  const [goalTasks, setGoalTasks] = useState<TimeTask[]>();
   const [notice, setNotice] = useState<string>();
   const [closedNotice, setClosedNotice] = useState(false);
   const [completionId, setCompletionId] = useState<string>();
@@ -292,6 +303,7 @@ export function TimeTasks({
   const assigneeName = (id: string | null) =>
     id ? (peopleById.get(id)?.display_name ?? t("unavailableMember")) : t("unassigned");
   const today = localDay(new Date(), data.settings.time_zone ?? data.workspace.time_zone);
+  const monday = weekDates(localDay(new Date(), data.workspace.time_zone))[0];
   const recent = Date.now() - sevenDays;
   const error =
     mutation.error instanceof TimeTaskError && mutation.error.code === "PT409"
@@ -328,6 +340,11 @@ export function TimeTasks({
   const openProjectIds = new Set(createProjects.map((project) => project.id));
   const writableTeam = (task: TimeTask) => canWrite && activeTeamIds.has(task.team_id);
   const writableTask = (task: TimeTask) => writableTeam(task) && !task.archived_at;
+  const canSchedule = (task: TimeTask) =>
+    writableTask(task) &&
+    !task.completed_at &&
+    !task.canceled_at &&
+    !isClosedTask(stateById.get(task.state_id));
   const writablePlacement = (task: TimeTask) =>
     writableTask(task) &&
     (!task.project_id || openProjectIds.has(task.project_id)) &&
@@ -788,11 +805,10 @@ export function TimeTasks({
             )}
             {!projectFilter && <span className="break-words">{projectName(task.project_id)}</span>}
             {task.due_date && (
-              <span
+              <TaskDate
+                date={task.due_date}
                 className={cn(!closed && task.due_date < today && "font-medium text-destructive")}
-              >
-                {task.due_date}
-              </span>
+              />
             )}
             {!!task.priority && <span>{t(`priorities.p${task.priority}`)}</span>}
             {task.assignee_member_id && (
@@ -811,6 +827,17 @@ export function TimeTasks({
           task={task}
           busy={busy || offline}
           actions={[
+            planning &&
+              canSchedule(task) && {
+                label: weekText("schedule"),
+                run: () => setPlanTarget({ date: today, taskId: task.id }),
+              },
+            planning &&
+              canSchedule(task) &&
+              taskCanJoinGoal(task) && {
+                label: weekText("attachGoal"),
+                run: () => setGoalTasks([task]),
+              },
             sortable &&
               previous && { label: bt("up"), run: () => void reposition(task, previous, "before") },
             sortable &&
@@ -1022,88 +1049,99 @@ export function TimeTasks({
                 setPhoneSorting(!phoneSorting);
               }}
               edit={() => beginEdit({ targets })}
+              attachGoal={
+                planning
+                  ? () => setGoalTasks(targets.map(({ task_id }) => taskById.get(task_id)!))
+                  : undefined
+              }
             />
           )}
           <TaskSortPreview preview={drag.preview} />
         </>
       )}
-      <div className="space-y-3 rounded-xl border bg-card p-3 sm:p-4">
-        <div className="relative">
-          <Search aria-hidden className="absolute top-3 left-3 size-4 text-muted-foreground" />
-          <Input
-            type="search"
-            value={search}
-            onChange={(event) => setSearch(event.target.value)}
-            aria-label={t("search")}
-            placeholder={t("search")}
-            className="pl-9"
-          />
-        </div>
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-          <TaskSelect
-            label={t("view")}
-            value={view}
-            onChange={(event) => {
-              selection.clear();
-              if (event.target.value === "deleted") {
-                onOpenTrash?.();
-                return;
-              }
-              setView(event.target.value as TaskView);
-            }}
-          >
-            {taskViews
-              .filter((item) => features || item !== "blocked")
-              .map((item) => (
-                <option value={item} key={item}>
-                  {t(`views.${item}`)}
-                </option>
-              ))}
-            {onOpenTrash && <option value="deleted">{bt("deleted")}</option>}
-          </TaskSelect>
-          <TaskSelect
-            label={t("groupBy")}
-            value={group}
-            onChange={(event) => setGroup(event.target.value as TaskGroup)}
-          >
-            {taskGroups.map((item) => (
-              <option value={item} key={item}>
-                {t(`groups.${item}`)}
-              </option>
-            ))}
-          </TaskSelect>
-          {teams.length > 1 && (
+      <TaskFilters
+        search={search}
+        setSearch={setSearch}
+        count={
+          Number(view !== "active") +
+          Number(group !== "state") +
+          Number(sort !== "order") +
+          [
+            teamFilter,
+            projectFilter,
+            directionFilter,
+            stateFilter,
+            assigneeFilter,
+            priorityFilter,
+            labelFilter,
+          ].filter(Boolean).length
+        }
+        primary={
+          <>
             <TaskSelect
-              label={t("teamFilter")}
-              value={teamFilter}
+              label={t("view")}
+              value={view}
               onChange={(event) => {
-                setTeamFilter(event.target.value);
-                setStateFilter("");
+                selection.clear();
+                if (event.target.value === "deleted") {
+                  onOpenTrash?.();
+                  return;
+                }
+                setView(event.target.value as TaskView);
               }}
             >
-              <option value="">{t("allTeams")}</option>
-              {teams.map((team) => (
-                <option value={team.id} key={team.id}>
-                  {team.name}
+              {taskViews
+                .filter((item) => features || item !== "blocked")
+                .map((item) => (
+                  <option value={item} key={item}>
+                    {t(`views.${item}`)}
+                  </option>
+                ))}
+              {onOpenTrash && <option value="deleted">{bt("deleted")}</option>}
+            </TaskSelect>
+            <TaskSelect
+              label={t("groupBy")}
+              value={group}
+              onChange={(event) => setGroup(event.target.value as TaskGroup)}
+            >
+              {taskGroups.map((item) => (
+                <option value={item} key={item}>
+                  {t(`groups.${item}`)}
                 </option>
               ))}
             </TaskSelect>
-          )}
-          <TaskSelect
-            label={t("sort")}
-            value={sort}
-            onChange={(event) => setSort(event.target.value as TaskSort)}
-          >
-            {taskSorts.map((item) => (
-              <option value={item} key={item}>
-                {t(`sorts.${item}`)}
-              </option>
-            ))}
-          </TaskSelect>
-        </div>
-        <details className="text-sm">
-          <summary className="cursor-pointer text-muted-foreground">{t("filters")}</summary>
-          <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-3">
+            {teams.length > 1 && (
+              <TaskSelect
+                label={t("teamFilter")}
+                value={teamFilter}
+                onChange={(event) => {
+                  setTeamFilter(event.target.value);
+                  setStateFilter("");
+                }}
+              >
+                <option value="">{t("allTeams")}</option>
+                {teams.map((team) => (
+                  <option value={team.id} key={team.id}>
+                    {team.name}
+                  </option>
+                ))}
+              </TaskSelect>
+            )}
+            <TaskSelect
+              label={t("sort")}
+              value={sort}
+              onChange={(event) => setSort(event.target.value as TaskSort)}
+            >
+              {taskSorts.map((item) => (
+                <option value={item} key={item}>
+                  {t(`sorts.${item}`)}
+                </option>
+              ))}
+            </TaskSelect>
+          </>
+        }
+        advanced={
+          <>
             <TaskSelect
               label={t("projectFilter")}
               value={projectFilter}
@@ -1194,9 +1232,9 @@ export function TimeTasks({
                   ))}
               </TaskSelect>
             )}
-          </div>
-        </details>
-      </div>
+          </>
+        }
+      />
       {!sections.length && (
         <p className="rounded-xl border p-5 text-sm text-muted-foreground" role="status">
           {reference.isFetching ? common("loading") : t("empty")}
@@ -1366,6 +1404,16 @@ export function TimeTasks({
             }}
             descriptionDrafts={descriptionDrafts.current}
             statusDisabled={!featureReady}
+            blockers={
+              isClosedTask(stateById.get(selected.state_id))
+                ? undefined
+                : blockersByTask
+                    .get(selected.id)
+                    ?.map((blocker) => ({
+                      id: blocker.id,
+                      label: `${shownId(blocker)} · ${blocker.title}`,
+                    }))
+            }
             canWrite={
               canWrite &&
               !detail.isError &&
@@ -1401,6 +1449,26 @@ export function TimeTasks({
                       stateId,
                     )
                 : undefined
+            }
+            planningPanel={
+              planning && (
+                <TaskWeekPanel
+                  data={data}
+                  task={selected}
+                  today={today}
+                  monday={monday}
+                  canEdit={writableTask(selected) && !offline && !busy}
+                  onSchedule={
+                    canSchedule(selected) && !offline && !busy ? setPlanTarget : undefined
+                  }
+                  onAttach={
+                    canSchedule(selected) && taskCanJoinGoal(selected) && !offline && !busy
+                      ? () => setGoalTasks([selected])
+                      : undefined
+                  }
+                  onOpenGoal={onOpenGoal}
+                />
+              )
             }
             taskFeatures={
               featureData && (
@@ -1470,6 +1538,17 @@ export function TimeTasks({
             </SheetContent>
           </Sheet>
         ))}
+      {planTarget && (
+        <WeekPlanEditor data={data} target={planTarget} onClose={() => setPlanTarget(undefined)} />
+      )}
+      {goalTasks && (
+        <TaskGoalDialog
+          data={data}
+          tasks={goalTasks}
+          monday={monday}
+          onClose={() => setGoalTasks(undefined)}
+        />
+      )}
       {transition && (
         <TaskTransitionDialog
           transition={{ ...transition, openCount: familyStatus(transition.task.id).open.length }}
@@ -1489,10 +1568,10 @@ export function TimeTasks({
 }
 
 export function TimeTasksWithFeatures(
-  props: Omit<React.ComponentProps<typeof TimeTasks>, "features" | "batch">,
+  props: Omit<React.ComponentProps<typeof TimeTasks>, "features" | "batch" | "planning">,
 ) {
   const query = useTimeTaskFeatures(props.data.workspace.id);
   const mutation = useTimeTaskFeatureMutation(props.data.workspace.id);
   const batch = useTimeTaskBatch(props.data.workspace.id);
-  return <TimeTasks {...props} features={{ query, mutation }} batch={batch} />;
+  return <TimeTasks {...props} features={{ query, mutation }} batch={batch} planning />;
 }

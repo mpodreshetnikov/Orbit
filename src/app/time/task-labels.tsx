@@ -23,14 +23,17 @@ export function TaskLabelChip({
 }) {
   const t = useTranslations("time.task");
   return (
-    <span className="inline-flex max-w-full items-center gap-1.5 rounded-md border bg-background px-2 py-0.5 text-xs">
+    <span
+      title={scope ? `${label.name} · ${scope}` : label.name}
+      className="inline-flex max-w-full items-center gap-1 rounded-md border bg-background px-1.5 py-0.5 text-xs"
+    >
       <span
         aria-hidden
         className="size-2 shrink-0 rounded-full bg-muted-foreground"
         style={{ backgroundColor: label.color }}
       />
-      <span className="min-w-0 break-words">{label.name}</span>
-      {scope && <span className="min-w-0 break-words text-muted-foreground">· {scope}</span>}
+      <span className="min-w-0 truncate">{label.name}</span>
+      {scope && <span className="min-w-0 max-w-24 truncate text-muted-foreground">· {scope}</span>}
       {remove && (
         <button
           type="button"

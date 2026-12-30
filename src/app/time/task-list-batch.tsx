@@ -95,6 +95,7 @@ export function TaskBatchBar({
   toggleSelecting,
   toggleSorting,
   edit,
+  attachGoal,
 }: {
   count: number;
   busy: boolean;
@@ -104,8 +105,10 @@ export function TaskBatchBar({
   toggleSelecting: () => void;
   toggleSorting: () => void;
   edit: () => void;
+  attachGoal?: () => void;
 }) {
   const t = useTranslations("time.batch");
+  const weekText = useTranslations("time.taskWeek");
   return (
     <div className={cn("flex flex-wrap items-center gap-2", count === 0 && "sm:hidden")}>
       <Button
@@ -139,6 +142,16 @@ export function TaskBatchBar({
           <Button className="min-h-11 sm:min-h-9" disabled={busy} onClick={edit}>
             {t("edit")}
           </Button>
+          {attachGoal && (
+            <Button
+              className="min-h-11 sm:min-h-9"
+              variant="outline"
+              disabled={busy}
+              onClick={attachGoal}
+            >
+              {weekText("attachGoal")}
+            </Button>
+          )}
           <Button
             className="min-h-11 sm:min-h-9"
             variant="ghost"

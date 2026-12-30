@@ -199,6 +199,13 @@ test("Time tasks support editing, subtasks, status, filters, reload, and a 390px
   const dialog = page.getByRole("dialog");
   const search = page.getByRole("searchbox", { name: "Search by title or identifier" });
   const button = (name: string) => page.getByRole("button", { name, exact: true });
+  async function selectMobileView(label: string) {
+    const filters = page.getByRole("button", { name: /^Filters( · \d+)?$/ });
+    await expect(filters).toBeVisible();
+    if ((await filters.getAttribute("aria-expanded")) !== "true") await filters.click();
+    await page.getByRole("combobox", { name: "View", exact: true }).selectOption({ label });
+    if (label !== "Deleted") await filters.click();
+  }
   const taskIds: string[] = [];
   let taskWorkspaceId = "";
   let accessToken = "";
@@ -234,6 +241,11 @@ test("Time tasks support editing, subtasks, status, filters, reload, and a 390px
       .fill("Created by the responsive task flow.");
     await dialog.getByRole("button", { name: "Save", exact: true }).click();
     await expect(dialog.getByRole("heading", { name: editedTitle, exact: true })).toBeVisible();
+    const note = dialog.getByText("Created by the responsive task flow.", { exact: true });
+    await expect(note).toBeVisible();
+    await expect
+      .poll(() => note.evaluate((p) => p.parentElement?.clientHeight ?? 0))
+      .toBeGreaterThan(0);
 
     await dialog.getByRole("button", { name: "New subtask", exact: true }).click();
     await dialog.getByLabel("Task title", { exact: true }).fill(childTitle);
@@ -281,17 +293,13 @@ test("Time tasks support editing, subtasks, status, filters, reload, and a 390px
     ).toHaveText("Todo");
     await page.keyboard.press("Escape");
     await expect(dialog).toBeHidden();
-    await page
-      .getByRole("combobox", { name: "View", exact: true })
-      .selectOption({ label: "All tasks" });
+    await selectMobileView("All tasks");
     await search.fill(childTitle);
     await expect(page.getByText(childTitle, { exact: true })).toBeVisible();
 
     await page.reload();
     await openSection(page, "Tasks");
-    await page
-      .getByRole("combobox", { name: "View", exact: true })
-      .selectOption({ label: "All tasks" });
+    await selectMobileView("All tasks");
     await search.fill(editedTitle);
     await expect(page.getByText(editedTitle, { exact: true })).toBeVisible();
     await search.fill(childTitle);
@@ -305,9 +313,7 @@ test("Time tasks support editing, subtasks, status, filters, reload, and a 390px
       .toBe(0);
 
     await search.fill("");
-    await page
-      .getByRole("combobox", { name: "View", exact: true })
-      .selectOption({ label: "All tasks" });
+    await selectMobileView("All tasks");
     await button("Select tasks").click();
     await page.getByRole("checkbox", { name: `Select ${editedTitle}`, exact: true }).check();
     await page.getByRole("checkbox", { name: `Select ${childTitle}`, exact: true }).check();
@@ -337,9 +343,7 @@ test("Time tasks support editing, subtasks, status, filters, reload, and a 390px
     await expect(dialog.getByRole("heading", { name: "Move to Trash", exact: true })).toBeVisible();
     await dialog.getByRole("button", { name: "Move to Trash", exact: true }).click();
     await expect(dialog).toBeHidden();
-    await page.getByRole("combobox", { name: "View", exact: true }).selectOption({
-      label: "Deleted",
-    });
+    await selectMobileView("Deleted");
     await expect(page.getByRole("heading", { name: "Trash", exact: true })).toBeVisible();
     const deletedParent = page.getByRole("listitem").filter({ hasText: editedTitle });
     await expect(deletedParent).toContainText("1 nested item");
@@ -350,9 +354,7 @@ test("Time tasks support editing, subtasks, status, filters, reload, and a 390px
     await expect(deletedParent).toHaveCount(0);
     await page.getByRole("button", { name: "Back to tasks", exact: true }).click();
     await expect(page.getByRole("heading", { name: "Tasks", exact: true })).toBeVisible();
-    await page.getByRole("combobox", { name: "View", exact: true }).selectOption({
-      label: "All tasks",
-    });
+    await selectMobileView("All tasks");
     await search.fill(editedTitle);
     await expect(page.getByText(editedTitle, { exact: true })).toBeVisible();
     await search.fill(childTitle);

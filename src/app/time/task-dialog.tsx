@@ -8,7 +8,7 @@ import React, {
   type ReactNode,
 } from "react";
 import { useTranslations } from "next-intl";
-import { Copy, Plus } from "lucide-react";
+import { CircleAlert, Copy, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -33,6 +33,7 @@ import type {
   TimeTaskDetail,
   TimeTaskState,
 } from "@/hooks/use-time-tasks";
+import { TaskDate } from "./task-date";
 import { TaskDescription, type TaskDescriptionDraft } from "./task-description";
 import { isClosedTask, localizedState, taskEstimates } from "./task-views";
 import { useTaskCardEditor } from "./use-task-card-editor";
@@ -258,10 +259,12 @@ export function TaskCard({
   placement,
   descriptionDrafts,
   statusDisabled,
+  blockers = [],
   save,
   resetError,
   onStatusChange,
   taskFeatures,
+  planningPanel,
 }: {
   task: TimeTask;
   detail: TimeTaskDetail;
@@ -285,10 +288,12 @@ export function TaskCard({
   placement?: TaskCardPlacement;
   descriptionDrafts?: Map<string, TaskDescriptionDraft>;
   statusDisabled?: boolean;
+  blockers?: { id: string; label: string }[];
   save: SaveAction;
   resetError: () => void;
   onStatusChange?: (stateId: string) => void;
   taskFeatures?: ReactNode;
+  planningPanel?: ReactNode;
 }) {
   const t = useTranslations("time.task");
   const editorText = useTranslations("time.taskEditor");
@@ -425,7 +430,7 @@ export function TaskCard({
     >
       <SheetContent
         side="right"
-        className="grid h-dvh w-full grid-cols-1 content-start gap-4 overflow-y-auto px-4 sm:max-w-xl sm:px-6"
+        className="grid h-dvh w-full auto-rows-max grid-cols-1 content-start gap-4 overflow-y-auto px-4 sm:max-w-xl sm:px-6"
         onEscapeKeyDown={(event) => {
           if (editor && !saving) {
             event.preventDefault();
@@ -489,6 +494,27 @@ export function TaskCard({
             </option>
           ))}
         </TaskSelect>
+        {blockers.length > 0 && (
+          <div className="-mt-1 flex min-w-0 items-start gap-1.5 text-sm text-destructive">
+            <CircleAlert className="mt-0.5 size-4 shrink-0" aria-hidden />
+            <div className="min-w-0">
+              <p className="font-medium">{t("relation.blockedBy")}</p>
+              <ul className="grid gap-1">
+                {blockers.map((blocker) => (
+                  <li key={blocker.id}>
+                    <button
+                      type="button"
+                      className="break-words text-left underline underline-offset-2"
+                      onClick={() => selectTask(blocker.id)}
+                    >
+                      {blocker.label}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          </div>
+        )}
         {stale && (
           <div role="alert" className="space-y-2 rounded-md border p-3 text-sm">
             <p>{t("stale")}</p>
@@ -719,10 +745,11 @@ export function TaskCard({
         ) : (
           <>
             {detail.description && <TaskDescription value={detail.description} />}
+            {planningPanel}
             <dl className="grid grid-cols-2 gap-3 rounded-lg bg-muted/40 p-3 text-sm">
               <div>
                 <dt className="text-muted-foreground">{t("dueDate")}</dt>
-                <dd>{detail.due_date ?? t("none")}</dd>
+                <dd>{detail.due_date ? <TaskDate date={detail.due_date} /> : t("none")}</dd>
               </div>
               <div>
                 <dt className="text-muted-foreground">{t("priority")}</dt>

@@ -417,7 +417,7 @@ describe("Time task regressions", () => {
     expect(screen.queryByText(task.title, { exact: true })).not.toBeInTheDocument();
     await user.selectOptions(screen.getByLabelText("Filter by team"), "");
 
-    await user.click(screen.getByText("More filters"));
+    await user.click(screen.getByRole("button", { name: /More filters/ }));
     await user.selectOptions(screen.getByLabelText("Filter by project"), "project-1");
     await user.selectOptions(screen.getByLabelText("Filter by direction"), "direction-1");
     await user.selectOptions(screen.getByLabelText("Filter by status"), todo.id);
@@ -623,7 +623,7 @@ it("starts a phone reorder only after holding the grip", async () => {
     task,
     { ...task, id: "task-2", title: "Buy seedlings", revision: 7, number: 2, sort_order: 2 },
   ]);
-  await user.click(screen.getByRole("button", { name: "Sorting" }));
+  await user.click(screen.getByRole("button", { name: "Reorder tasks" }));
   const grip = screen.getByRole("button", { name: "Drag to move Buy seedlings" });
   const target = screen.getByText("Plan garden").closest("li")!;
   vi.spyOn(target, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 100, 400, 40));
