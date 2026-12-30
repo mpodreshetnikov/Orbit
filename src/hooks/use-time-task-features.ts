@@ -3,7 +3,13 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createClient } from "@/lib/supabase";
 import { authorization, useTimeUserId } from "@/hooks/use-time-workspace";
-import { catalogKey, tasksKey, timeWorkspaceQueries } from "@/hooks/time-query-keys";
+import {
+  catalogKey,
+  goalsKey,
+  plansKey,
+  tasksKey,
+  timeWorkspaceQueries,
+} from "@/hooks/time-query-keys";
 import { TimeTaskError } from "@/hooks/use-time-tasks";
 
 export type TaskRelationType = "blocks" | "related" | "duplicate";
@@ -174,7 +180,7 @@ export function useTimeTaskFeatureMutation(workspaceId: string) {
     onSettled: async (_data, error) => {
       if (!error) {
         await cache.invalidateQueries(
-          timeWorkspaceQueries(userId, workspaceId, tasksKey, catalogKey),
+          timeWorkspaceQueries(userId, workspaceId, tasksKey, catalogKey, goalsKey, plansKey),
         );
       } else if (
         error instanceof TimeTaskError &&

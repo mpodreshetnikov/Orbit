@@ -1,7 +1,14 @@
 "use client";
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { catalogKey, tasksKey, timeWorkspaceQueries } from "@/hooks/time-query-keys";
+import {
+  catalogKey,
+  goalsKey,
+  plansKey,
+  tasksKey,
+  timeWorkspaceQueries,
+  trashKey,
+} from "@/hooks/time-query-keys";
 import { TimeTaskError } from "@/hooks/use-time-tasks";
 import { authorization, useTimeUserId } from "@/hooks/use-time-workspace";
 import { createClient } from "@/lib/supabase";
@@ -106,7 +113,15 @@ export function useTimeTaskBatch(workspaceId: string) {
     },
     onSettled: async () => {
       await cache.invalidateQueries(
-        timeWorkspaceQueries(userId, workspaceId, tasksKey, catalogKey, "time-trash"),
+        timeWorkspaceQueries(
+          userId,
+          workspaceId,
+          tasksKey,
+          catalogKey,
+          goalsKey,
+          plansKey,
+          trashKey,
+        ),
       );
     },
   });

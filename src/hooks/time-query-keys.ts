@@ -2,6 +2,9 @@ import type { QueryKey } from "@tanstack/react-query";
 
 export const catalogKey = "time-catalog";
 export const tasksKey = "time-tasks";
+export const goalsKey = "time-goals";
+export const plansKey = "time-plans";
+export const trashKey = "time-trash";
 
 export function timeWorkspaceQueries(
   userId: string | null | undefined,

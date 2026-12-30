@@ -3,8 +3,14 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createClient } from "@/lib/supabase";
 import { authorization, useTimeUserId } from "@/hooks/use-time-workspace";
-import { catalogKey, tasksKey, timeWorkspaceQueries } from "@/hooks/time-query-keys";
-import { trashKey } from "@/hooks/use-time-trash";
+import {
+  catalogKey,
+  goalsKey,
+  plansKey,
+  tasksKey,
+  timeWorkspaceQueries,
+  trashKey,
+} from "@/hooks/time-query-keys";
 
 const pageSize = 500;
 type Client = ReturnType<typeof createClient>;
@@ -81,7 +87,9 @@ async function fetchCatalog(workspaceId: string, userId: string, signal: AbortSi
       (start, end) =>
         db
           .from("time_weekly_goals")
-          .select("id,project_id,title,week_start,completed_at,sort_order,deleted_at,revision")
+          .select(
+            "id,project_id,title,week_start,completed_at,period_closed_at,sort_order,deleted_at,revision",
+          )
           .eq("workspace_id", workspaceId)
           .order("sort_order")
           .order("id")
@@ -213,7 +221,15 @@ export function useTimeCatalogMutation(workspaceId: string) {
     onSettled: async (_data, error) => {
       if (!error) {
         await cache.invalidateQueries(
-          timeWorkspaceQueries(userId, workspaceId, catalogKey, tasksKey, trashKey),
+          timeWorkspaceQueries(
+            userId,
+            workspaceId,
+            catalogKey,
+            tasksKey,
+            trashKey,
+            goalsKey,
+            plansKey,
+          ),
         );
       } else if (error instanceof TimeCatalogError && error.code === "PT409") {
         await cache.invalidateQueries(timeWorkspaceQueries(userId, workspaceId, catalogKey));

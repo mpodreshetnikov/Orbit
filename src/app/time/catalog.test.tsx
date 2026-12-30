@@ -71,6 +71,7 @@ const goal: CatalogGoal = {
   title: "Finish list",
   week_start: weekStart,
   completed_at: null,
+  period_closed_at: null,
   sort_order: 0,
   deleted_at: null,
   revision: 1,

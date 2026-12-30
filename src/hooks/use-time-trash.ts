@@ -3,10 +3,17 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createClient } from "@/lib/supabase";
 import { authorization, useTimeUserId } from "@/hooks/use-time-workspace";
-import { catalogKey, tasksKey, timeWorkspaceQueries } from "@/hooks/time-query-keys";
+import {
+  catalogKey,
+  goalsKey,
+  plansKey,
+  tasksKey,
+  timeWorkspaceQueries,
+  trashKey,
+} from "@/hooks/time-query-keys";
 import type { Database } from "@/types/database";
 
-export const trashKey = "time-trash";
+export { trashKey } from "./time-query-keys";
 const pageSize = 500;
 
 type ListedRow = Database["public"]["Functions"]["time_list_trash"]["Returns"][number];
@@ -139,7 +146,15 @@ export function useTimeTrashMutation(workspaceId: string) {
     onSettled: async (_result, error) => {
       if (!error || (error instanceof TimeTrashError && error.code === "PT409")) {
         await cache.invalidateQueries(
-          timeWorkspaceQueries(userId, workspaceId, trashKey, catalogKey, tasksKey),
+          timeWorkspaceQueries(
+            userId,
+            workspaceId,
+            trashKey,
+            catalogKey,
+            tasksKey,
+            goalsKey,
+            plansKey,
+          ),
         );
       }
     },

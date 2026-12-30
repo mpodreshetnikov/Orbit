@@ -2,7 +2,7 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createClient } from "@/lib/supabase";
-import { tasksKey, timeWorkspaceQueries } from "@/hooks/time-query-keys";
+import { goalsKey, plansKey, tasksKey, timeWorkspaceQueries } from "@/hooks/time-query-keys";
 import { authorization, useTimeUserId } from "@/hooks/use-time-workspace";
 import type { Database } from "@/types/database";
 
@@ -187,7 +187,9 @@ export function useTimeProcess(scope: TimeProcessScope, editable: boolean) {
         return;
       }
       await Promise.all([
-        cache.invalidateQueries(timeWorkspaceQueries(userId, workspaceId, processKey, tasksKey)),
+        cache.invalidateQueries(
+          timeWorkspaceQueries(userId, workspaceId, processKey, tasksKey, goalsKey, plansKey),
+        ),
         cache.invalidateQueries({ queryKey: ["time-workspace", userId], exact: true }),
       ]);
     },
