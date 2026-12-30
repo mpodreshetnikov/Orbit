@@ -10,7 +10,17 @@ export { plansKey } from "./time-query-keys";
 export type PlanMode = "timed" | "date_only" | "all_day";
 export type PlannerSort = "manual" | "project" | "priority" | "time";
 export type PlannerAgenda = "week_grid" | "by_day";
-export type TimePlan = Database["public"]["Tables"]["time_plans"]["Row"];
+export type CalendarLink = {
+  link_id: string;
+  calendar_id: string;
+  state: string;
+  can_write: boolean;
+  visible_in_view: boolean;
+};
+export type TimePlan = Database["public"]["Tables"]["time_plans"]["Row"] & {
+  calendar?: CalendarLink;
+  calendarMasked?: boolean;
+};
 export type PlannerPreferences = {
   goal_minutes: number;
   work_weekdays: number[];
@@ -51,6 +61,7 @@ type NewPlan = PlanFields & { member_id?: string } & (
 
 type PlanChange =
   | ({ type: "update" } & PlanFields)
+  | { type: "update"; priority_override: number | null }
   | { type: "move"; plan_date: string; start_time?: string }
   | { type: "complete" | "cancel" | "reopen" | "trash" | "restore" };
 
@@ -75,6 +86,25 @@ type PlanRange = {
   openOnly?: boolean;
 };
 
+export function normalizeCalendarPlans(payload: Json): TimePlan[] {
+  if (!Array.isArray(payload)) throw new TimePlanError();
+  return (payload as TimePlan[]).flatMap((plan) => {
+    // Both shared Google projections omit source. A Busy projection also
+    // omits the revision and has a viewer-specific, non-actionable ID.
+    if (!plan.source) {
+      return [{ ...plan, source: "calendar", is_read_only: true, calendarMasked: !plan.revision }];
+    }
+    if (plan.source === "calendar" && plan.calendar?.visible_in_view === false) return [];
+    return [plan];
+  });
+}
+
+function addDays(date: string, days: number) {
+  const instant = new Date(`${date}T00:00:00Z`);
+  instant.setUTCDate(instant.getUTCDate() + days);
+  return instant.toISOString().slice(0, 10);
+}
+
 export function useTimePlans(workspaceId: string, range: PlanRange) {
   const userId = useTimeUserId();
   return useQuery({
@@ -85,6 +115,33 @@ export function useTimePlans(workspaceId: string, range: PlanRange) {
     queryFn: async ({ signal }) => {
       const db = createClient();
       const auth = await authorization(db, userId);
+      if (range.from && range.to && !range.trash && !range.taskId) {
+        const plans = new Map<string, TimePlan>();
+        for (let from = range.from; from <= range.to; ) {
+          signal.throwIfAborted();
+          const to: string =
+            Date.parse(range.to) - Date.parse(from) > 366 * 86_400_000
+              ? addDays(from, 366)
+              : range.to;
+          const { data, error } = await db
+            .rpc("time_calendar_range", {
+              p_workspace_id: workspaceId,
+              p_from: from,
+              p_to: to,
+              p_member_id: range.memberId,
+            })
+            .abortSignal(signal)
+            .setHeader("Authorization", auth);
+          if (error || !data) throw new TimePlanError(error?.code);
+          for (const plan of normalizeCalendarPlans(data)) {
+            if (!range.openOnly || (!plan.completed_at && !plan.canceled_at))
+              plans.set(plan.id, plan);
+          }
+          if (to === range.to) break;
+          from = addDays(to, 1);
+        }
+        return [...plans.values()];
+      }
       const all: TimePlan[] = [];
       const pageSize = 500;
       for (let offset = 0; ; offset += pageSize) {

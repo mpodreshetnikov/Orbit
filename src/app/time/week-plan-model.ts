@@ -14,6 +14,17 @@ export function planWeekday(date: string) {
   return new Date(`${date}T00:00:00Z`).getUTCDay() || 7;
 }
 
+export function planAppearsOn(plan: TimePlan, date: string) {
+  if (date === plan.plan_date) return true;
+  return (
+    plan.source === "calendar" &&
+    plan.time_mode === "all_day" &&
+    plan.span_days > 1 &&
+    date > plan.plan_date &&
+    date < shiftPlanDate(plan.plan_date, plan.span_days)
+  );
+}
+
 export function weekDates(date: string) {
   const monday = shiftPlanDate(date, 1 - planWeekday(date));
   return Array.from({ length: 7 }, (_, index) => shiftPlanDate(monday, index));
@@ -112,6 +123,7 @@ export function makePlanSlots(
   data: TimeWorkspace,
   tasks?: TimeTasksData,
   catalog?: TimeCatalogData,
+  busyTitle = "Busy",
 ): PlanSlot[] {
   const tasksById = new Map(tasks?.tasks.map((task) => [task.id, task]));
   const projects = new Map(catalog?.projects.map((project) => [project.id, project]));
@@ -128,13 +140,17 @@ export function makePlanSlots(
     return {
       plan,
       task,
-      title: plan.title || task?.title,
+      title: plan.calendarMasked ? busyTitle : plan.title || task?.title,
       teamName: team?.name,
       projectName: project?.name,
       identifier: task && taskIdentifier(task, team?.key),
       color: project?.color_index ?? team?.color_index,
       editable:
-        !plan.is_read_only && (plan.member_id === data.me.id || adminTeams.has(plan.team_id)),
+        !plan.is_read_only &&
+        !plan.calendarMasked &&
+        !(plan.source === "calendar" && plan.calendar?.can_write === false) &&
+        (plan.member_id === data.me.id ||
+          (plan.source !== "calendar" && adminTeams.has(plan.team_id))),
     };
   });
 }

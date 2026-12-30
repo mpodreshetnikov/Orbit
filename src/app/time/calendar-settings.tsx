@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, type ReactNode } from "react";
+import React, { useEffect, useRef, useState, type ReactNode } from "react";
 import { useFormatter, useTranslations } from "next-intl";
 import { CalendarDays, ChevronDown, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -96,11 +96,13 @@ function Check({
 export function CalendarSettingsDialog({
   data,
   enabled,
+  checking,
   feedback,
   onClose,
 }: {
   data: TimeWorkspace;
   enabled: boolean;
+  checking?: boolean;
   feedback?: CalendarFeedback;
   onClose: () => void;
 }) {
@@ -115,12 +117,16 @@ export function CalendarSettingsDialog({
   const [keep, setKeep] = useState(false);
   const [queued, setQueued] = useState(false);
   const [connecting, setConnecting] = useState(false);
+  const confirmation = useRef<HTMLElement>(null);
   const busy = mutation.isPending || connect.isPending;
   const teams = data.teams.filter(
     (team) =>
       !team.archived_at &&
       data.links.some((link) => link.team_id === team.id && link.member_id === data.me.id),
   );
+  useEffect(() => {
+    confirmation.current?.focus();
+  }, [confirm]);
 
   function run(action: CalendarAction) {
     setQueued(false);
@@ -160,7 +166,11 @@ export function CalendarSettingsDialog({
             {t(`feedback.${feedback}`)}
           </p>
         )}
-        {!enabled ? (
+        {checking ? (
+          <p role="status" className="text-sm text-muted-foreground">
+            {common("loading")}
+          </p>
+        ) : !enabled ? (
           <p className="rounded-lg border p-3 text-sm text-muted-foreground">{t("unavailable")}</p>
         ) : settings.isPending ? (
           <p role="status" className="text-sm text-muted-foreground">
@@ -233,6 +243,8 @@ export function CalendarSettingsDialog({
                 ))}
               {confirm && (
                 <section
+                  tabIndex={-1}
+                  ref={confirmation}
                   aria-label={t("confirmation")}
                   className="grid gap-2 rounded-xl border border-amber-500/60 bg-amber-50 p-3 dark:bg-amber-950/30"
                 >
@@ -467,12 +479,14 @@ function CalendarAccountPanel({
                   ...writable.map((calendar) => [calendar.id, calendar.summary] as const),
                 ]}
                 onChange={(calendarId) => {
-                  if (calendarId || destination)
+                  if (calendarId)
                     run({
                       type: "calendar",
-                      id: calendarId || destination!.id,
-                      patch: { is_destination: Boolean(calendarId) },
+                      id: calendarId,
+                      patch: { is_destination: true },
                     });
+                  else if (destination)
+                    run({ type: "calendar", id: destination.id, patch: { is_destination: false } });
                 }}
               />
               <Select

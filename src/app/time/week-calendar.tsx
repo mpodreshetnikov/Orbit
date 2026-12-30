@@ -5,8 +5,15 @@ import { useLocale, useTranslations } from "next-intl";
 import { ArrowRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { CalendarSlotBadge } from "./calendar-slot";
 import { PlanDayList, PlanDayLoad, PlanSlotClock } from "./week-plan-day";
-import { planTotals, planWeekday, type PlanSlot } from "./week-plan-model";
+import {
+  planAppearsOn,
+  planTotals,
+  planWeekday,
+  shiftPlanDate,
+  type PlanSlot,
+} from "./week-plan-model";
 
 type DayControls = Omit<React.ComponentProps<typeof PlanDayList>, "slots">;
 type CalendarDatesProps = {
@@ -37,12 +44,21 @@ function compactMinutes(minutes: number) {
   return hours > 99 ? String(hours) : `${hours}:${String(minutes % 60).padStart(2, "0")}`;
 }
 
-function slotsByDay(slots: PlanSlot[]) {
+function slotsByDay(slots: PlanSlot[], from: string, to: string) {
   const days = new Map<string, PlanSlot[]>();
-  for (const slot of slots) {
-    const bucket = days.get(slot.plan.plan_date) ?? [];
+  function add(date: string, slot: PlanSlot) {
+    const bucket = days.get(date) ?? [];
     bucket.push(slot);
-    days.set(slot.plan.plan_date, bucket);
+    days.set(date, bucket);
+  }
+  for (const slot of slots) {
+    const date = slot.plan.plan_date;
+    if (date >= from && date <= to) add(date, slot);
+    let next = date < from ? from : shiftPlanDate(date, 1);
+    while (next <= to && planAppearsOn(slot.plan, next)) {
+      add(next, slot);
+      next = shiftPlanDate(next, 1);
+    }
   }
   return days;
 }
@@ -68,7 +84,7 @@ export function CalendarMonth({
   const locale = useLocale();
   const dateLabel = new Intl.DateTimeFormat(locale, { dateStyle: "full", timeZone: "UTC" });
   const weekdayLabel = new Intl.DateTimeFormat(locale, { weekday: "short", timeZone: "UTC" });
-  const byDay = slotsByDay(slots);
+  const byDay = slotsByDay(slots, dates[0], dates[dates.length - 1]);
   const details = byDay.get(selected) ?? [];
   const visit = narrow ? select : openDay;
   const visible = hideWeekends ? dates.filter((date) => planWeekday(date) < 6) : dates;
@@ -168,15 +184,19 @@ export function CalendarMonth({
                 <div className="hidden min-w-0 space-y-0.5 sm:block">
                   {entries.slice(0, 3).map((slot) => {
                     const label = slot.title ?? t("taskSlot");
-                    return slot.editable && controls.onOpen ? (
+                    return (slot.editable || slot.plan.calendar) && controls.onOpen ? (
                       <button
                         type="button"
                         key={slot.plan.id}
                         title={label}
                         aria-label={label}
-                        draggable={Boolean(controls.onDragStart) && !controls.pending}
+                        draggable={
+                          slot.editable && Boolean(controls.onDragStart) && !controls.pending
+                        }
                         onDragStart={(event) => controls.onDragStart?.(event, slot)}
-                        onClick={() => controls.onOpen?.({ date, plan: slot.plan })}
+                        onClick={() =>
+                          controls.onOpen?.({ date: slot.plan.plan_date, plan: slot.plan })
+                        }
                         className={cn(
                           "block w-full truncate rounded bg-muted px-1 py-0.5 text-start text-xs hover:bg-accent",
                           slot.plan.canceled_at && "line-through",
@@ -188,10 +208,12 @@ export function CalendarMonth({
                           </span>
                         )}
                         {label}
+                        <CalendarSlotBadge plan={slot.plan} compact />
                       </button>
                     ) : (
                       <p className="truncate px-1 py-0.5 text-xs" key={slot.plan.id} title={label}>
                         {label}
+                        <CalendarSlotBadge plan={slot.plan} compact />
                       </p>
                     );
                   })}
@@ -244,7 +266,8 @@ export function CalendarAgenda({
   select,
   onDrop,
   controls,
-}: CalendarDatesProps) {
+  visibleRange,
+}: CalendarDatesProps & { visibleRange?: { from: string; to: string } }) {
   const t = useTranslations("time.planner");
   const locale = useLocale();
   const weekdays = new Intl.DateTimeFormat(locale, { weekday: "short", timeZone: "UTC" });
@@ -254,7 +277,12 @@ export function CalendarAgenda({
     month: "long",
     timeZone: "UTC",
   });
-  const byDay = slotsByDay(slots);
+  const byDay = slotsByDay(
+    slots,
+    visibleRange?.from ?? [dates[0], ...slots.map(({ plan }) => plan.plan_date)].sort()[0],
+    visibleRange?.to ??
+      [dates[dates.length - 1], ...slots.map(({ plan }) => plan.plan_date)].sort().at(-1)!,
+  );
   return (
     <div className="min-w-0 rounded-xl border bg-card">
       <div className="grid grid-cols-7 border-b p-1.5 sm:p-2" role="group" aria-label={t("days")}>

@@ -68,7 +68,7 @@ BEGIN
   IF p_reason <> 'purged' AND v_link.plan_id IS NOT NULL AND v_link.origin = 'google' THEN
     UPDATE public.time_plans SET is_read_only = false,updated_by = NULL WHERE id = v_link.plan_id AND is_read_only;
   END IF;
-  UPDATE public.time_calendar_links SET plan_id = NULL,state = 'detached',baseline = '{}',conflict = NULL,
+  UPDATE public.time_calendar_links SET plan_id = NULL,state = 'detached',baseline = '{}',conflict = NULL,error_code = NULL,
     detached_at = clock_timestamp(),detached_reason = p_reason WHERE id = p_link_id AND state <> 'detached';
   DELETE FROM public.time_calendar_outbox WHERE link_id = p_link_id AND status IN ('pending','failed','dead');
 END;
@@ -368,7 +368,7 @@ RETURNS jsonb LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $$
     SELECT l.id,l.plan_id,l.calendar_id,l.state,l.error_code,l.conflict,p.title,NULL::bigint AS held_count
     FROM public.time_calendar_links l LEFT JOIN public.time_plans p ON p.id = l.plan_id
     JOIN owner o ON o.member_id = l.member_id
-    WHERE l.workspace_id = p_workspace_id AND (l.state IN ('conflict','remote_deleted','error') OR l.error_code IS NOT NULL)
+    WHERE l.workspace_id = p_workspace_id AND l.state IN ('conflict','remote_deleted','error')
     UNION ALL
     SELECT c.id,NULL,c.id,'held','mass_delete_held',NULL,c.summary,count(*)
     FROM public.time_calendar_pending_deletions d JOIN public.time_calendar_calendars c ON c.id = d.calendar_id

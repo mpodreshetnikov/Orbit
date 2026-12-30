@@ -5,9 +5,10 @@ import { useLocale, useTranslations } from "next-intl";
 import { ArrowDownRight, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { CalendarSlotBadge } from "./calendar-slot";
 import { PlanDayLoad, PlanSlotClock, PlanSlotMenu } from "./week-plan-day";
 import type { PlanEditorTarget } from "./week-plan-editor";
-import { packTimedSlots, type PlanSlot } from "./week-plan-model";
+import { packTimedSlots, planAppearsOn, type PlanSlot } from "./week-plan-model";
 
 type GridProps = {
   days: string[];
@@ -70,7 +71,7 @@ export function PlanWeekGrid({
     timeZone: "UTC",
   });
   const columns = days.map((date) => {
-    const daySlots = slots.filter(({ plan }) => plan.plan_date === date);
+    const daySlots = slots.filter(({ plan }) => planAppearsOn(plan, date));
     return { date, daySlots, layout: packTimedSlots(daySlots.map(({ plan }) => plan)) };
   });
   const firstHour = Math.min(
@@ -107,24 +108,30 @@ export function PlanWeekGrid({
       <div className="flex min-w-0 items-start justify-between gap-0.5">
         <div className="min-w-0 self-center">
           {timed && (
-            <span className="block truncate text-[10px] tabular-nums">
-              <PlanSlotClock plan={plan} />
-            </span>
+            <div className="flex min-w-0 items-center gap-1 text-[10px] tabular-nums">
+              <CalendarSlotBadge plan={plan} compact />
+              <span className="truncate">
+                <PlanSlotClock plan={plan} />
+              </span>
+            </div>
           )}
-          {slot.editable ? (
-            <button
-              title={title}
-              aria-label={[title, status].filter(Boolean).join(" · ")}
-              className="block w-full truncate text-left font-semibold hover:underline"
-              onClick={() => onOpen({ date: plan.plan_date, plan })}
-            >
-              {title}
-            </button>
-          ) : (
-            <p title={title} className="truncate font-semibold">
-              {title}
-            </p>
-          )}
+          <div className="flex min-w-0 items-center gap-1">
+            {!timed && <CalendarSlotBadge plan={plan} compact />}
+            {slot.editable || plan.calendar ? (
+              <button
+                title={title}
+                aria-label={[title, status].filter(Boolean).join(" · ")}
+                className="min-w-0 flex-1 truncate text-left font-semibold hover:underline"
+                onClick={() => onOpen({ date: plan.plan_date, plan })}
+              >
+                {title}
+              </button>
+            ) : (
+              <p title={title} className="truncate font-semibold">
+                {title}
+              </p>
+            )}
+          </div>
           {oneDay && plan.location && (
             <p className="truncate text-xs text-muted-foreground">{plan.location}</p>
           )}
