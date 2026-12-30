@@ -135,6 +135,8 @@ It prints one line per thing still missing, or `OK deploy/.env is complete`.
 
 ### Google Calendar and Time notifications (optional)
 
+To activate your first Time workspace, follow the [Time rollout runbook](./TIME_ROLLOUT.md).
+
 The internal planner works with `TIME_CALENDAR_ENABLED=0`. To connect a Google account,
 enable the Google Calendar API and create a separate **Web application** OAuth client.
 Keep the existing sign-in client and its redirect URI unchanged.
