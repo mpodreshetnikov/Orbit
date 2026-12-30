@@ -11,6 +11,7 @@ import { packTimedSlots, type PlanSlot } from "./week-plan-model";
 
 type GridProps = {
   days: string[];
+  selected: string;
   today: string;
   slots: PlanSlot[];
   goal?: number;
@@ -35,6 +36,7 @@ const gridColors = [
 
 export function PlanWeekGrid({
   days,
+  selected,
   today,
   slots,
   goal,
@@ -49,6 +51,7 @@ export function PlanWeekGrid({
   const t = useTranslations("time.planner");
   const locale = useLocale();
   const scroller = useRef<HTMLDivElement>(null);
+  const activeColumn = useRef<HTMLDivElement>(null);
   const oneDay = days.length === 1;
   const weekdaysOnly = days.length === 5;
   const minWidth = weekdaysOnly ? "min-w-[42rem]" : "min-w-[57rem]";
@@ -79,6 +82,22 @@ export function PlanWeekGrid({
     const hour = scroller.current?.querySelector<HTMLElement>(`[data-hour="${firstHour}"]`);
     if (scroller.current && hour) scroller.current.scrollTop = hour.offsetTop;
   }, [week, firstHour]);
+
+  useEffect(() => {
+    const grid = scroller.current;
+    if (!grid || oneDay) return;
+    const showSelected = () => {
+      const column = activeColumn.current;
+      if (!column || grid.clientWidth >= grid.scrollWidth) return;
+      const gutter = column.parentElement?.firstElementChild?.clientWidth ?? 0;
+      grid.scrollLeft = column.offsetLeft - (grid.clientWidth + gutter - column.clientWidth) / 2;
+    };
+    showSelected();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(showSelected);
+    observer.observe(grid);
+    return () => observer.disconnect();
+  }, [week, selected, oneDay, weekdaysOnly]);
 
   function slotContents(slot: PlanSlot, timed: boolean) {
     const { plan } = slot;
@@ -141,19 +160,23 @@ export function PlanWeekGrid({
 
   return (
     <div
-      className="min-w-0 overflow-x-auto rounded-xl border bg-card"
+      ref={scroller}
+      className="relative isolate max-h-[42rem] min-w-0 overflow-auto rounded-xl border bg-card [scrollbar-width:thin]"
       role="region"
       tabIndex={0}
       aria-label={t(oneDay ? "dayGrid" : "weekGrid")}
     >
-      <div className={cn(gridColumns, "border-b")}>
-        <div className="self-end p-2 text-right text-xs text-muted-foreground">{t("hours")}</div>
+      <div className={cn(gridColumns, "sticky top-0 z-20 border-b bg-card")}>
+        <div className="sticky left-0 z-10 flex items-end justify-end bg-card p-2 text-xs text-muted-foreground">
+          {t("hours")}
+        </div>
         {columns.map(({ date, daySlots }) => (
           <div
             key={date}
+            ref={date === selected ? activeColumn : undefined}
             {...dropZone(date)}
             className={cn(
-              "min-w-0 border-l p-2",
+              "max-h-56 min-w-0 overflow-y-auto border-l p-2",
               date === today && "bg-teal-50/60 dark:bg-teal-950/30",
             )}
           >
@@ -196,15 +219,9 @@ export function PlanWeekGrid({
           </div>
         ))}
       </div>
-      <div
-        ref={scroller}
-        className={cn(
-          "relative max-h-[34rem] overflow-y-auto [scrollbar-width:thin]",
-          !oneDay && minWidth,
-        )}
-      >
+      <div className={cn("relative", !oneDay && minWidth)}>
         <div className={gridColumns}>
-          <div>
+          <div className="sticky left-0 z-10 bg-card">
             {hours.map((hour, index) => (
               <div
                 data-hour={index}

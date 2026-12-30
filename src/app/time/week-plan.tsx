@@ -609,6 +609,7 @@ export function WeekPlanner({
           )}
         >
           <PlanWeekGrid
+            selected={selected}
             days={
               hideWeekends && agenda === "week"
                 ? days.filter((date) => planWeekday(date) < 6)
