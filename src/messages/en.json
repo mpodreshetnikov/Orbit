@@ -326,11 +326,7 @@
       "recordPurged": "Time record deleted",
       "emptyTrash": "No deleted time records.",
       "confirmPurge": "Permanently delete this time session and its intervals?",
-      "source": {
-        "manual": "Manual",
-        "timer": "Timer",
-        "from_plan": "From plan"
-      }
+      "source": { "manual": "Manual", "timer": "Timer", "from_plan": "From plan" }
     },
     "goals": {
       "heading": "Weekly goals",
@@ -529,6 +525,110 @@
         "stale": "This task changed. Refresh your selection and try again.",
         "undoStale": "A task changed after the batch. The batch could not be undone.",
         "undoFailed": "The batch could not be undone."
+      }
+    },
+    "reports": {
+      "export": {
+        "heading": "Export",
+        "preparing": "Preparing…",
+        "records": "CSV · Records",
+        "summary": "CSV · Daily summary",
+        "pdf": "Print or save as PDF",
+        "unionTotal": "Total worked time (overlaps counted once)",
+        "failed": "Could not export this report.",
+        "limit": "The report has more than 50,000 records. Choose a shorter period or add filters.",
+        "withoutNoProject": "Exclude time without a project",
+        "excluded": "Excluded: {title}"
+      },
+      "heading": "Reports",
+      "history": "History",
+      "records": "Time records",
+      "recordsHint": "Sessions and intervals matching this report.",
+      "emptyRecords": "No time records for these filters.",
+      "empty": "No time recorded for this period.",
+      "disabled": "Time tracking is hidden. You can show it in your profile.",
+      "loadError": "Could not load time records.",
+      "invalidScope": "Choose an available team or member.",
+      "invalidPeriod": "Choose a start and end date within a 10-year period.",
+      "period": "Period",
+      "scope": "Scope",
+      "group": "Group by",
+      "sort": "Sort by",
+      "from": "From",
+      "to": "Through",
+      "day": "Day",
+      "today": "Today",
+      "previousWeek": "Previous week",
+      "nextWeek": "Next week",
+      "team": "Team",
+      "chooseTeam": "Choose a team",
+      "member": "Member",
+      "allMembers": "All members",
+      "filters": "Filters",
+      "source": "Recorded by",
+      "allSources": "All methods",
+      "direction": "Direction",
+      "allDirections": "All directions",
+      "unplannedOnly": "Only unplanned",
+      "reviewOnly": "Only needs review",
+      "includeNoProject": "Include time without a project",
+      "excludeProjects": "Exclude projects",
+      "share": "Copy report link",
+      "copied": "Report link copied.",
+      "total": "Worked",
+      "activeDays": "Active days",
+      "tasksWithTime": "Tasks with time",
+      "average": "Per active day",
+      "running": "Timer running",
+      "overlap": "Parallel work counted once in the total:",
+      "sumTasks": "Sum across tasks:",
+      "chart": "Worked time by date",
+      "shareOfTotal": "Share",
+      "addTime": "Add time",
+      "needsReview": "Needs review",
+      "previousRecords": "Previous page",
+      "nextRecords": "Next page",
+      "page": "Page {number}",
+      "seconds": "{count} sec",
+      "minutes": "{count} min",
+      "underMinute": "<1 min",
+      "presets": {
+        "this_week": "This week",
+        "last_week": "Last week",
+        "this_month": "This month",
+        "last_month": "Last month",
+        "last_7": "Last 7 days",
+        "last_30": "Last 30 days",
+        "custom": "Custom dates"
+      },
+      "scopes": {
+        "me": "Me",
+        "team": "Team",
+        "workspace": "All teams"
+      },
+      "groups": {
+        "project": "Projects",
+        "direction": "Directions",
+        "task": "Tasks",
+        "team": "Teams",
+        "member": "Members"
+      },
+      "sorts": {
+        "desc": "Most time",
+        "asc": "Least time",
+        "name": "Name"
+      },
+      "sources": {
+        "timer": "Timer",
+        "manual": "Manual",
+        "from_plan": "From plan"
+      },
+      "none": {
+        "project": "No project",
+        "direction": "No direction",
+        "task": "No task",
+        "team": "No team",
+        "member": "Member unavailable"
       }
     },
     "inbox": {

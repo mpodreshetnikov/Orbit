@@ -3,6 +3,7 @@
 import React from "react";
 import { useTranslations } from "next-intl";
 import {
+  BarChart3,
   CalendarDays,
   CalendarRange,
   CircleUserRound,
@@ -31,6 +32,7 @@ const sections = {
   goals: { label: "goals.heading", icon: Target },
   tasks: { label: "task.heading", icon: ListChecks },
   projects: { label: "projects", icon: FolderKanban },
+  reports: { label: "reports.heading", icon: BarChart3 },
   teams: { label: "teams", icon: Layers },
   members: { label: "members", icon: UsersRound },
   trash: { label: "trash.heading", icon: Trash2 },
@@ -38,7 +40,7 @@ const sections = {
 } as const;
 
 export type TimeSection = keyof typeof sections;
-const work: TimeSection[] = ["today", "planner", "goals", "tasks", "projects"];
+const work: TimeSection[] = ["today", "planner", "goals", "tasks", "projects", "reports"];
 const settings: TimeSection[] = ["teams", "members", "trash", "profile"];
 
 export function TimeNavigation({

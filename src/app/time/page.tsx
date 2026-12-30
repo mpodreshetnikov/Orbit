@@ -28,6 +28,7 @@ import { TimeTrash } from "./trash";
 import { TimeInbox } from "./time-inbox";
 import { parseTimeRoute } from "./time-notice-model";
 import { TimeNavigation, type TimeSection } from "./time-navigation";
+import { TimeReports } from "./time-reports";
 import { TimeToday } from "./today";
 import { TrackingTimerHeader, TrackingTimerProvider } from "./tracking-timer";
 import { WeekGoals } from "./week-goals";
@@ -125,6 +126,7 @@ function WorkspaceTabs({ data }: Context) {
     "goals",
     "tasks",
     "projects",
+    ...(data.settings.show_time_tracking ? ["reports" as const] : []),
     "teams",
     "members",
     "trash",
@@ -229,6 +231,9 @@ function WorkspaceTabs({ data }: Context) {
             initialDate={route?.section === "planner" ? route.date : undefined}
             initialPlanId={route?.section === "planner" ? route.id : undefined}
           />
+        </TabsContent>
+        <TabsContent value="reports">
+          <TimeReports data={data} />
         </TabsContent>
         <TabsContent value="trash">
           <TimeTrash

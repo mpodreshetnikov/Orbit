@@ -2,7 +2,7 @@ import type { TimeNotice } from "@/hooks/use-time-notices";
 
 export type TimeRoute =
   | { section: "planner"; id?: string; date?: string }
-  | { section: "today" | "inbox" };
+  | { section: "today" | "inbox" | "reports" };
 const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 
 function isDate(value: unknown): value is string {
@@ -14,7 +14,7 @@ function isDate(value: unknown): value is string {
 export function parseTimeRoute(search: string): TimeRoute | undefined {
   const params = new URLSearchParams(search);
   const section = params.get("section");
-  if (section === "today" || section === "inbox") return { section };
+  if (section === "today" || section === "inbox" || section === "reports") return { section };
   if (section !== "planner") return undefined;
   const date = params.get("date");
   const id = params.get("plan");
