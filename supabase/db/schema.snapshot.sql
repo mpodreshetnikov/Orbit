@@ -543,7 +543,8 @@ CREATE TABLE "public"."time_agent_grants" (
     "created_at" timestamp with time zone DEFAULT "now"() NOT NULL,
     "revoked_at" timestamp with time zone,
     "revoked_by_member_id" "uuid",
-    "revoke_reason" "text"
+    "revoke_reason" "text",
+    "consented_team_id" "uuid"
 );
 
 
@@ -828,6 +829,8 @@ CREATE TABLE "public"."mcp_oauth_authorization_codes" (
     "consumed_at" timestamp with time zone,
     "issued_grant_id" "uuid",
     "created_at" timestamp with time zone DEFAULT "now"() NOT NULL,
+    "time_consent_team_id" "uuid",
+    "time_replayed_at" timestamp with time zone,
     CONSTRAINT "mcp_oauth_authorization_codes_s256_only" CHECK (("code_challenge_method" = 'S256'::"text"))
 );
 
@@ -1700,6 +1703,20 @@ CREATE TABLE "public"."time_draft_apply_contexts" (
     "agent_member_id" "uuid" NOT NULL,
     "confirmer_member_id" "uuid" NOT NULL,
     "group_id" "uuid" NOT NULL
+);
+
+
+--
+-- Name: time_draft_client_requests; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE "public"."time_draft_client_requests" (
+    "draft_id" "uuid" NOT NULL,
+    "workspace_id" "uuid" NOT NULL,
+    "agent_member_id" "uuid" NOT NULL,
+    "consented_team_id" "uuid",
+    "client_token" "text" NOT NULL,
+    CONSTRAINT "time_draft_client_requests_client_token_check" CHECK ((("char_length"("client_token") >= 1) AND ("char_length"("client_token") <= 64)))
 );
 
 
@@ -3137,6 +3154,22 @@ ALTER TABLE ONLY "public"."time_draft_apply_contexts"
 
 
 --
+-- Name: time_draft_client_requests time_draft_client_request_scope; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_draft_client_requests"
+    ADD CONSTRAINT "time_draft_client_request_scope" UNIQUE NULLS NOT DISTINCT ("agent_member_id", "consented_team_id", "client_token");
+
+
+--
+-- Name: time_draft_client_requests time_draft_client_requests_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_draft_client_requests"
+    ADD CONSTRAINT "time_draft_client_requests_pkey" PRIMARY KEY ("draft_id");
+
+
+--
 -- Name: time_draft_op_types time_draft_op_types_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -3166,14 +3199,6 @@ ALTER TABLE ONLY "public"."time_draft_ops"
 
 ALTER TABLE ONLY "public"."time_draft_ops"
     ADD CONSTRAINT "time_draft_ops_pkey" PRIMARY KEY ("id");
-
-
---
--- Name: time_drafts time_drafts_agent_member_id_client_token_key; Type: CONSTRAINT; Schema: public; Owner: -
---
-
-ALTER TABLE ONLY "public"."time_drafts"
-    ADD CONSTRAINT "time_drafts_agent_member_id_client_token_key" UNIQUE ("agent_member_id", "client_token");
 
 
 --
@@ -4859,6 +4884,13 @@ CREATE INDEX "idx_record_observations_record_id" ON "public"."record_observation
 
 
 --
+-- Name: mcp_oauth_grants_rotation; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX "mcp_oauth_grants_rotation" ON "public"."mcp_oauth_grants" USING "btree" ("rotated_from");
+
+
+--
 -- Name: time_activity_group; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -5742,6 +5774,14 @@ ALTER TABLE ONLY "public"."mcp_oauth_authorization_codes"
 
 
 --
+-- Name: mcp_oauth_authorization_codes mcp_oauth_authorization_codes_time_consent_team_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."mcp_oauth_authorization_codes"
+    ADD CONSTRAINT "mcp_oauth_authorization_codes_time_consent_team_id_fkey" FOREIGN KEY ("time_consent_team_id") REFERENCES "public"."time_teams"("id") ON DELETE SET NULL;
+
+
+--
 -- Name: mcp_oauth_grants mcp_oauth_grants_client_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -6422,6 +6462,14 @@ ALTER TABLE ONLY "public"."time_agent_grants"
 
 
 --
+-- Name: time_agent_grants time_agent_grants_workspace_id_consented_team_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_agent_grants"
+    ADD CONSTRAINT "time_agent_grants_workspace_id_consented_team_id_fkey" FOREIGN KEY ("workspace_id", "consented_team_id") REFERENCES "public"."time_teams"("workspace_id", "id");
+
+
+--
 -- Name: time_agent_grants time_agent_grants_workspace_id_registered_by_member_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -6539,6 +6587,30 @@ ALTER TABLE ONLY "public"."time_draft_apply_contexts"
 
 ALTER TABLE ONLY "public"."time_draft_apply_contexts"
     ADD CONSTRAINT "time_draft_apply_contexts_workspace_id_draft_id_fkey" FOREIGN KEY ("workspace_id", "draft_id") REFERENCES "public"."time_drafts"("workspace_id", "id");
+
+
+--
+-- Name: time_draft_client_requests time_draft_client_requests_workspace_id_agent_member_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_draft_client_requests"
+    ADD CONSTRAINT "time_draft_client_requests_workspace_id_agent_member_id_fkey" FOREIGN KEY ("workspace_id", "agent_member_id") REFERENCES "public"."time_members"("workspace_id", "id");
+
+
+--
+-- Name: time_draft_client_requests time_draft_client_requests_workspace_id_consented_team_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_draft_client_requests"
+    ADD CONSTRAINT "time_draft_client_requests_workspace_id_consented_team_id_fkey" FOREIGN KEY ("workspace_id", "consented_team_id") REFERENCES "public"."time_teams"("workspace_id", "id");
+
+
+--
+-- Name: time_draft_client_requests time_draft_client_requests_workspace_id_draft_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY "public"."time_draft_client_requests"
+    ADD CONSTRAINT "time_draft_client_requests_workspace_id_draft_id_fkey" FOREIGN KEY ("workspace_id", "draft_id") REFERENCES "public"."time_drafts"("workspace_id", "id");
 
 
 --

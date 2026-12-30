@@ -13,6 +13,15 @@ AS $$
   SELECT auth.uid() IS NOT NULL AND NOT coalesce(auth.jwt() ?| ARRAY['time_actor','time_grant','time_scopes'], false);
 $$;
 
+CREATE OR REPLACE FUNCTION public.time_agent_consent_is_live(p_workspace_id uuid,p_team_id uuid,p_agent_id uuid,p_sponsor_id uuid)
+RETURNS boolean LANGUAGE sql STABLE SET search_path = '' AS $$
+  -- Existing legacy links have no team; every new Time OAuth link does.
+  SELECT p_team_id IS NULL OR EXISTS (SELECT FROM public.time_teams t
+    JOIN public.time_team_members a ON a.team_id = t.id AND a.member_id = p_agent_id
+    JOIN public.time_team_members s ON s.team_id = t.id AND s.member_id = p_sponsor_id
+    WHERE t.id = p_team_id AND t.workspace_id = p_workspace_id AND t.archived_at IS NULL);
+$$;
+
 CREATE OR REPLACE FUNCTION public.time_current_member(p_workspace_id uuid)
 RETURNS uuid LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = ''
 AS $$
@@ -48,6 +57,7 @@ BEGIN
       JOIN public.mcp_oauth_grants o ON o.id = g.grant_id AND o.auth_user_id = v_human.auth_user_id
       JOIN public.mcp_oauth_clients c ON c.client_id = o.client_id AND c.client_id = a.agent_client_id
      WHERE a.workspace_id = p_workspace_id AND a.kind = 'agent' AND a.status = 'active'
+       AND g.workspace_id = p_workspace_id AND v_human.role IN ('owner','admin','member')
        AND a.sponsor_member_id = v_human.id AND a.id::text = v_claims ->> 'time_actor'
        AND g.grant_id::text = v_claims ->> 'time_grant'
        AND g.revoked_at IS NULL AND o.revoked_at IS NULL AND c.disabled_at IS NULL
@@ -55,6 +65,7 @@ BEGIN
        AND 'time:read' = ANY(string_to_array(o.scope, ' '))
        AND 'time:read' = ANY(g.scopes) AND jsonb_typeof(v_claims -> 'time_scopes') = 'array'
        AND (v_claims -> 'time_scopes') ? 'time:read'
+       AND public.time_agent_consent_is_live(p_workspace_id,g.consented_team_id,a.id,v_human.id)
   );
 END;
 $$;
@@ -84,10 +95,13 @@ AS $$
     SELECT 1 FROM public.time_teams t
     JOIN public.time_members m ON m.id = public.time_current_member(t.workspace_id)
     JOIN public.time_team_members tm ON tm.team_id = t.id AND tm.member_id = m.id
-    WHERE t.id = p_team_id AND (m.kind = 'human' OR EXISTS (
+    WHERE t.id = p_team_id AND (m.kind = 'human' OR (EXISTS (
       SELECT 1 FROM public.time_team_members s
        WHERE s.team_id = t.id AND s.member_id = m.sponsor_member_id
-    ))
+    ) AND EXISTS (
+      SELECT FROM public.time_agent_grants g WHERE g.grant_id::text = auth.jwt()->>'time_grant'
+        AND (g.consented_team_id IS NULL OR g.consented_team_id = t.id)
+    )))
   );
 $$;
 
@@ -143,6 +157,7 @@ AS $$
 $$;
 
 REVOKE ALL ON FUNCTION public.time_family_gate(), public.time_is_human_actor(),
+  public.time_agent_consent_is_live(uuid,uuid,uuid,uuid),
   public.time_current_member(uuid), public.time_is_member(uuid), public.time_has_role(uuid,text),
   public.time_is_team_member(uuid), public.time_has_team_role(uuid,text),
   public.time_can_manage_team(uuid), public.time_list_members(uuid)

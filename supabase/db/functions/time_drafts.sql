@@ -7,9 +7,11 @@ RETURNS boolean LANGUAGE sql STABLE SET search_path = '' AS $$
     JOIN public.mcp_oauth_clients c ON c.client_id = o.client_id AND c.client_id = a.agent_client_id
     WHERE g.workspace_id = p_workspace_id AND g.grant_id = p_grant_id AND g.agent_member_id = p_agent_id
       AND g.sponsor_member_id = p_sponsor_id AND a.sponsor_member_id = p_sponsor_id AND g.revoked_at IS NULL
+      AND s.role IN ('owner','admin','member')
       AND o.revoked_at IS NULL AND c.disabled_at IS NULL AND ARRAY['time:read','time:draft'] <@ g.scopes
       AND ARRAY['time:read','time:draft'] <@ string_to_array(o.scope,' ')
       AND greatest(o.access_token_expires_at,o.refresh_token_expires_at) > statement_timestamp()
+      AND public.time_agent_consent_is_live(p_workspace_id,g.consented_team_id,p_agent_id,p_sponsor_id)
       AND public.time_notification_recipient_active(p_workspace_id,p_sponsor_id));
 $$;
 
@@ -40,7 +42,7 @@ RETURNS boolean LANGUAGE sql STABLE SET search_path = '' AS $$
     JOIN public.time_team_members s ON s.team_id = t.id AND s.member_id = p_sponsor_id
     JOIN public.time_agent_grants g ON g.grant_id = p_grant_id AND g.workspace_id = t.workspace_id
     WHERE t.id = p_team_id AND t.workspace_id = p_workspace_id AND t.archived_at IS NULL
-      AND ((to_jsonb(g)->>'consented_team_id') IS NULL OR to_jsonb(g)->>'consented_team_id' = p_team_id::text));
+      AND (g.consented_team_id IS NULL OR g.consented_team_id = p_team_id));
 $$;
 
 CREATE OR REPLACE FUNCTION public.time_can_read_draft(p_draft_id uuid)
@@ -51,9 +53,32 @@ RETURNS boolean LANGUAGE sql STABLE SECURITY DEFINER SET search_path = '' AS $$
     AND (public.time_is_human_actor() OR EXISTS (SELECT FROM public.time_agent_grants source
       JOIN public.time_agent_grants caller ON caller.grant_id::text = auth.jwt()->>'time_grant'
       WHERE source.grant_id = d.grant_id AND caller.workspace_id = d.workspace_id AND caller.agent_member_id = d.agent_member_id
-        AND (to_jsonb(source)->>'consented_team_id') IS NOT DISTINCT FROM (to_jsonb(caller)->>'consented_team_id')))
+        AND source.consented_team_id IS NOT DISTINCT FROM caller.consented_team_id))
     AND NOT EXISTS (SELECT FROM public.time_draft_ops op WHERE op.draft_id = d.id
-      AND op.team_id IS NOT NULL AND NOT public.time_is_team_member(op.team_id)));
+      AND op.team_id IS NOT NULL AND NOT public.time_is_team_member(op.team_id))
+    AND (public.time_is_human_actor() OR NOT EXISTS (SELECT FROM public.time_draft_ops op
+      JOIN public.time_workspaces w ON w.id = op.workspace_id WHERE op.draft_id = d.id AND op.target_id IS NOT NULL
+        AND (op.op_type LIKE 'interval.%' OR op.op_type = 'session.reassign')
+        AND (op.team_id IS NULL OR w.member_time_visibility <> 'everyone' OR op.op_type = 'interval.restore'))));
+$$;
+
+CREATE OR REPLACE FUNCTION public.time_draft_work_target_visible(p_draft public.time_drafts,p_type text,p_id uuid)
+RETURNS boolean LANGUAGE sql STABLE SET search_path = '' AS $$
+  SELECT EXISTS (SELECT FROM public.time_workspaces w WHERE w.id = p_draft.workspace_id AND w.member_time_visibility = 'everyone')
+    AND CASE WHEN p_type = 'session.reassign' THEN EXISTS (
+      SELECT FROM public.time_work_sessions s WHERE s.id = p_id AND s.workspace_id = p_draft.workspace_id
+        AND s.member_id = p_draft.sponsor_member_id AND s.deleted_at IS NULL
+        AND EXISTS (SELECT FROM public.time_work_intervals i WHERE i.session_id = s.id AND i.deleted_at IS NULL)
+        -- Reassignment replaces the snapshots of every interval in the session.
+        AND NOT EXISTS (SELECT FROM public.time_work_intervals i WHERE i.session_id = s.id AND (
+          i.team_id_snapshot IS NULL OR NOT public.time_draft_team_visible(p_draft.workspace_id,i.team_id_snapshot,
+            p_draft.agent_member_id,p_draft.sponsor_member_id,p_draft.grant_id)))
+    ) ELSE EXISTS (
+      SELECT FROM public.time_work_intervals i WHERE i.id = p_id AND i.workspace_id = p_draft.workspace_id
+        AND i.member_id = p_draft.sponsor_member_id AND i.deleted_at IS NULL AND i.team_id_snapshot IS NOT NULL
+        AND public.time_draft_team_visible(p_draft.workspace_id,i.team_id_snapshot,
+          p_draft.agent_member_id,p_draft.sponsor_member_id,p_draft.grant_id)
+    ) END;
 $$;
 
 CREATE OR REPLACE FUNCTION public.time_draft_target_snapshot(p_workspace_id uuid,p_owner uuid,p_domain text,p_id uuid)
@@ -150,6 +175,10 @@ DECLARE
   v_assignee uuid := (v_fields->>'assignee_member_id')::uuid;
   v_state uuid := (v_fields->>'state_id')::uuid;
 BEGIN
+  IF p_type IN ('interval.update','interval.delete','interval.restore','session.reassign') AND p_current IS NOT NULL
+    AND NOT public.time_draft_work_target_visible(p_draft,p_type,(p_current->>'id')::uuid) THEN
+    RAISE insufficient_privilege USING MESSAGE = 'forbidden_subject';
+  END IF;
   IF v_task IS NOT NULL AND v_task NOT LIKE '$%' THEN
     v_link := public.time_draft_target_snapshot(p_draft.workspace_id,p_draft.sponsor_member_id,'task',v_task::uuid);
     IF v_link IS NULL OR NOT public.time_draft_team_visible(p_draft.workspace_id,(v_link->>'team_id')::uuid,
@@ -202,7 +231,9 @@ BEGIN
     RAISE invalid_parameter_value USING MESSAGE = 'draft_too_large';
   END IF;
   IF p_client_token IS NOT NULL AND p_client_token <> '' THEN
-    SELECT * INTO v_draft FROM public.time_drafts WHERE agent_member_id = v_grant.agent_member_id AND client_token = p_client_token;
+    SELECT d.* INTO v_draft FROM public.time_draft_client_requests r JOIN public.time_drafts d ON d.id = r.draft_id
+    WHERE r.agent_member_id = v_grant.agent_member_id AND r.consented_team_id IS NOT DISTINCT FROM v_grant.consented_team_id
+      AND r.client_token = p_client_token;
     IF FOUND THEN
       IF NOT public.time_can_read_draft(v_draft.id) THEN RAISE insufficient_privilege USING MESSAGE = 'forbidden_subject'; END IF;
       IF v_draft.payload_hash <> v_hash THEN RAISE invalid_parameter_value USING MESSAGE = 'idempotency_conflict'; END IF;
@@ -287,6 +318,10 @@ BEGIN
     RAISE invalid_parameter_value USING MESSAGE = 'draft_too_large';
   END IF;
   UPDATE public.time_drafts SET attention = v_draft.attention WHERE id = v_draft.id RETURNING * INTO v_draft;
+  IF v_draft.client_token IS NOT NULL THEN
+    INSERT INTO public.time_draft_client_requests (draft_id,workspace_id,agent_member_id,consented_team_id,client_token)
+    VALUES (v_draft.id,p_workspace_id,v_grant.agent_member_id,v_grant.consented_team_id,v_draft.client_token);
+  END IF;
   RETURN v_draft;
 END;
 $$;
@@ -629,6 +664,7 @@ $$;
 
 REVOKE ALL ON FUNCTION public.time_draft_live_grant(uuid,uuid,uuid,uuid),public.time_require_draft_agent(uuid),
   public.time_draft_team_visible(uuid,uuid,uuid,uuid,uuid),public.time_can_read_draft(uuid),public.time_draft_target_snapshot(uuid,uuid,text,uuid),
+  public.time_draft_work_target_visible(public.time_drafts,text,uuid),
   public.time_validate_draft_args(text,jsonb),public.time_draft_operation_scope(public.time_drafts,text,jsonb,jsonb),
   public.time_agent_create_draft(uuid,text,jsonb,text,text,uuid),public.time_agent_withdraw_draft(uuid,uuid,integer),
   public.time_draft_selection(uuid,text[]),public.time_build_draft_preview(public.time_drafts,text[]),public.time_preview_draft(uuid,uuid,text[]),

@@ -170,7 +170,10 @@
     "supabase/db/functions/snooze_dose.sql": [
       "supabase/tests/functions/medication_dose_lifecycle_test.sql"
     ],
-    "supabase/db/functions/time_access.sql": ["supabase/tests/policies/time_access_test.sql"],
+    "supabase/db/functions/time_access.sql": [
+      "supabase/tests/policies/time_access_test.sql",
+      "supabase/tests/functions/time_draft_consent_test.sql"
+    ],
     "supabase/db/functions/time_membership.sql": [
       "supabase/tests/functions/time_membership_test.sql"
     ],
@@ -209,11 +212,15 @@
     "supabase/db/functions/time_project_strategy.sql": [
       "supabase/tests/functions/time_project_strategy_test.sql"
     ],
-    "supabase/db/functions/time_drafts.sql": ["supabase/tests/functions/time_drafts_test.sql"],
+    "supabase/db/functions/time_drafts.sql": [
+      "supabase/tests/functions/time_drafts_test.sql",
+      "supabase/tests/functions/time_draft_consent_test.sql"
+    ],
     "supabase/db/functions/time_report_exports.sql": [
       "supabase/tests/functions/time_report_exports_test.sql"
     ],
     "supabase/db/functions/time_tracking.sql": ["supabase/tests/functions/time_tracking_test.sql"],
+    "supabase/db/functions/time_mcp.sql": ["supabase/tests/functions/time_mcp_test.sql"],
     "supabase/db/functions/time_timer.sql": ["supabase/tests/functions/time_timer_test.sql"],
     "supabase/db/functions/time_work_entries.sql": [
       "supabase/tests/functions/time_work_entries_test.sql"

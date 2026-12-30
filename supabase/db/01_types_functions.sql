@@ -148,6 +148,7 @@ BEGIN;
 \i functions/time_timer.sql
 \i functions/time_report_exports.sql
 \i functions/time_drafts.sql
+\i functions/time_mcp.sql
 
 -- Cron entry point functions
 \i functions/run_med_event_generation_for_all_users.sql

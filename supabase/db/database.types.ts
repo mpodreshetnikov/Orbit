@@ -375,6 +375,8 @@ export type Database = {
           redirect_uri: string
           resource: string | null
           scope: string
+          time_consent_team_id: string | null
+          time_replayed_at: string | null
           user_email: string
         }
         Insert: {
@@ -391,6 +393,8 @@ export type Database = {
           redirect_uri: string
           resource?: string | null
           scope: string
+          time_consent_team_id?: string | null
+          time_replayed_at?: string | null
           user_email: string
         }
         Update: {
@@ -407,6 +411,8 @@ export type Database = {
           redirect_uri?: string
           resource?: string | null
           scope?: string
+          time_consent_team_id?: string | null
+          time_replayed_at?: string | null
           user_email?: string
         }
         Relationships: [
@@ -416,6 +422,13 @@ export type Database = {
             isOneToOne: false
             referencedRelation: "mcp_oauth_clients"
             referencedColumns: ["client_id"]
+          },
+          {
+            foreignKeyName: "mcp_oauth_authorization_codes_time_consent_team_id_fkey"
+            columns: ["time_consent_team_id"]
+            isOneToOne: false
+            referencedRelation: "time_teams"
+            referencedColumns: ["id"]
           },
         ]
       }
@@ -2825,6 +2838,7 @@ export type Database = {
       time_agent_grants: {
         Row: {
           agent_member_id: string
+          consented_team_id: string | null
           created_at: string
           grant_id: string
           registered_by_member_id: string
@@ -2837,6 +2851,7 @@ export type Database = {
         }
         Insert: {
           agent_member_id: string
+          consented_team_id?: string | null
           created_at?: string
           grant_id: string
           registered_by_member_id: string
@@ -2849,6 +2864,7 @@ export type Database = {
         }
         Update: {
           agent_member_id?: string
+          consented_team_id?: string | null
           created_at?: string
           grant_id?: string
           registered_by_member_id?: string
@@ -2872,6 +2888,13 @@ export type Database = {
             columns: ["workspace_id", "agent_member_id"]
             isOneToOne: false
             referencedRelation: "time_members"
+            referencedColumns: ["workspace_id", "id"]
+          },
+          {
+            foreignKeyName: "time_agent_grants_workspace_id_consented_team_id_fkey"
+            columns: ["workspace_id", "consented_team_id"]
+            isOneToOne: false
+            referencedRelation: "time_teams"
             referencedColumns: ["workspace_id", "id"]
           },
           {
@@ -3082,6 +3105,52 @@ export type Database = {
           },
           {
             foreignKeyName: "time_draft_apply_contexts_workspace_id_draft_id_fkey"
+            columns: ["workspace_id", "draft_id"]
+            isOneToOne: false
+            referencedRelation: "time_drafts"
+            referencedColumns: ["workspace_id", "id"]
+          },
+        ]
+      }
+      time_draft_client_requests: {
+        Row: {
+          agent_member_id: string
+          client_token: string
+          consented_team_id: string | null
+          draft_id: string
+          workspace_id: string
+        }
+        Insert: {
+          agent_member_id: string
+          client_token: string
+          consented_team_id?: string | null
+          draft_id: string
+          workspace_id: string
+        }
+        Update: {
+          agent_member_id?: string
+          client_token?: string
+          consented_team_id?: string | null
+          draft_id?: string
+          workspace_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "time_draft_client_requests_workspace_id_agent_member_id_fkey"
+            columns: ["workspace_id", "agent_member_id"]
+            isOneToOne: false
+            referencedRelation: "time_members"
+            referencedColumns: ["workspace_id", "id"]
+          },
+          {
+            foreignKeyName: "time_draft_client_requests_workspace_id_consented_team_id_fkey"
+            columns: ["workspace_id", "consented_team_id"]
+            isOneToOne: false
+            referencedRelation: "time_teams"
+            referencedColumns: ["workspace_id", "id"]
+          },
+          {
+            foreignKeyName: "time_draft_client_requests_workspace_id_draft_id_fkey"
             columns: ["workspace_id", "draft_id"]
             isOneToOne: false
             referencedRelation: "time_drafts"
@@ -7011,6 +7080,15 @@ export type Database = {
         }
         Returns: string
       }
+      time_agent_consent_is_live: {
+        Args: {
+          p_agent_id: string
+          p_sponsor_id: string
+          p_team_id: string
+          p_workspace_id: string
+        }
+        Returns: boolean
+      }
       time_agent_create_draft: {
         Args: {
           p_client_token?: string
@@ -7775,6 +7853,14 @@ export type Database = {
         }
         Returns: boolean
       }
+      time_draft_work_target_visible: {
+        Args: {
+          p_draft: Database["public"]["Tables"]["time_drafts"]["Row"]
+          p_id: string
+          p_type: string
+        }
+        Returns: boolean
+      }
       time_emit_notification: {
         Args: {
           p_class: string
@@ -8202,6 +8288,44 @@ export type Database = {
           isOneToOne: true
           isSetofReturn: false
         }
+      }
+      time_mcp_consent_teams: {
+        Args: never
+        Returns: {
+          team_id: string
+          team_name: string
+          workspace_name: string
+        }[]
+      }
+      time_mcp_issue_grant: {
+        Args: {
+          p_access_hash: string
+          p_code_id?: string
+          p_refresh_hash: string
+          p_rotated_from?: string
+        }
+        Returns: {
+          grant_id: string
+          scope: string
+        }[]
+      }
+      time_mcp_resolve_grant: {
+        Args: {
+          p_auth_user_id: string
+          p_client_id: string
+          p_grant_id: string
+        }
+        Returns: {
+          agent_member_id: string
+          scopes: string[]
+          sponsor_member_id: string
+          team_id: string
+          workspace_id: string
+        }[]
+      }
+      time_mcp_revoke_grant_chain: {
+        Args: { p_grant_id: string }
+        Returns: undefined
       }
       time_merge_recurrence: {
         Args: {
@@ -8687,6 +8811,7 @@ export type Database = {
         Args: { p_workspace_id: string }
         Returns: {
           agent_member_id: string
+          consented_team_id: string | null
           created_at: string
           grant_id: string
           registered_by_member_id: string
