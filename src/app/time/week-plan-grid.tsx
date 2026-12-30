@@ -1,12 +1,12 @@
 "use client";
 
-import React, { useEffect, useRef, type DragEvent } from "react";
+import React, { useEffect, useId, useRef, type DragEvent } from "react";
 import { useLocale, useTranslations } from "next-intl";
 import { ArrowDownRight, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-import { CalendarSlotBadge } from "./calendar-slot";
-import { PlanDayLoad, PlanSlotClock, PlanSlotMenu } from "./week-plan-day";
+import { CalendarSlotWarning, useCalendarSlotLabel } from "./calendar-slot";
+import { PlanDayLoad, PlanSlotMenu, usePlanSlotClock } from "./week-plan-day";
 import type { PlanEditorTarget } from "./week-plan-editor";
 import { packTimedSlots, planAppearsOn, type PlanSlot } from "./week-plan-model";
 
@@ -34,6 +34,88 @@ const gridColors = [
   "border-l-rose-700 bg-rose-50 dark:border-l-rose-400 dark:bg-rose-950",
   "border-l-indigo-700 bg-indigo-50 dark:border-l-indigo-400 dark:bg-indigo-950",
 ];
+
+function GridSlotContents({
+  slot,
+  oneDay,
+  titleLines,
+  continues,
+  onOpen,
+  onAction,
+  onRepeat,
+  pending,
+}: Pick<GridProps, "onOpen" | "onAction" | "onRepeat" | "pending"> & {
+  slot: PlanSlot;
+  oneDay: boolean;
+  titleLines?: number;
+  continues?: boolean;
+}) {
+  const t = useTranslations("time.planner");
+  const descriptionId = useId();
+  const { plan } = slot;
+  const clock = usePlanSlotClock(plan);
+  const calendarLabel = useCalendarSlotLabel(plan);
+  const timed = titleLines !== undefined;
+  const title = slot.title ?? t("taskSlot");
+  const status = plan.canceled_at ? t("canceled") : plan.completed_at ? t("done") : "";
+  const location = oneDay ? plan.location : undefined;
+  const showLocation = location && (!timed || titleLines >= 3);
+  const description = [clock, calendarLabel, location].filter(Boolean).join(" · ");
+  const canOpen = slot.editable || plan.calendar;
+  const titleClass =
+    "line-clamp-2 w-full min-w-0 text-start font-semibold [overflow-wrap:anywhere]";
+  const titleStyle = timed
+    ? { WebkitLineClamp: titleLines - Number(Boolean(showLocation)) }
+    : undefined;
+  return (
+    <div
+      className="flex min-w-0 items-start gap-0.5"
+      title={[title, description, status].filter(Boolean).join(" · ")}
+    >
+      <div className="min-w-0 flex-1">
+        {canOpen ? (
+          <button
+            type="button"
+            aria-label={[title, status].filter(Boolean).join(" · ")}
+            aria-describedby={descriptionId}
+            className={cn(
+              titleClass,
+              "rounded-sm hover:underline focus-visible:outline focus-visible:outline-1 focus-visible:-outline-offset-1",
+            )}
+            style={titleStyle}
+            onClick={() => onOpen({ date: plan.plan_date, plan })}
+          >
+            {title}
+          </button>
+        ) : (
+          <p className={titleClass} style={titleStyle}>
+            {title}
+          </p>
+        )}
+        {showLocation && <p className="truncate text-muted-foreground">{location}</p>}
+        {!timed && <p className="truncate text-muted-foreground">{clock}</p>}
+        <span id={descriptionId} hidden={Boolean(canOpen)} className="sr-only">
+          {canOpen
+            ? description
+            : [timed && clock, calendarLabel, status].filter(Boolean).join(" · ")}
+        </span>
+      </div>
+      <CalendarSlotWarning plan={plan} />
+      {continues && (
+        <ArrowDownRight className="size-3 shrink-0" role="img" aria-label={t("continues")} />
+      )}
+      <PlanSlotMenu
+        slot={slot}
+        onOpen={onOpen}
+        onAction={onAction}
+        onRepeat={onRepeat}
+        pending={pending}
+        compact
+        triggerClassName={timed ? "h-4 w-5 rounded-sm focus-visible:ring-inset" : undefined}
+      />
+    </div>
+  );
+}
 
 export function PlanWeekGrid({
   days,
@@ -99,59 +181,6 @@ export function PlanWeekGrid({
     observer.observe(grid);
     return () => observer.disconnect();
   }, [week, selected, oneDay, weekdaysOnly]);
-
-  function slotContents(slot: PlanSlot, timed: boolean) {
-    const { plan } = slot;
-    const title = slot.title ?? t("taskSlot");
-    const status = plan.canceled_at ? t("canceled") : plan.completed_at ? t("done") : "";
-    return (
-      <div className="flex min-w-0 items-start justify-between gap-0.5">
-        <div className="min-w-0 self-center">
-          {timed && (
-            <div className="flex min-w-0 items-center gap-1 text-[10px] tabular-nums">
-              <CalendarSlotBadge plan={plan} compact />
-              <span className="truncate">
-                <PlanSlotClock plan={plan} />
-              </span>
-            </div>
-          )}
-          <div className="flex min-w-0 items-center gap-1">
-            {!timed && <CalendarSlotBadge plan={plan} compact />}
-            {slot.editable || plan.calendar ? (
-              <button
-                title={title}
-                aria-label={[title, status].filter(Boolean).join(" · ")}
-                className="min-w-0 flex-1 truncate text-left font-semibold hover:underline"
-                onClick={() => onOpen({ date: plan.plan_date, plan })}
-              >
-                {title}
-              </button>
-            ) : (
-              <p title={title} className="truncate font-semibold">
-                {title}
-              </p>
-            )}
-          </div>
-          {oneDay && plan.location && (
-            <p className="truncate text-xs text-muted-foreground">{plan.location}</p>
-          )}
-          {!timed && (
-            <p className="truncate text-xs text-muted-foreground">
-              <PlanSlotClock plan={plan} />
-            </p>
-          )}
-        </div>
-        <PlanSlotMenu
-          slot={slot}
-          onOpen={onOpen}
-          onAction={onAction}
-          onRepeat={onRepeat}
-          pending={pending}
-          compact
-        />
-      </div>
-    );
-  }
 
   function dropZone(date: string) {
     return {
@@ -220,7 +249,14 @@ export function PlanWeekGrid({
                     slot.plan.canceled_at && "line-through",
                   )}
                 >
-                  {slotContents(slot, false)}
+                  <GridSlotContents
+                    slot={slot}
+                    oneDay={oneDay}
+                    onOpen={onOpen}
+                    onAction={onAction}
+                    onRepeat={onRepeat}
+                    pending={pending}
+                  />
                 </div>
               ))}
           </div>
@@ -272,30 +308,35 @@ export function PlanWeekGrid({
                 )}
                 {layout.map(({ id, start, end, lane, lanes, continues }) => {
                   const slot = byId.get(id)!;
+                  const height = Math.min(1440 - start, Math.max(end - start, 20));
                   return (
                     <div
                       key={id}
                       draggable={slot.editable && !pending}
                       onDragStart={(event) => onDragStart(event, slot)}
                       className={cn(
-                        "absolute overflow-hidden rounded border-l-[3px] p-0.5 text-[11px] leading-tight",
+                        "absolute overflow-hidden rounded border-l-[3px] px-0.5 text-[11px] leading-3",
                         gridColors[slot.color ?? 0],
                         slot.plan.canceled_at && "line-through",
                       )}
                       style={{
                         top: `${(start / 1440) * 100}%`,
-                        height: `${(Math.min(1440 - start, Math.max(end - start, 20)) / 1440) * 100}%`,
+                        height: `${(height / 1440) * 100}%`,
                         left: `calc(${(lane / lanes) * 100}% + 2px)`,
                         width: `calc(${100 / lanes}% - 4px)`,
                       }}
                     >
-                      {slotContents(slot, true)}
-                      {continues && (
-                        <ArrowDownRight
-                          className="absolute bottom-0 right-1 size-3"
-                          aria-label={t("continues")}
-                        />
-                      )}
+                      <GridSlotContents
+                        slot={slot}
+                        oneDay={oneDay}
+                        // A 0.75rem line occupies a quarter of the grid's 3rem hour.
+                        titleLines={Math.max(1, Math.floor(height / 15))}
+                        continues={continues}
+                        onOpen={onOpen}
+                        onAction={onAction}
+                        onRepeat={onRepeat}
+                        pending={pending}
+                      />
                     </div>
                   );
                 })}

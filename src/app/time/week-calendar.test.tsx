@@ -9,6 +9,7 @@ import russian from "@/messages/ru.json";
 import { WeekCalendarDate } from "./week-calendar-date";
 import { CalendarAgenda, CalendarMonth } from "./week-calendar";
 import { calendarDates } from "./week-calendar-model";
+import type { PlanSlot } from "./week-plan-model";
 
 const today = "2028-02-28";
 const tomorrow = "2028-02-29";
@@ -140,4 +141,47 @@ it("shows a read-only imported all-day slot on a later day without making it dra
   expect(event.closest("li")).toHaveAttribute("draggable", "false");
   await userEvent.click(event);
   expect(open).toHaveBeenCalledWith({ date: today, plan: imported.plan });
+});
+
+it("keeps the time visible and exposes the calendar source without an icon on month grid cards", () => {
+  const imported = {
+    ...slot,
+    title: "Quarterly review with the operations team",
+    editable: false,
+    plan: {
+      ...slot.plan,
+      source: "calendar",
+      time_mode: "timed",
+      starts_at: `${tomorrow}T09:10:00Z`,
+      duration_minutes: 30,
+      calendar: {
+        link_id: "linked",
+        calendar_id: "google",
+        state: "read_only",
+        can_write: false,
+        visible_in_view: true,
+      },
+    },
+  } satisfies PlanSlot;
+  render(
+    <NextIntlClientProvider locale="en" timeZone="UTC" messages={messages}>
+      <CalendarMonth
+        dates={calendarDates("month", today)}
+        selected={today}
+        today={today}
+        slots={[imported]}
+        select={vi.fn()}
+        onDrop={vi.fn()}
+        controls={{ onOpen: vi.fn() }}
+        narrow={false}
+        hideWeekends={false}
+        openDay={vi.fn()}
+      />
+    </NextIntlClientProvider>,
+  );
+  const month = within(screen.getByRole("region", { name: "Month calendar" }));
+  const event = month.getByRole("button", { name: imported.title });
+  expect(within(event).getByText("09:10–09:40")).toBeVisible();
+  expect(event).toHaveAccessibleDescription("09:10–09:40 · Google Calendar · Read only");
+  expect(within(event).queryByRole("img", { name: /Google Calendar/ })).not.toBeInTheDocument();
 });

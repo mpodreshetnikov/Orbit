@@ -106,7 +106,8 @@ export function PlanSlotMenu({
   onReorder,
   pending,
   compact,
-}: SlotControls & { slot: PlanSlot; compact?: boolean }) {
+  triggerClassName,
+}: SlotControls & { slot: PlanSlot; compact?: boolean; triggerClassName?: string }) {
   const t = useTranslations("time.planner");
   const repeatText = useTranslations("time.repeat");
   const trackingText = useTranslations("time.tracking");
@@ -166,7 +167,7 @@ export function PlanSlotMenu({
           variant="ghost"
           size="icon"
           disabled={pending}
-          className={cn("shrink-0", compact ? "size-6" : "size-10")}
+          className={cn("shrink-0", compact ? "size-6" : "size-10", triggerClassName)}
           aria-label={t("slotActions", { title: slot.title ?? t("taskSlot") })}
         >
           <MoreHorizontal aria-hidden />
@@ -294,7 +295,7 @@ export function PlanSlotMenu({
   );
 }
 
-export function PlanSlotClock({ plan }: { plan: TimePlan }) {
+export function usePlanSlotClock(plan: TimePlan) {
   const t = useTranslations("time.planner");
   if (!plan.starts_at || !plan.duration_minutes)
     return t(plan.time_mode === "all_day" ? "allDay" : "noTime");
@@ -302,12 +303,22 @@ export function PlanSlotClock({ plan }: { plan: TimePlan }) {
   return `${planClock(plan.starts_at, plan.time_zone)}–${planClock(end, plan.time_zone)}`;
 }
 
+export function PlanSlotClock({ plan }: { plan: TimePlan }) {
+  return usePlanSlotClock(plan);
+}
+
 export function PlanDayList({
   slots,
   empty,
   showNotes,
+  hideCalendarIcons,
   ...controls
-}: SlotControls & { slots: PlanSlot[]; empty?: string | null; showNotes?: boolean }) {
+}: SlotControls & {
+  slots: PlanSlot[];
+  empty?: string | null;
+  showNotes?: boolean;
+  hideCalendarIcons?: boolean;
+}) {
   const t = useTranslations("time.planner");
   if (!slots.length)
     return empty === null ? null : (
@@ -323,9 +334,11 @@ export function PlanDayList({
           ? CircleCheck
           : plan.kind === "meeting"
             ? UsersRound
-            : plan.time_mode === "timed"
-              ? CalendarClock
-              : CalendarDays;
+            : hideCalendarIcons
+              ? null
+              : plan.time_mode === "timed"
+                ? CalendarClock
+                : CalendarDays;
         const label = slot.title ?? t("taskSlot");
         const metadata = [slot.identifier, slot.projectName, slot.teamName, plan.location]
           .filter(Boolean)
@@ -341,9 +354,11 @@ export function PlanDayList({
             draggable={slot.editable && !controls.pending && Boolean(controls.onDragStart)}
             onDragStart={(event) => controls.onDragStart?.(event, slot)}
           >
-            <span className="grid size-9 shrink-0 place-items-center rounded-md bg-muted text-muted-foreground">
-              <Icon className="size-4" aria-hidden />
-            </span>
+            {Icon && (
+              <span className="grid size-9 shrink-0 place-items-center rounded-md bg-muted text-muted-foreground">
+                <Icon className="size-4" aria-hidden />
+              </span>
+            )}
             <div className="min-w-0 flex-1 self-center">
               <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
                 {(slot.editable || plan.calendar) && controls.onOpen ? (
@@ -366,7 +381,7 @@ export function PlanDayList({
                 <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
                   <PlanSlotClock plan={plan} />
                 </span>
-                <CalendarSlotBadge plan={plan} />
+                <CalendarSlotBadge plan={plan} hideIcon={hideCalendarIcons} />
               </div>
               <p className="break-words text-xs text-muted-foreground">
                 {[

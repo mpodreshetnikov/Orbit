@@ -1,12 +1,12 @@
 "use client";
 
-import React, { type DragEvent } from "react";
+import React, { useId, type DragEvent } from "react";
 import { useLocale, useTranslations } from "next-intl";
 import { ArrowRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-import { CalendarSlotBadge } from "./calendar-slot";
-import { PlanDayList, PlanDayLoad, PlanSlotClock } from "./week-plan-day";
+import { CalendarSlotWarning, useCalendarSlotLabel } from "./calendar-slot";
+import { PlanDayList, PlanDayLoad, usePlanSlotClock } from "./week-plan-day";
 import {
   planAppearsOn,
   planTotals,
@@ -61,6 +61,59 @@ function slotsByDay(slots: PlanSlot[], from: string, to: string) {
     }
   }
   return days;
+}
+
+function MonthSlot({ slot, controls }: { slot: PlanSlot; controls: DayControls }) {
+  const t = useTranslations("time.planner");
+  const descriptionId = useId();
+  const { plan } = slot;
+  const label = slot.title ?? t("taskSlot");
+  const clock = usePlanSlotClock(plan);
+  const calendarLabel = useCalendarSlotLabel(plan);
+  const status = plan.canceled_at ? t("canceled") : plan.completed_at ? t("done") : "";
+  const description = [clock, calendarLabel, status].filter(Boolean).join(" · ");
+  const tooltip = `${label} · ${description}`;
+  const text = (
+    <>
+      <span className="flex items-start gap-0.5">
+        <span className="line-clamp-2 min-w-0 flex-1 [overflow-wrap:anywhere]">{label}</span>
+        <CalendarSlotWarning plan={plan} />
+      </span>
+      {plan.starts_at && (
+        <span className="block truncate text-[10px] tabular-nums text-muted-foreground">
+          {clock}
+        </span>
+      )}
+    </>
+  );
+  const className = cn(
+    "block w-full px-1 py-0.5 text-start text-xs",
+    plan.canceled_at && "line-through",
+  );
+  return (slot.editable || plan.calendar) && controls.onOpen ? (
+    <button
+      type="button"
+      title={tooltip}
+      aria-label={label}
+      aria-describedby={descriptionId}
+      draggable={slot.editable && Boolean(controls.onDragStart) && !controls.pending}
+      onDragStart={(event) => controls.onDragStart?.(event, slot)}
+      onClick={() => controls.onOpen?.({ date: plan.plan_date, plan })}
+      className={cn(className, "rounded bg-muted hover:bg-accent")}
+    >
+      {text}
+      <span id={descriptionId} hidden>
+        {description}
+      </span>
+    </button>
+  ) : (
+    <p className={className} title={tooltip}>
+      {text}
+      <span className="sr-only">
+        {[!plan.starts_at && clock, calendarLabel, status].filter(Boolean).join(" · ")}
+      </span>
+    </p>
+  );
 }
 
 export function CalendarMonth({
@@ -182,41 +235,9 @@ export function CalendarMonth({
                   </div>
                 )}
                 <div className="hidden min-w-0 space-y-0.5 sm:block">
-                  {entries.slice(0, 3).map((slot) => {
-                    const label = slot.title ?? t("taskSlot");
-                    return (slot.editable || slot.plan.calendar) && controls.onOpen ? (
-                      <button
-                        type="button"
-                        key={slot.plan.id}
-                        title={label}
-                        aria-label={label}
-                        draggable={
-                          slot.editable && Boolean(controls.onDragStart) && !controls.pending
-                        }
-                        onDragStart={(event) => controls.onDragStart?.(event, slot)}
-                        onClick={() =>
-                          controls.onOpen?.({ date: slot.plan.plan_date, plan: slot.plan })
-                        }
-                        className={cn(
-                          "block w-full truncate rounded bg-muted px-1 py-0.5 text-start text-xs hover:bg-accent",
-                          slot.plan.canceled_at && "line-through",
-                        )}
-                      >
-                        {slot.plan.starts_at && (
-                          <span className="me-1 tabular-nums">
-                            <PlanSlotClock plan={slot.plan} />
-                          </span>
-                        )}
-                        {label}
-                        <CalendarSlotBadge plan={slot.plan} compact />
-                      </button>
-                    ) : (
-                      <p className="truncate px-1 py-0.5 text-xs" key={slot.plan.id} title={label}>
-                        {label}
-                        <CalendarSlotBadge plan={slot.plan} compact />
-                      </p>
-                    );
-                  })}
+                  {entries.slice(0, 3).map((slot) => (
+                    <MonthSlot key={slot.plan.id} slot={slot} controls={controls} />
+                  ))}
                   {entries.length > 3 && (
                     <button
                       className="w-full truncate px-1 text-start text-[11px] text-muted-foreground hover:underline"
@@ -328,7 +349,7 @@ export function CalendarAgenda({
               </summary>
               <div className="mt-2 grid min-w-0 gap-2">
                 <PlanDayLoad plans={entries.map(({ plan }) => plan)} goal={goal} />
-                <PlanDayList slots={entries} {...controls} />
+                <PlanDayList slots={entries} {...controls} hideCalendarIcons />
               </div>
             </details>
           );

@@ -2,7 +2,7 @@
 
 import React, { useState } from "react";
 import { useTranslations } from "next-intl";
-import { CalendarDays } from "lucide-react";
+import { CalendarDays, TriangleAlert } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   useTimeCalendarMutation,
@@ -11,27 +11,29 @@ import {
 } from "@/hooks/use-time-calendar";
 import type { TimePlan } from "@/hooks/use-time-plans";
 
-export function CalendarSlotBadge({ plan, compact }: { plan: TimePlan; compact?: boolean }) {
+export function useCalendarSlotLabel(plan: TimePlan) {
   const t = useTranslations("time.googleCalendar");
-  if (!plan.calendar && plan.source !== "calendar") return null;
+  if (!plan.calendar && plan.source !== "calendar") return undefined;
   const state = plan.calendar?.state;
-  const label = [t("title"), state ? t(`linkState.${state}`) : undefined]
-    .filter(Boolean)
-    .join(" · ");
-  return compact ? (
-    <span
-      className="inline-flex shrink-0 align-middle text-teal-700 dark:text-teal-400"
-      role="img"
-      title={label}
-      aria-label={label}
-    >
-      <CalendarDays className="size-3" aria-hidden />
-    </span>
-  ) : (
+  return [t("title"), state ? t(`linkState.${state}`) : undefined].filter(Boolean).join(" · ");
+}
+
+export function CalendarSlotBadge({ plan, hideIcon }: { plan: TimePlan; hideIcon?: boolean }) {
+  const label = useCalendarSlotLabel(plan);
+  if (!label) return null;
+  return (
     <span className="inline-flex max-w-full items-center gap-1 text-xs text-teal-800 dark:text-teal-300">
-      <CalendarDays className="size-3 shrink-0" aria-hidden />
+      {!hideIcon && <CalendarDays className="size-3 shrink-0" aria-hidden />}
       {label}
     </span>
+  );
+}
+
+export function CalendarSlotWarning({ plan }: { plan: TimePlan }) {
+  const state = plan.calendar?.state;
+  if (state !== "conflict" && state !== "error" && state !== "remote_deleted") return null;
+  return (
+    <TriangleAlert className="size-3 shrink-0 text-amber-700 dark:text-amber-400" aria-hidden />
   );
 }
 
