@@ -9,6 +9,7 @@ import TimePage from "./page";
 
 const hooks = vi.hoisted(() => ({ useTimeWorkspace: vi.fn(), useTimeMutation: vi.fn() }));
 vi.mock("@/hooks/use-time-workspace", () => hooks);
+vi.mock("./today", () => ({ TimeToday: () => <h2>Day plan</h2> }));
 vi.mock("@/components/layout", () => ({
   LanguageSync: () => null,
   TopNav: () => <nav aria-label="Orbit" />,
@@ -70,6 +71,8 @@ describe("Time workspace", () => {
   it("changes the current section with the sidebar keyboard controls and phone menu", async () => {
     const { user } = show();
     const tabs = within(screen.getByRole("tablist", { name: "Time sections" }));
+    expect(tabs.getByRole("tab", { name: "Today", selected: true })).toBeVisible();
+    await user.click(tabs.getByRole("tab", { name: "Teams" }));
     const teams = tabs.getByRole("tab", { name: "Teams", selected: true });
     teams.focus();
     await user.keyboard("{ArrowDown}");
@@ -152,6 +155,7 @@ describe("Time workspace", () => {
 
   it("never exposes candidates or management actions to a member", async () => {
     const { user } = show("member");
+    await user.click(screen.getByRole("tab", { name: "Teams" }));
     expect(screen.queryByRole("button", { name: "New team" })).not.toBeInTheDocument();
     await user.click(screen.getByRole("tab", { name: "Members" }));
     expect(screen.getByText("@ana")).toBeInTheDocument();
@@ -165,6 +169,7 @@ describe("Time workspace", () => {
       const { user } = show(role, {
         workspace: { id: "w", name: "Org", time_zone: "UTC", team_creation_policy: "members" },
       });
+      await user.click(screen.getByRole("tab", { name: "Teams" }));
       expect(screen.queryByRole("button", { name: "New team" }) !== null).toBe(role === "member");
       await user.click(screen.getByRole("tab", { name: "Members" }));
       expect(screen.queryByRole("button", { name: "Add member" })).not.toBeInTheDocument();
@@ -181,6 +186,7 @@ describe("Time workspace", () => {
         { ...ana, id: "past", display_name: "Jo", handle: "jo", status: "deactivated" },
       ],
     });
+    await user.click(screen.getByRole("tab", { name: "Teams" }));
     expect(screen.getByRole("heading", { name: "2 teams" })).toBeVisible();
     expect(screen.queryByText("No teams are available yet.")).not.toBeInTheDocument();
     const [first, second] = screen.getAllByRole("listitem").map((row) => within(row));
@@ -212,6 +218,7 @@ describe("Time workspace", () => {
 
   it("normalizes the team key and rejects reserved names before saving", async () => {
     const { user, mutate, reset } = show();
+    await user.click(screen.getByRole("tab", { name: "Teams" }));
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "New team" }));
     fireEvent.change(screen.getByLabelText("Team name"), { target: { value: " Work " } });

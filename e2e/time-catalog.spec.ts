@@ -38,7 +38,7 @@ test("Time keeps a project, its nested directions, and its weekly goal through r
   await page.goto(login.href);
   await expect(page).toHaveURL(new URL("/time", origin).href);
   await expect(
-    page.getByRole("button", { name: "Time sections, current section Teams" }),
+    page.getByRole("button", { name: "Time sections, current section Today" }),
   ).toBeVisible();
 
   const project = `E2E Catalog ${randomUUID()}`;

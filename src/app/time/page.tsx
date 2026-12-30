@@ -26,6 +26,7 @@ import { TimeTasksWithFeatures } from "./tasks";
 import { TeamProcessEntry } from "./team-process";
 import { TimeTrash } from "./trash";
 import { TimeNavigation, type TimeSection } from "./time-navigation";
+import { TimeToday } from "./today";
 import { WeekGoals } from "./week-goals";
 import { WeekPlanner } from "./week-plan";
 
@@ -69,7 +70,15 @@ export default function TimePage() {
 
 function WorkspaceTabs({ data }: Context) {
   const t = useTranslations("time");
-  const [tab, setTab] = useState<TimeSection>("teams");
+  const [tab, setTab] = useState<TimeSection>(() => {
+    const membership = new Set(
+      data.links.filter((link) => link.member_id === data.me.id).map((link) => link.team_id),
+    );
+    return data.me.role !== "guest" &&
+      data.teams.some((team) => !team.archived_at && membership.has(team.id))
+      ? "today"
+      : "teams";
+  });
   const [trashEntry, setTrashEntry] = useState<
     | { origin: "projects" | "goals"; week: string; kind?: "goal" }
     | { origin: "tasks"; kind: "task" }
@@ -90,6 +99,7 @@ function WorkspaceTabs({ data }: Context) {
     directionId?: string;
   }>();
   const sections: TimeSection[] = [
+    "today",
     "planner",
     "goals",
     "tasks",
@@ -117,6 +127,9 @@ function WorkspaceTabs({ data }: Context) {
       <h1 className="sr-only">{t("title")}</h1>
       <TimeNavigation section={tab} available={sections} onChange={changeSection} />
       <div className="min-w-0 [&>[role=tabpanel]]:mt-0">
+        <TabsContent value="today">
+          <TimeToday data={data} />
+        </TabsContent>
         <TabsContent value="goals">
           <WeekGoals
             data={data}
