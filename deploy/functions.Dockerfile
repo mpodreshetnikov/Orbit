@@ -13,6 +13,7 @@ FROM ${EDGE_RUNTIME_IMAGE}
 
 COPY functions /home/deno/functions
 COPY db /home/deno/db
+COPY calendar-credentials.ts /home/deno/calendar-credentials.ts
 COPY warm.sh /usr/local/lib/orbit/warm-functions.sh
 # The runtime keeps what a worker's first start downloads in /root/.cache/deno, so starting each
 # function once here leaves all of it in the image.

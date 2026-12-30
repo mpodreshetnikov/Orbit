@@ -7658,6 +7658,7 @@ export type Database = {
       }
       run_money_fx_sync_http: { Args: never; Returns: undefined }
       run_notifications_cron_http: { Args: never; Returns: undefined }
+      run_time_calendar_sync_http: { Args: never; Returns: undefined }
       search_medical_records: {
         Args: {
           p_limit?: number

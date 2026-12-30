@@ -159,6 +159,7 @@ BEGIN;
 \i functions/run_med_event_generation_for_all_users.sql
 \i functions/run_money_fx_sync_http.sql
 \i functions/run_notifications_cron_http.sql
+\i functions/run_time_calendar_sync_http.sql
 
 \echo '=== Phase 1 Complete: 9 types, 42 functions ==='
 

@@ -16,12 +16,18 @@ echo "==> Applying functions, triggers, policies and cron (supabase/db/deploy.sq
 node supabase/db/run-deploy.js --database-url "$DATABASE_URL"
 
 echo "==> Writing Vault secrets read by pg_cron"
+calendar_token=""
+case "${TIME_CALENDAR_ENABLED:-0}" in
+  1|true) calendar_token="${TIME_CALENDAR_CRON_SECRET:?Missing Calendar cron secret}" ;;
+esac
 # psql does not substitute variables inside a DO body, so the values travel as session settings.
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -q \
   -v project_url="$PROJECT_URL_INTERNAL" \
+  -v calendar_token="$calendar_token" \
   -v fx_token="${MONEY_FX_SYNC_TOKEN:-}" <<'SQL'
 \o /dev/null
 select set_config('orbit.project_url', :'project_url', false),
+       set_config('orbit.calendar_token', :'calendar_token', false),
        set_config('orbit.fx_token', :'fx_token', false);
 \o
 do $$
@@ -29,9 +35,13 @@ declare
   wanted record;
   existing uuid;
 begin
+  if current_setting('orbit.calendar_token') = '' then
+    delete from vault.secrets where name = 'time_calendar_cron_secret';
+  end if;
   for wanted in
     select * from (values
       ('project_url', current_setting('orbit.project_url')),
+      ('time_calendar_cron_secret', current_setting('orbit.calendar_token')),
       ('money_fx_sync_token', current_setting('orbit.fx_token'))
     ) as v(name, value)
     where v.value <> ''

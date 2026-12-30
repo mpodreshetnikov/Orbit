@@ -91,3 +91,13 @@ SELECT cron.schedule(
   '*/5 * * * *',
   $$SELECT public.release_abandoned_record_processing()$$
 );
+
+-- Queue a pass only when the instance has opted into Google Calendar.
+SELECT cron.unschedule('time-calendar-sync')
+WHERE EXISTS (SELECT 1 FROM cron.job WHERE jobname = 'time-calendar-sync');
+
+SELECT cron.schedule(
+  'time-calendar-sync',
+  '* * * * *',
+  $$SELECT public.run_time_calendar_sync_http()$$
+);
