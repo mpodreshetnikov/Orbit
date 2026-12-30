@@ -458,11 +458,23 @@ BEGIN
   SELECT * INTO v_plan FROM public.time_plans WHERE id = v_link.plan_id FOR UPDATE;
   SELECT * INTO v_link FROM public.time_calendar_links WHERE id = v_link.id FOR UPDATE;
   IF v_plan.id IS NULL OR v_link.plan_id IS DISTINCT FROM v_plan.id THEN RETURN NULL; END IF;
+  -- Exclusion is about the owner's declined response, not the import window:
+  -- an existing projection can legitimately be outside this pull's window.
+  IF v_link.origin = 'google' AND v_event.payload->>'self_response' = 'declined'
+    AND NOT coalesce((v_account.settings->>'import_declined')::boolean,false) THEN
+    UPDATE public.time_plans SET deleted_at = coalesce(deleted_at,clock_timestamp()),updated_by = NULL
+      WHERE id = v_plan.id;
+    UPDATE public.time_calendar_links SET state = 'paused',can_write = false,conflict = NULL,error_code = NULL,
+      baseline = v_remote,remote_etag = v_event.etag,last_pulled_at = clock_timestamp() WHERE id = v_link.id;
+    DELETE FROM public.time_calendar_outbox WHERE link_id = v_link.id AND status IN ('pending','failed');
+    RETURN 'removed';
+  END IF;
   -- An unstored insert response can be recovered using the preassigned Google ID.
   IF v_link.state = 'pending_export' THEN
     IF v_event.payload->>'orbit_plan_id' IS DISTINCT FROM v_plan.id::text THEN RETURN NULL; END IF;
-    v_link.baseline := coalesce((SELECT payload FROM public.time_calendar_outbox WHERE link_id = v_link.id AND op = 'insert'
-      AND status IN ('pending','in_flight','failed') ORDER BY created_at,id LIMIT 1),v_remote);
+    -- A failed insert's queued payload may already contain later local edits.
+    -- Older uncertain inserts without a saved attempt conservatively retain those edits.
+    v_link.baseline := coalesce(nullif(v_link.baseline,'{}'::jsonb),v_remote);
   END IF;
   v_is_queued := EXISTS (SELECT FROM public.time_calendar_outbox WHERE link_id = v_link.id
     AND status IN ('pending','in_flight','failed') AND op <> 'delete');
@@ -551,7 +563,7 @@ BEGIN
         WHERE calendar_id = v_calendar.id AND NOT held RETURNING event LOOP
         PERFORM public.time_calendar_merge_event(p_worker_id,v_calendar,v_event);
       END LOOP;
-      v_counts := jsonb_set(v_counts,'{removed}',to_jsonb(v_vanished));
+      v_counts := jsonb_set(v_counts,'{removed}',to_jsonb((v_counts->>'removed')::bigint + v_vanished));
     END IF;
   END IF;
   UPDATE public.time_calendar_calendars SET page_token = p_next_page_token,

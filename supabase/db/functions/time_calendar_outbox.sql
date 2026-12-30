@@ -218,8 +218,13 @@ BEGIN
       AND EXISTS (SELECT FROM public.time_team_members tm JOIN public.time_teams t ON t.id = tm.team_id
         WHERE tm.team_id = c.team_id AND tm.member_id = c.member_id AND t.archived_at IS NULL)
       AND NOT EXISTS (SELECT FROM public.time_calendar_outbox busy WHERE busy.link_id = q.link_id AND busy.status = 'in_flight')
-    ORDER BY q.next_attempt_at,q.created_at,q.id LIMIT 1 FOR UPDATE OF q SKIP LOCKED;
+    ORDER BY q.next_attempt_at,q.created_at,q.id LIMIT 1 FOR UPDATE OF l,q SKIP LOCKED;
   IF NOT FOUND THEN RETURN NULL; END IF;
+  -- Preserve the first attempted insert separately from the mutable queued edits.
+  -- Retrying the preassigned Google ID cannot replace an event already inserted.
+  UPDATE public.time_calendar_links l SET baseline = q.payload
+  FROM public.time_calendar_outbox q WHERE q.id = v_op AND l.id = q.link_id
+    AND q.op = 'insert' AND l.remote_etag IS NULL AND l.baseline = '{}';
   UPDATE public.time_calendar_outbox q SET status = 'in_flight',worker_id = p_worker_id,attempts = attempts + 1,
     op = CASE WHEN q.op = 'insert' AND l.remote_etag IS NOT NULL THEN 'patch' ELSE q.op END
   FROM public.time_calendar_links l WHERE q.id = v_op AND l.id = q.link_id;
@@ -279,7 +284,9 @@ BEGIN
   SELECT * INTO STRICT v_link FROM public.time_calendar_links WHERE id = v_op.link_id;
   SELECT * INTO v_plan FROM public.time_plans WHERE id = v_link.plan_id FOR UPDATE;
   SELECT * INTO STRICT v_link FROM public.time_calendar_links WHERE id = v_op.link_id FOR UPDATE;
-  IF v_link.state = 'detached' THEN
+  -- The account may have excluded this projection while a request was in flight.
+  -- A stale success must not restore it or enqueue more remote writes.
+  IF v_link.state IN ('detached','paused','remote_deleted') OR NOT v_link.can_write THEN
     UPDATE public.time_calendar_outbox SET status = 'done',worker_id = NULL,done_at = now() WHERE id = v_op.id;
     RETURN;
   END IF;
@@ -305,11 +312,19 @@ BEGIN
     RAISE invalid_parameter_value USING MESSAGE = 'Invalid calendar response';
   END IF;
   SELECT * INTO STRICT v_calendar FROM public.time_calendar_calendars WHERE id = v_link.calendar_id;
-  v_baseline := v_link.baseline || v_op.payload;
+  -- A retry may have a newer queued payload than the insert Google accepted.
+  -- The saved first attempt is the merge base even for a 409 followed by GET.
+  v_baseline := CASE WHEN v_op.op = 'insert' THEN
+    coalesce(nullif(v_link.baseline,'{}'::jsonb),p_event->'snapshot')
+    ELSE v_link.baseline || v_op.payload END;
   UPDATE public.time_calendar_links SET baseline = v_baseline,remote_etag = p_event->>'etag',last_pushed_at = now(),
-    error_code = NULL,state = CASE WHEN conflict IS NULL THEN 'synced' ELSE 'conflict' END WHERE id = v_link.id;
+    error_code = NULL,state = CASE WHEN conflict IS NOT NULL THEN 'conflict'
+      WHEN v_op.op = 'insert' THEN 'pending_push' ELSE 'synced' END WHERE id = v_link.id;
   PERFORM public.time_calendar_merge_event(p_worker_id,v_calendar,p_event);
   SELECT * INTO STRICT v_link FROM public.time_calendar_links WHERE id = v_op.link_id;
+  IF v_link.state IN ('detached','paused','remote_deleted') OR NOT v_link.can_write OR v_link.plan_id IS NULL THEN
+    RETURN;
+  END IF;
   SELECT * INTO STRICT v_plan FROM public.time_plans WHERE id = v_link.plan_id;
   v_payload := public.time_calendar_patch(v_link.baseline,public.time_calendar_plan_snapshot(v_plan,v_account.settings),
     ARRAY(SELECT jsonb_array_elements_text(v_link.conflict->'groups')));
