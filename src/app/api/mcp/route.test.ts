@@ -147,7 +147,9 @@ describe("POST /api/mcp", () => {
 
     it("limits the tool registry to the live Time grant scopes", async () => {
       timeGrant("time:read time:draft", ["time:read"]);
-      expect(await toolNames()).not.toContain("time_propose");
+      const names = await toolNames();
+      expect(names).toContain("time_list_tasks");
+      expect(names.filter((name) => /propose|withdraw|confirm/.test(name))).toEqual([]);
     });
 
     it.each(["time:write", "time:draft", "time:read health:read", "time:read money:read"])(

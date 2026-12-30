@@ -275,6 +275,7 @@
       "taskSearch": "Search by task name or identifier",
       "showClosed": "Show completed and canceled tasks",
       "closedWarning": "This task is closed. Starting the timer keeps its status.",
+      "confirmClosedTask": "Track time on this closed task",
       "chooseSlot": "Choose a plan slot",
       "selectedPlan": "Selected plan slot",
       "slotNumber": "Slot {number}",

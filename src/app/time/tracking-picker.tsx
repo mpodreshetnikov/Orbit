@@ -83,7 +83,10 @@ export function TrackingPicker({
   const linkedPlans = selectedTask
     ? availablePlans.filter((plan) => plan.task_id === selectedTask.id)
     : [];
-  const selectedIsClosed = closed(selectedTask ?? tasksById.get(selectedPlan?.task_id ?? ""));
+  const selectedTargetTaskId =
+    selectedPlan?.task_id ??
+    (selectedPlanId && selectedPlanId === target?.planId ? target?.taskId : undefined);
+  const selectedIsClosed = closed(selectedTask ?? tasksById.get(selectedTargetTaskId ?? ""));
   const requestBusy = pending || createTask.isPending;
   const chosenProjectIds = new Set(
     (catalog.data?.teams ?? [])
@@ -134,6 +137,8 @@ export function TrackingPicker({
       onSubmit={(event) => {
         event.preventDefault();
         const fields = new FormData(event.currentTarget);
+        const allowClosedTask = selectedIsClosed && fields.get("confirmClosedTask") === "on";
+        if (selectedIsClosed && !allowClosedTask) return;
         void (async () => {
           let taskId = selectedTask?.id;
           let planId = selectedPlanId;
@@ -168,6 +173,7 @@ export function TrackingPicker({
             ...(planId && planId !== "without" ? { plan_id: planId } : {}),
             ...(name ? { title: name } : {}),
             ...(minutes ? { started_ago: minutes } : {}),
+            ...(allowClosedTask ? { allow_closed_task: true } : {}),
           });
         })();
       }}
@@ -250,12 +256,19 @@ export function TrackingPicker({
         </p>
       )}
       {selectedIsClosed && (
-        <p
-          role="status"
-          className="rounded-md bg-amber-50 p-2 text-sm text-amber-900 dark:bg-amber-950 dark:text-amber-200"
-        >
-          {t("closedWarning")}
-        </p>
+        <div className="space-y-2 rounded-md bg-amber-50 p-2 text-sm text-amber-900 dark:bg-amber-950 dark:text-amber-200">
+          <p role="status">{t("closedWarning")}</p>
+          <label className="flex items-center gap-2 font-medium">
+            <input
+              key={selected}
+              type="checkbox"
+              name="confirmClosedTask"
+              className="size-4 shrink-0 accent-teal-700"
+              required
+            />
+            {t("confirmClosedTask")}
+          </label>
+        </div>
       )}
       {linkedPlans.length > 1 && (
         <Label className="grid gap-1">

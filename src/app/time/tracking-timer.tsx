@@ -85,7 +85,6 @@ export function TrackingTimerProvider({
   const [invalidMoment, setInvalidMoment] = useState(false);
   const hiddenAt = useRef<number | null>(null);
   const state = query.data?.state;
-  const sessionId = state?.primary_session_id ?? query.data?.sessions[0]?.id;
   const clockOffset = query.data?.clockOffset ?? 0;
   const zone = settings.time_zone ?? workspace.time_zone;
   const running = state?.status === "running";
@@ -189,9 +188,13 @@ export function TrackingTimerProvider({
     return () => document.removeEventListener("visibilitychange", onVisibility);
   }, [clockOffset, running, show]);
 
-  const primaryInterval = query.data?.intervals.find(
-    (interval) => interval.session_id === sessionId && !interval.end_at && !interval.deleted_at,
-  );
+  const editInterval =
+    dialog?.kind === "moment" && dialog.action === "edit_start"
+      ? query.data?.intervals.find(
+          (interval) =>
+            interval.session_id === dialog.sessionId && !interval.end_at && !interval.deleted_at,
+        )
+      : undefined;
   const momentHeading =
     dialog?.kind === "moment"
       ? dialog.action === "edit_start"
@@ -285,9 +288,7 @@ export function TrackingTimerProvider({
                   type="datetime-local"
                   required
                   defaultValue={trackingLocalInput(
-                    dialog.action === "edit_start" && primaryInterval
-                      ? primaryInterval.start_at
-                      : Date.now() + clockOffset,
+                    editInterval?.start_at ?? Date.now() + clockOffset,
                     zone,
                   )}
                 />

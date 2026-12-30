@@ -69,6 +69,7 @@ type WorkChoice = {
   plan_id?: string;
   title?: string;
   started_ago?: number;
+  allow_closed_task?: boolean;
 };
 
 export type TrackingTimerAction =
