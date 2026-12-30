@@ -1,4 +1,4 @@
--- Verify the common upgrade checkpoint before any Time catalog rows can be moved.
+-- Verify the Time release after deploy.sql and the migration ledger are up to date.
 -- Check deployment metadata only. Return a fixed token and no database values.
 BEGIN READ ONLY;
 SET LOCAL statement_timeout = '4s';
@@ -15,7 +15,8 @@ migration_status AS (
   SELECT (SELECT array_agg(version ORDER BY version) FROM expected_versions) =
          (SELECT array_agg(version ORDER BY version) FROM actual_versions)
      AND (SELECT count(*) FROM actual_versions WHERE version IN
-          ('20261229090000', '20261229100000', '20261229110000')) = 3 AS ok
+          ('20261229090000', '20261229100000', '20261229110000',
+           '20261229120000', '20261230090000')) = 5 AS ok
 ),
 required_tables(name, authenticated_select) AS (
   VALUES
@@ -36,7 +37,7 @@ table_status AS (
     AND c.relkind IN ('r', 'p')
 ),
 time_table_count AS (
-  SELECT count(*) = 12 AS ok FROM pg_class c
+  SELECT count(*) >= 71 AND bool_and(c.relrowsecurity) AS ok FROM pg_class c
   WHERE c.relnamespace = 'public'::regnamespace AND c.relkind IN ('r', 'p')
     AND left(c.relname, 5) = 'time_'
 ),
@@ -63,11 +64,19 @@ allowlist_trigger_status AS (
   ) AS ok
 ),
 catalog_status AS (
-  SELECT NOT EXISTS (
-    SELECT 1 FROM pg_class c
-    WHERE c.relnamespace = 'public'::regnamespace
-      AND c.relname IN ('time_projects', 'time_directions', 'time_tasks', 'time_weekly_goals')
-  ) AS ok
+  SELECT count(*) = 4 AS ok
+  FROM pg_class c
+  JOIN pg_attribute a ON a.attrelid = c.oid AND a.attname = 'workspace_id'
+    AND a.attnum > 0 AND NOT a.attisdropped AND a.attnotnull
+  WHERE c.relnamespace = 'public'::regnamespace AND c.relkind IN ('r', 'p')
+    AND c.relname IN ('time_projects', 'time_directions', 'time_tasks', 'time_weekly_goals')
+),
+oauth_status AS (
+  SELECT count(*) = 2 AND to_regclass('public.mcp_oauth_grants_rotation') IS NOT NULL AS ok
+  FROM pg_attribute a
+  WHERE a.attrelid = to_regclass('public.mcp_oauth_authorization_codes')
+    AND a.attname IN ('time_consent_team_id', 'time_replayed_at')
+    AND a.attnum > 0 AND NOT a.attisdropped
 )
 SELECT CASE WHEN current_setting('server_version_num')::integer >= 170000
   AND nullif(:'deploy_sha', '') = (SELECT git_sha FROM public.db_deploy_log ORDER BY id DESC LIMIT 1)
@@ -77,6 +86,7 @@ SELECT CASE WHEN current_setting('server_version_num')::integer >= 170000
   AND (SELECT ok FROM function_status)
   AND (SELECT ok FROM allowlist_trigger_status)
   AND (SELECT ok FROM catalog_status)
+  AND (SELECT ok FROM oauth_status)
   THEN 'VERIFIED' ELSE 'UNVERIFIED' END;
 
 ROLLBACK;

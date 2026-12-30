@@ -71,24 +71,21 @@ commit;
 SQL
 fi
 
-# Both upgrade paths reach this checkpoint. The next release can migrate a
-# legacy catalog only after operator setup. Report readiness without printing
-# SQL output or connection errors to public logs. Diagnostics are advisory.
-if [[ ! -f supabase/migrations/20261229120000_time_catalog.sql ]]; then
-  time_migration_versions=()
-  for time_migration in supabase/migrations/*.sql; do
-    time_migration_name=${time_migration##*/}
-    time_migration_versions+=("${time_migration_name%%_*}")
-  done
-  time_versions_csv=$(IFS=,; printf '%s' "${time_migration_versions[*]}")
-  if time_result=$(PGCONNECT_TIMEOUT=3 timeout 12s psql "$DATABASE_URL" -X -qAt -v ON_ERROR_STOP=1 \
-    -v "migration_versions=$time_versions_csv" -v "deploy_sha=${GIT_SHA:-}" \
-    -f deploy/lib/verify-time-schema.sql 2>/dev/null) \
-    && [[ "$time_result" == VERIFIED ]]; then
-    printf '%s\n' '::notice::Orbit Time schema verified at 20261229110000, standard catalog path'
-  else
-    printf '%s\n' '::notice::Orbit Time schema verification unavailable'
-  fi
+# Report the post-deploy schema check without exposing SQL output or connection
+# errors to public logs. Diagnostics are advisory and never change application data.
+time_migration_versions=()
+for time_migration in supabase/migrations/*.sql; do
+  time_migration_name=${time_migration##*/}
+  time_migration_versions+=("${time_migration_name%%_*}")
+done
+time_versions_csv=$(IFS=,; printf '%s' "${time_migration_versions[*]}")
+if time_result=$(PGCONNECT_TIMEOUT=3 timeout 12s psql "$DATABASE_URL" -X -qAt -v ON_ERROR_STOP=1 \
+  -v "migration_versions=$time_versions_csv" -v "deploy_sha=${GIT_SHA:-}" \
+  -f deploy/lib/verify-time-schema.sql 2>/dev/null) \
+  && [[ "$time_result" == VERIFIED ]]; then
+  printf '%s\n' '::notice::Orbit Time deployment schema verified'
+else
+  printf '%s\n' '::notice::Orbit Time schema verification unavailable'
 fi
 
 echo "==> Database is at ${GIT_SHA:-this commit}"
