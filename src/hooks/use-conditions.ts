@@ -164,7 +164,8 @@ async function fetchConditionDetail(conditionId: string): Promise<ConditionDetai
     .map((r) => ({ recordId: r.record_id as string, code: r.supporting_obs_code as string | null }))
     .filter((c): c is { recordId: string; code: string } => Boolean(c.code));
 
-  let observations: Array<Record<string, unknown>> = [];
+  // Every nonempty code passed to observationFor contributes a citation above.
+  let observations: Array<Record<string, unknown>>;
   if (citations.length > 0) {
     const { data: obsRows, error: obsError } = await supabase
       .from("record_observations")

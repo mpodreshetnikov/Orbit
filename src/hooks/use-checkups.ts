@@ -46,22 +46,17 @@ async function fetchCheckupItems(
 
   let items = (data || []).map((row) => rowToCheckupItem(row));
 
-  if (filters.dueWindow === "overdue") {
+  const overdue = filters.dueWindow === "overdue";
+  if (overdue || filters.dueWindow === "upcoming") {
     const today = new Date().toISOString().slice(0, 10);
     items = items.filter(
-      (i) => i.next_due_at != null && i.next_due_at < today && i.status === "active",
-    );
-  } else if (filters.dueWindow === "upcoming") {
-    const today = new Date().toISOString().slice(0, 10);
-    items = items.filter(
-      (i) => i.next_due_at != null && i.next_due_at >= today && i.status === "active",
+      ({ next_due_at: due, status }) =>
+        (overdue ? (due ?? today) < today : (due ?? "") >= today) && status === "active",
     );
   }
 
   if (filters.conditionId) {
-    items = items.filter((i) =>
-      i.why_links.some((l) => l.type === "condition" && l.id === filters.conditionId),
-    );
+    items = items.filter((i) => i.why_links.some((l) => l.id === filters.conditionId));
   }
 
   return items;

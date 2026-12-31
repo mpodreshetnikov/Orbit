@@ -159,10 +159,9 @@ async function updateMedicalRecord({
   const { llm_suggested_checkup_completions, ...rest } = updates;
   const payload: MedicalRecordUpdate = {
     ...rest,
-    llm_suggested_checkup_completions:
-      llm_suggested_checkup_completions === undefined
-        ? undefined
-        : (llm_suggested_checkup_completions as unknown as Json),
+    llm_suggested_checkup_completions: llm_suggested_checkup_completions as unknown as
+      | Json
+      | undefined,
   };
 
   const { data, error } = await supabase
@@ -193,7 +192,6 @@ export function useUpdateMedicalRecord() {
       queryClient.invalidateQueries({
         queryKey: ["medical-records"],
         predicate: (query) =>
-          query.queryKey[0] === "medical-records" &&
           (query.queryKey[1] as MedicalRecordFilters)?.person_id === data.person_id,
       });
       // Invalidate condition-related queries (record info like title/date may have changed)
