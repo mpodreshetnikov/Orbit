@@ -67,7 +67,7 @@ function show() {
   Object.defineProperties(area, {
     scrollHeight: { configurable: true, value: 500 },
     clientHeight: { value: 180 },
-    scrollBy: { value: scrollBy },
+    scrollBy: { configurable: true, value: scrollBy },
   });
   vi.spyOn(area, "getBoundingClientRect").mockReturnValue(rect(20, 200));
   const handle = screen.getByRole("button", { name: "Drag to move Source task" });
@@ -137,6 +137,8 @@ describe("task pointer sorting", () => {
     expect(screen.queryByText("Source task")).not.toBeInTheDocument();
 
     fireEvent.pointerDown(handle, touch);
+    fireEvent.pointerMove(handle, { ...touch, clientY: 108 });
+    expect(screen.queryByText("Source task")).not.toBeInTheDocument();
     act(() => vi.advanceTimersByTime(349));
     expect(screen.queryByText("Source task")).not.toBeInTheDocument();
     act(() => vi.advanceTimersByTime(1));
@@ -175,6 +177,8 @@ describe("task pointer sorting", () => {
     expect(screen.queryByText("Source task")).not.toBeInTheDocument();
 
     fireEvent.pointerDown(handle, mouse);
+    act(() => vi.advanceTimersByTime(350));
+    expect(screen.queryByText("Source task")).not.toBeInTheDocument();
     fireEvent.pointerDown(handle, other);
     fireEvent.pointerMove(handle, { ...other, clientY: 145 });
     expect(screen.queryByText("Source task")).not.toBeInTheDocument();
@@ -192,15 +196,23 @@ describe("task pointer sorting", () => {
     expect(screen.queryByText("Source task")).not.toBeInTheDocument();
   });
 
-  it("scrolls the viewport upwards at reduced speed when the nearest panel cannot scroll", () => {
+  it("scrolls the viewport upwards at reduced speed when only the document body can scroll", () => {
     const { area, handle, scrollBy, commitDrop } = show();
     Object.defineProperty(area, "scrollHeight", { value: area.clientHeight });
     const scrollViewport = vi.spyOn(window, "scrollBy").mockImplementation(() => undefined);
     vi.mocked(window.matchMedia).mockReturnValue({ matches: true } as MediaQueryList);
     const mouse = { pointerId: 7, pointerType: "mouse", button: 0, clientX: 24 };
-
-    fireEvent.pointerDown(handle, { ...mouse, clientY: 100 });
-    fireEvent.pointerMove(handle, { ...mouse, clientX: -10, clientY: 18 });
+    const body = document.body;
+    const overflow = body.style.overflowY;
+    body.style.overflowY = "auto";
+    vi.spyOn(body, "scrollHeight", "get").mockReturnValue(600);
+    vi.spyOn(body, "clientHeight", "get").mockReturnValue(240);
+    try {
+      fireEvent.pointerDown(handle, { ...mouse, clientY: 100 });
+      fireEvent.pointerMove(handle, { ...mouse, clientX: -10, clientY: 18 });
+    } finally {
+      body.style.overflowY = overflow;
+    }
 
     expect(scrollBy).not.toHaveBeenCalled();
     expect(scrollViewport).toHaveBeenCalledExactlyOnceWith({ top: -6, behavior: "instant" });
@@ -208,6 +220,31 @@ describe("task pointer sorting", () => {
     fireEvent.pointerCancel(handle, mouse);
     expect(commitDrop).not.toHaveBeenCalled();
     expect(screen.queryByText("Source task")).not.toBeInTheDocument();
+  });
+
+  it("follows horizontal and vertical movement and only scrolls outside the panel's edge boundary", () => {
+    const { handle, scrollBy } = show();
+    const frame = vi.mocked(window.requestAnimationFrame);
+    const mouse = { pointerId: 4, pointerType: "mouse", button: 0 };
+    fireEvent.pointerDown(handle, { ...mouse, clientX: 20, clientY: 100 });
+    fireEvent.pointerMove(handle, { ...mouse, clientX: 20, clientY: 65 });
+    expect(screen.getByText("Source task")).toHaveStyle({ left: "32px", top: "81px" });
+    expect(scrollBy).not.toHaveBeenCalled();
+
+    const move = (clientX: number, clientY: number) => {
+      fireEvent.pointerMove(handle, { ...mouse, clientX, clientY });
+      act(() => frame.mock.calls.at(-1)?.[0](0));
+    };
+    move(44, 65);
+    expect(screen.getByText("Source task")).toHaveStyle({ left: "56px", top: "81px" });
+    expect(scrollBy).not.toHaveBeenCalled();
+    move(44, 64);
+    expect(screen.getByText("Source task")).toHaveStyle({ left: "56px", top: "80px" });
+    expect(scrollBy).toHaveBeenNthCalledWith(1, { top: -1, behavior: "instant" });
+    move(44, 155);
+    expect(scrollBy).toHaveBeenCalledTimes(1);
+    move(44, 156);
+    expect(scrollBy).toHaveBeenNthCalledWith(2, { top: 1, behavior: "instant" });
   });
 
   it("uses the latest destination and callback and drops nothing over a gap", () => {
@@ -259,6 +296,9 @@ describe("task pointer sorting", () => {
     expect(vi.getTimerCount()).toBe(timers + 1);
     fireEvent.pointerCancel(handle, touch);
     expect(vi.getTimerCount()).toBe(timers);
+    expect(window.cancelAnimationFrame).not.toHaveBeenCalled();
+    fireEvent.lostPointerCapture(handle, touch);
+    expect(window.cancelAnimationFrame).not.toHaveBeenCalled();
     fireEvent.pointerDown(handle, touch);
     expect(vi.getTimerCount()).toBe(timers + 1);
     view.unmount();
@@ -268,14 +308,29 @@ describe("task pointer sorting", () => {
     expect(commitDrop).not.toHaveBeenCalled();
   });
 
-  it("keeps a drag preview but does not scroll a panel outside the viewport", () => {
-    const { handle, area, scrollBy } = show();
-    vi.mocked(area.getBoundingClientRect).mockReturnValue(rect(250, 400));
+  it.each([rect(250, 400), rect(160, 160)])(
+    "keeps the preview when a panel has no visible height",
+    (panel) => {
+      const { handle, area, scrollBy } = show();
+      vi.mocked(area.getBoundingClientRect).mockReturnValue(panel);
+      const mouse = { pointerId: 7, pointerType: "mouse", button: 0, clientX: 24 };
+      fireEvent.pointerDown(handle, { ...mouse, clientY: 100 });
+      fireEvent.pointerMove(handle, { ...mouse, clientY: 40 });
+
+      expect(screen.getByText("Source task")).toHaveStyle({ top: "56px" });
+      expect(scrollBy).not.toHaveBeenCalled();
+    },
+  );
+
+  it("can still reorder when the scroll container has no scrollBy method", () => {
+    const { handle, area, commitDrop, drop } = show();
+    Reflect.deleteProperty(area, "scrollBy");
     const mouse = { pointerId: 7, pointerType: "mouse", button: 0, clientX: 24 };
     fireEvent.pointerDown(handle, { ...mouse, clientY: 100 });
-    fireEvent.pointerMove(handle, { ...mouse, clientY: 40 });
-
-    expect(screen.getByText("Source task")).toHaveStyle({ top: "56px" });
-    expect(scrollBy).not.toHaveBeenCalled();
+    fireEvent.pointerMove(handle, { ...mouse, clientY: 195 });
+    expect(screen.getByText("Source task")).toBeVisible();
+    fireEvent.pointerUp(handle, { ...mouse, clientY: 195 });
+    expect(commitDrop).toHaveBeenCalledExactlyOnceWith("source", drop);
+    expect(screen.queryByText("Source task")).not.toBeInTheDocument();
   });
 });

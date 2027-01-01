@@ -331,11 +331,16 @@ export function TaskCard({
   const directionAvailable = availableDirections?.some(
     (direction) => direction.id === selectedDirection,
   );
-  const teamSettings = (id: string) => placement?.teamMembers?.find((team) => team.teamId === id);
-  const assignees = teamSettings(selectedTeam)?.people ?? (selectedTeam === teamId ? people : []);
-  const delegates =
-    teamSettings(selectedTeam)?.delegates ?? (selectedTeam === teamId ? placement?.delegates : []);
-  const editUnit = teamSettings(selectedTeam)?.estimateUnit ?? unit;
+  function teamRoster(id: string) {
+    const settings = placement?.teamMembers?.find((team) => team.teamId === id);
+    const currentTeam = id === teamId;
+    return {
+      assignees: settings?.people ?? (currentTeam ? people : []),
+      delegates: settings?.delegates ?? (currentTeam ? (placement?.delegates ?? []) : []),
+      estimateUnit: settings?.estimateUnit ?? unit,
+    };
+  }
+  const { assignees, delegates, estimateUnit: editUnit } = teamRoster(selectedTeam);
   const estimateOptions = taskEstimates[editUnit as keyof typeof taskEstimates];
   const moveChanges = Boolean(
     editor &&
@@ -353,7 +358,7 @@ export function TaskCard({
     editor &&
     selectedDelegate &&
     editor.baselinePlacement.delegate_member_id !== selectedDelegate &&
-    !delegates?.some((person) => person.id === selectedDelegate),
+    !delegates.some((person) => person.id === selectedDelegate),
   );
   const invalidAssignee = Boolean(
     editor &&
@@ -376,23 +381,20 @@ export function TaskCard({
 
   function changeTeam(id: string) {
     if (!editor) return;
-    const destination = teamSettings(id);
-    const destinationPeople = destination?.people ?? (id === teamId ? people : []);
-    const destinationDelegates =
-      destination?.delegates ?? (id === teamId ? placement?.delegates : []);
+    const destination = teamRoster(id);
     const assignee = editor.fields.assignee_member_id;
     changePlacement(
       {
         team_id: id,
-        delegate_member_id: destinationDelegates?.some((person) => person.id === selectedDelegate)
+        delegate_member_id: destination.delegates.some((person) => person.id === selectedDelegate)
           ? selectedDelegate
           : "",
       },
       {
-        assignee_member_id: destinationPeople.some((person) => person.id === assignee)
+        assignee_member_id: destination.assignees.some((person) => person.id === assignee)
           ? assignee
           : "",
-        estimate: (destination?.estimateUnit ?? unit) === editUnit ? editor.fields.estimate : "",
+        estimate: destination.estimateUnit === editUnit ? editor.fields.estimate : "",
       },
     );
   }
@@ -656,12 +658,12 @@ export function TaskCard({
                   >
                     <option value="">{t("none")}</option>
                     {selectedDelegate &&
-                      !delegates?.some((person) => person.id === selectedDelegate) && (
+                      !delegates.some((person) => person.id === selectedDelegate) && (
                         <option value={selectedDelegate} disabled>
                           {t("unavailableMember")}
                         </option>
                       )}
-                    {delegates?.map((person) => (
+                    {delegates.map((person) => (
                       <option value={person.id} key={person.id}>
                         {person.name}
                       </option>

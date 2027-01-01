@@ -43,13 +43,16 @@ function edgeScroll(point: Point, parent?: HTMLElement) {
   const bottom = Math.min(window.innerHeight, rect?.bottom ?? window.innerHeight);
   const edge = Math.min(64, (bottom - top) / 4);
   if (edge <= 0) return;
-  const speed =
-    point.y < top + edge
-      ? -Math.ceil((top + edge - point.y) / divisor)
-      : point.y > bottom - edge
-        ? Math.ceil((point.y - bottom + edge) / divisor)
-        : 0;
+  const above = Math.max(0, top + edge - point.y);
+  const below = Math.max(0, point.y - bottom + edge);
+  const speed = Math.ceil(below / divisor) - Math.ceil(above / divisor);
   if (speed) (parent ?? window).scrollBy?.({ top: speed, behavior: "instant" });
+}
+
+function cancelGestureCallbacks(gesture: Gesture | undefined) {
+  if (!gesture) return;
+  if (gesture.timer !== undefined) window.clearTimeout(gesture.timer);
+  if (gesture.frame !== undefined) window.cancelAnimationFrame(gesture.frame);
 }
 
 export function useTaskSortDrag({
@@ -69,26 +72,25 @@ export function useTaskSortDrag({
   });
 
   function stop() {
-    const gesture = active.current;
-    if (gesture?.timer !== undefined) window.clearTimeout(gesture.timer);
-    if (gesture?.frame !== undefined) window.cancelAnimationFrame(gesture.frame);
+    cancelGestureCallbacks(active.current);
     active.current = undefined;
     setPreview(undefined);
   }
 
-  useEffect(() => {
-    function escape(event: KeyboardEvent) {
-      if (event.key === "Escape" && active.current) stop();
-    }
-    window.addEventListener("keydown", escape);
-    return () => {
-      window.removeEventListener("keydown", escape);
-      const gesture = active.current;
-      if (gesture?.timer !== undefined) window.clearTimeout(gesture.timer);
-      if (gesture?.frame !== undefined) window.cancelAnimationFrame(gesture.frame);
-    };
+  useEffect(
+    () => {
+      function escape(event: KeyboardEvent) {
+        if (event.key === "Escape" && active.current) stop();
+      }
+      window.addEventListener("keydown", escape);
+      return () => {
+        window.removeEventListener("keydown", escape);
+        cancelGestureCallbacks(active.current);
+      };
+    },
     // Stryker disable next-line ArrayDeclaration: both [] and one constant string keep the listener for the mounted lifetime.
-  }, []);
+    [],
+  );
 
   function hovered(gesture: Gesture) {
     const { x, y } = gesture.point;
@@ -137,9 +139,7 @@ export function useTaskSortDrag({
         active.current = gesture;
         event.currentTarget.setPointerCapture?.(event.pointerId);
         if (event.pointerType === "touch") {
-          gesture.timer = window.setTimeout(() => {
-            if (active.current === gesture) activate(gesture);
-          }, 350);
+          gesture.timer = window.setTimeout(() => activate(gesture), 350);
         }
       },
       onPointerMove(event: React.PointerEvent<HTMLButtonElement>) {

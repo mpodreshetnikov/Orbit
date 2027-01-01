@@ -92,6 +92,8 @@ describe("create a Time task", () => {
     const team = screen.getByRole("combobox", { name: labels.team });
     const project = screen.getByRole("combobox", { name: labels.project });
     const direction = screen.getByRole("combobox", { name: labels.direction });
+    expect(team).toBeEnabled();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     expect(direction).toHaveValue("direction-1");
 
     fireEvent.change(team, { target: { value: "team-2" } });
@@ -360,9 +362,14 @@ describe("Time task card placement", () => {
     fireEvent.click(screen.getByRole("button", { name: labels.edit }));
 
     expect(screen.getByRole("combobox", { name: labels.team })).toHaveValue("team-2");
-    expect(screen.getByRole("combobox", { name: labels.project })).toHaveValue("");
+    const project = screen.getByRole("combobox", { name: labels.project });
+    expect(project).toHaveDisplayValue(labels.noProject);
+    expect(within(project).queryByRole("option", { name: labels.unavailableProject })).toBeNull();
     const direction = screen.getByRole("combobox", { name: labels.direction });
-    expect(direction).toHaveValue("");
+    expect(direction).toHaveDisplayValue(labels.noDirection);
+    expect(
+      within(direction).queryByRole("option", { name: labels.unavailableDirection }),
+    ).toBeNull();
     expect(direction).toBeDisabled();
     expect(screen.getByRole("combobox", { name: delegateLabel })).toHaveValue("");
   });
@@ -417,6 +424,16 @@ describe("Time task card placement", () => {
     });
     expect(assignee).toHaveDisplayValue(labels.unassigned);
     expect(delegate).toHaveDisplayValue(labels.none);
+    expect(
+      within(assignee)
+        .getAllByRole("option")
+        .map((option) => option.textContent),
+    ).toEqual([labels.unassigned]);
+    expect(
+      within(delegate)
+        .getAllByRole("option")
+        .map((option) => option.textContent),
+    ).toEqual([labels.none]);
     expect(screen.getByRole("combobox", { name: labels.estimate })).toHaveValue("3");
     await act(async () =>
       fireEvent.click(screen.getByRole("button", { name: messages.common.save })),
@@ -475,30 +492,37 @@ describe("Time task card placement", () => {
     },
   );
 
-  it.each(["team", "project", "direction"] as const)(
+  it.each(["team", "project", "direction", "catalog"] as const)(
     "holds a move when its destination %s becomes unavailable",
     (missing) => {
-      const { save, update } = taskCard();
+      const direction = { id: "direction-4", name: "Seedbed", projectId: "project-1" };
+      const available = { ...placement, directions: [...directions, direction] };
+      const { save, update } = taskCard({
+        detail: missing === "project" ? { ...detail, direction_id: null } : detail,
+        placement: available,
+      });
       fireEvent.click(screen.getByRole("button", { name: labels.edit }));
-      fireEvent.change(screen.getByRole("combobox", { name: labels.team }), {
-        target: { value: "team-2" },
-      });
-      fireEvent.change(screen.getByRole("combobox", { name: labels.project }), {
-        target: { value: "project-2" },
-      });
-      fireEvent.change(screen.getByRole("combobox", { name: labels.direction }), {
-        target: { value: "direction-2" },
-      });
+      const controls = {
+        team: [labels.team, "team-2"],
+        project: [labels.project, "project-2"],
+        direction: [labels.direction, direction.id],
+        catalog: [labels.team, "team-2"],
+      };
+      const [name, value] = controls[missing];
+      fireEvent.change(screen.getByRole("combobox", { name }), { target: { value } });
       const submit = screen.getByRole("button", { name: messages.common.save });
       expect(submit).toBeEnabled();
 
       update({
-        placement: {
-          ...placement,
-          teams: missing === "team" ? [teams[0]] : teams,
-          projects: missing === "project" ? [projects[0]] : projects,
-          directions: missing === "direction" ? [directions[0], directions[2]] : directions,
-        },
+        placement:
+          missing === "catalog"
+            ? undefined
+            : {
+                ...available,
+                teams: missing === "team" ? [teams[0]] : teams,
+                projects: missing === "project" ? [projects[0]] : projects,
+                directions: missing === "direction" ? directions : available.directions,
+              },
       });
 
       expect(submit).toBeDisabled();
@@ -506,13 +530,39 @@ describe("Time task card placement", () => {
     },
   );
 
+  it("keeps a rebased move unsaved when the task has acquired an inherited placement", () => {
+    const { save, update } = taskCard();
+    fireEvent.click(screen.getByRole("button", { name: labels.edit }));
+    fireEvent.change(screen.getByRole("combobox", { name: labels.project }), {
+      target: { value: "project-2" },
+    });
+    const submit = screen.getByRole("button", { name: messages.common.save });
+    expect(submit).toBeEnabled();
+    const attached = { parent_task_id: "parent", revision: 3 };
+    update({ task: { ...task, ...attached }, detail: { ...detail, ...attached } });
+    fireEvent.click(screen.getByRole("button", { name: labels.keepDraft }));
+
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.queryByRole("combobox", { name: labels.project })).not.toBeInTheDocument();
+    expect(submit).toBeDisabled();
+    fireEvent.submit(submit.closest("form")!);
+    expect(save).not.toHaveBeenCalled();
+  });
+
   it("allows updating a title without moving a task from its unavailable placement", async () => {
     const { save } = taskCard({
-      detail: { ...detail, project_id: "archived-project", direction_id: "archived-direction" },
+      detail: {
+        ...detail,
+        project_id: "archived-project",
+        direction_id: "archived-direction",
+        assignee_member_id: "former-person",
+        delegate_member_id: "former-agent",
+      },
     });
     fireEvent.click(screen.getByRole("button", { name: labels.edit }));
     expect(screen.getByRole("option", { name: labels.unavailableProject })).toBeDisabled();
     expect(screen.getByRole("option", { name: labels.unavailableDirection })).toBeDisabled();
+    expect(screen.getAllByRole("option", { name: labels.unavailableMember })).toHaveLength(2);
     fireEvent.change(screen.getByRole("textbox", { name: labels.title }), {
       target: { value: "New title" },
     });
@@ -542,6 +592,14 @@ describe("Time task card placement", () => {
       fireEvent.click(screen.getByRole("button", { name: labels.copyIdentifier }));
       expect(await screen.findByText(labels.copied, { exact: true })).toBeVisible();
       expect(writeText).toHaveBeenCalledExactlyOnceWith("HOME-1");
+      writeText.mockRejectedValueOnce(new Error("Clipboard denied"));
+      await act(async () =>
+        fireEvent.click(screen.getByRole("button", { name: labels.copyIdentifier })),
+      );
+      expect(screen.queryByText(labels.copied, { exact: true })).not.toBeInTheDocument();
+      Reflect.deleteProperty(navigator, "clipboard");
+      fireEvent.click(screen.getByRole("button", { name: labels.copyIdentifier }));
+      expect(writeText).toHaveBeenCalledTimes(2);
     } finally {
       if (clipboard) Object.defineProperty(navigator, "clipboard", clipboard);
       else Reflect.deleteProperty(navigator, "clipboard");
@@ -635,6 +693,25 @@ it("keeps editing on an IME Enter or keyboard repeat and advances after one comm
   expect(screen.queryByRole("textbox", { name: labels.title })).not.toBeInTheDocument();
 });
 
+it.each([false, true])(
+  "saves with Enter (Shift: %s) when creation shortcuts are unavailable",
+  async (shiftKey) => {
+    const { save } = taskCard();
+    fireEvent.click(screen.getByRole("button", { name: labels.edit }));
+    const title = screen.getByRole("textbox", { name: labels.title });
+    fireEvent.change(title, { target: { value: "Garden prep" } });
+    await act(async () => fireEvent.keyDown(title, { key: "Enter", shiftKey }));
+
+    expect(save).toHaveBeenCalledExactlyOnceWith({
+      type: "update",
+      id: task.id,
+      revision: 1,
+      patch: { title: "Garden prep" },
+    });
+    expect(screen.getByRole("button", { name: labels.edit })).toBeVisible();
+  },
+);
+
 it("keeps the active save isolated when the user closes the task before it completes", async () => {
   const close = vi.fn();
   const newSibling = vi.fn();
@@ -659,6 +736,121 @@ it("keeps the active save isolated when the user closes the task before it compl
   await act(async () => pending.resolve(true));
   expect(newSibling).not.toHaveBeenCalled();
   expect(screen.queryByRole("textbox", { name: labels.title })).not.toBeInTheDocument();
+});
+
+it("discards unsaved edits on Escape before dismissing the task card on a second Escape", () => {
+  const close = vi.fn();
+  const { save } = taskCard({ close });
+  fireEvent.click(screen.getByRole("button", { name: labels.edit }));
+  fireEvent.change(screen.getByRole("textbox", { name: labels.title }), {
+    target: { value: "Temporary title" },
+  });
+  const dialog = screen.getByRole("dialog", { name: task.title });
+  fireEvent.keyDown(dialog, { key: "Escape" });
+  expect(close).not.toHaveBeenCalled();
+  expect(save).not.toHaveBeenCalled();
+  expect(within(dialog).queryByRole("textbox", { name: labels.title })).not.toBeInTheDocument();
+  expect(within(dialog).getByRole("heading", { name: task.title })).toBeVisible();
+  fireEvent.keyDown(dialog, { key: "Escape" });
+  expect(close).toHaveBeenCalledOnce();
+});
+
+it.each([
+  ["offline", { offline: true }],
+  ["permission revoked", { canWrite: false }],
+] as const)(
+  "keeps a second draft local when the card closes with %s during an active write",
+  async (_condition, props) => {
+    vi.useFakeTimers();
+    try {
+      const close = vi.fn();
+      const pending = Promise.withResolvers<boolean>();
+      const { save, update } = taskCard({ close });
+      save.mockReturnValueOnce(pending.promise);
+      fireEvent.click(screen.getByRole("button", { name: labels.edit }));
+      const description = screen.getByRole("textbox", { name: labels.description });
+      fireEvent.change(description, { target: { value: "First draft" } });
+      await act(async () => vi.advanceTimersByTimeAsync(700));
+      expect(screen.getByRole("status")).toHaveTextContent(
+        messages.time.taskEditor.savingDescription,
+      );
+      expect(screen.getByRole("button", { name: messages.common.cancel })).toBeDisabled();
+
+      fireEvent.change(description, { target: { value: "Second draft" } });
+      update(props);
+      expect(screen.getByRole("button", { name: messages.common.save })).toBeDisabled();
+      fireEvent.click(screen.getByRole("button", { name: "Close" }));
+      await act(async () => pending.resolve(true));
+      await act(async () => vi.advanceTimersByTimeAsync(700));
+      expect(close).toHaveBeenCalledOnce();
+      expect(save).toHaveBeenCalledExactlyOnceWith({
+        type: "update",
+        id: task.id,
+        revision: 1,
+        patch: { description: "First draft" },
+      });
+      expect(description).toHaveValue("Second draft");
+    } finally {
+      vi.useRealTimers();
+    }
+  },
+);
+
+it("prefers stale and offline feedback over a prior save error", () => {
+  const { update } = taskCard();
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: labels.edit }));
+  const error = "The previous move was rejected";
+  update({ error });
+  expect(screen.getByRole("alert").textContent).toBe(error);
+
+  const newer = { ...task, revision: 3 };
+  update({ task: newer, error });
+  expect(screen.getByRole("alert")).toHaveTextContent(labels.stale);
+  expect(screen.queryByText(error)).not.toBeInTheDocument();
+
+  update({ task: newer, error, offline: true });
+  expect(screen.getAllByRole("alert").map((alert) => alert.textContent)).toEqual([
+    expect.stringContaining(labels.stale),
+    labels.offline,
+  ]);
+  expect(screen.queryByText(error)).not.toBeInTheDocument();
+});
+
+it("opens blockers by ID and counts subtasks closed by workflow status alone", () => {
+  const closed: TimeTaskState = {
+    id: "closed",
+    team_id: task.team_id,
+    name: "Reviewed",
+    type: "completed",
+    color: "green",
+    position: 1,
+    is_type_default: true,
+  };
+  const open = { ...closed, id: task.state_id, name: "Todo", type: "unstarted", position: 0 };
+  const selectTask = vi.fn();
+  const { update } = taskCard({
+    states: [open, closed],
+    subtasks: [
+      { task: { ...task, id: "open-child", title: "Refill pond" }, identifier: "HOME-2" },
+      {
+        task: { ...task, id: "closed-child", title: "Gather seeds", state_id: closed.id },
+        identifier: "HOME-3",
+      },
+    ],
+    blockers: [
+      { id: "material", label: "HOME-15 · Order soil" },
+      { id: "weather", label: "HOME-18 · Wait for dry weather" },
+    ],
+    selectTask,
+  });
+  expect(screen.getByText("1/2 closed", { exact: true })).toBeVisible();
+  expect(screen.getByText(labels.relation.blockedBy, { exact: true })).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "HOME-18 · Wait for dry weather" }));
+  expect(selectTask).toHaveBeenCalledExactlyOnceWith("weather");
+  update({ blockers: [] });
+  expect(screen.queryByText(labels.relation.blockedBy, { exact: true })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "HOME-15 · Order soil" })).not.toBeInTheDocument();
 });
 
 it("pauses an unsuccessful description autosave until the user explicitly retries", async () => {
@@ -727,6 +919,7 @@ it.each([
   ["minutes", 17, "17 min", "home-person", "Home teammate", "home-agent", "Home agent"],
   ["points_tshirt", 5, "L", "former", "Unavailable member", "former-agent", "Unavailable member"],
   ["points_tshirt", 7, "7", null, "Unassigned", null, "None"],
+  ["legacy", 8, "8", null, "Unassigned", null, "None"],
   ["points_tshirt", null, "None", null, "Unassigned", null, "None"],
 ] as const)(
   "shows %s estimate %s alongside the task’s assignee and delegate",

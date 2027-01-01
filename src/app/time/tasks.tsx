@@ -240,8 +240,9 @@ export function TimeTasks({
   const directions = catalog.data.directions.filter((direction) => !direction.deleted_at);
   const directionById = new Map(directions.map((direction) => [direction.id, direction]));
   const activeTeamIds = new Set(activeTeams.map((team) => team.id));
+  const projectTeamLinks = catalog.data.teams;
   const editableProjects = new Set(
-    catalog.data.teams
+    projectTeamLinks
       .filter((team) => activeTeamIds.has(team.team_id))
       .map((team) => team.project_id),
   );
@@ -266,6 +267,7 @@ export function TimeTasks({
       )
       .map((label) => [label.id, label]),
   );
+  const activeLabelFilter = labelsById.has(labelFilter) ? labelFilter : "";
   const labelsByTask = new Map<string, Set<string>>();
   for (const binding of featureData?.assignments ?? []) {
     if (!labelsById.has(binding.label_id)) continue;
@@ -468,7 +470,7 @@ export function TimeTasks({
       stateId: stateFilter,
       assigneeId: assigneeFilter,
       priority: priorityFilter,
-      labelId: labelsById.has(labelFilter) ? labelFilter : undefined,
+      labelId: activeLabelFilter || undefined,
       keepFamilies: Boolean(features),
       referenceId: reference.data,
       memberId: data.me.id,
@@ -700,20 +702,17 @@ export function TimeTasks({
   function teamForCreate(initial: TaskCreateContext) {
     if (initial.teamId) return initial.teamId;
     const linked = new Set(
-      catalog.data?.teams
+      projectTeamLinks
         .filter((team) => team.project_id === initial.projectId)
         .map((team) => team.team_id),
     );
-    const available = activeTeams.filter((team) => linked.has(team.id));
+    const linkedTeams = activeTeams.filter((team) => linked.has(team.id));
+    const available = linkedTeams.length ? linkedTeams : activeTeams;
     return (
-      (available.find((team) => team.id === teamFilter || team.id === lastTeam) ?? available[0])
-        ?.id ||
-      (
-        activeTeams.find((team) => team.id === teamFilter) ??
-        activeTeams.find((team) => team.id === lastTeam) ??
-        activeTeams[0]
-      )?.id
-    );
+      available.find((team) => team.id === teamFilter) ??
+      available.find((team) => team.id === lastTeam) ??
+      available[0]
+    )?.id;
   }
 
   function renderTask(task: TimeTask) {
@@ -1092,7 +1091,7 @@ export function TimeTasks({
             stateFilter,
             assigneeFilter,
             priorityFilter,
-            labelFilter,
+            activeLabelFilter,
           ].filter(Boolean).length
         }
         primary={
@@ -1241,7 +1240,7 @@ export function TimeTasks({
             {featureData && (
               <TaskSelect
                 label={t("labelFilter")}
-                value={labelsById.has(labelFilter) ? labelFilter : ""}
+                value={activeLabelFilter}
                 onChange={(event) => setLabelFilter(event.target.value)}
               >
                 <option value="">{t("any")}</option>
