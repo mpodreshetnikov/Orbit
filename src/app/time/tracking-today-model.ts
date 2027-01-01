@@ -74,7 +74,8 @@ export function trackingScalePositions(slices: TrackingDaySlice[], date: string)
     .sort((a, b) => a.start - b.start || b.end - a.end);
 
   let group: ScaleSlice[] = [];
-  const edges = new Array<number>();
+  // Stryker disable next-line ArrayDeclaration: the first group clears edges before use, and an empty day never reads them.
+  const edges: number[] = [];
   let right = -Infinity;
   for (const item of items) {
     if (item.start >= right) {
