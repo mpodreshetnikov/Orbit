@@ -674,7 +674,8 @@ describe("Time task regressions", () => {
     });
     await user.click(screen.getByRole("button", { name: `Complete ${task.title}` }));
     expect(screen.queryByText(task.title, { exact: true })).not.toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "All tasks" }));
+    const notice = within(screen.getByText(messages.time.task.closedNotice, { exact: true }));
+    await user.click(notice.getByRole("button", { name: "All tasks" }));
     expect(filterTrigger("Filter by status")).toHaveTextContent("Any");
     await user.click(screen.getByRole("button", { name: `Reopen ${task.title}` }));
     expect(mutateAsync).toHaveBeenLastCalledWith({
@@ -1036,6 +1037,7 @@ it("keeps manual order within each visible group until the tasks share a group",
   ]);
   taskSnapshot([task, source], { states: [todo, done, started] });
   refresh();
+  selectFilter("Group by", "Status");
   expect(screen.getByRole("heading", { name: /Under way/ })).toHaveTextContent("1");
   await pointerDrop(source.title, task.title, 4);
   expect(batch).not.toHaveBeenCalled();
@@ -1272,7 +1274,7 @@ describe("Task screen boundaries", () => {
     expect(screen.getByText(second.title, { exact: true })).toBeVisible();
   });
 
-  it("applies bulk actions only to visible selected tasks and clears the whole selection after saving", async () => {
+  it("applies bulk actions only to visible selected tasks and clears selection on search and save", async () => {
     const batch = vi.fn().mockResolvedValue({
       group_id: "batch",
       results: [{ index: 0, status: "applied" }],
@@ -1284,10 +1286,13 @@ describe("Task screen boundaries", () => {
     expect(screen.getByText("2 tasks selected")).toBeVisible();
     const search = screen.getByRole("searchbox", { name: "Search tasks and projects" });
     fireEvent.change(search, { target: { value: "Plan garden" } });
-    expect(screen.getByText("1 task selected")).toBeVisible();
     expect(
       screen.queryByRole("checkbox", { name: "Select Buy seedlings" }),
     ).not.toBeInTheDocument();
+    const selectVisible = screen.getByRole("checkbox", { name: "Select Plan garden" });
+    expect(selectVisible).not.toBeChecked();
+    expect(screen.queryByRole("button", { name: "Bulk edit" })).not.toBeInTheDocument();
+    fireEvent.click(selectVisible);
     fireEvent.click(screen.getByRole("button", { name: "Bulk edit" }));
     fireEvent.change(screen.getByLabelText("Action"), { target: { value: "priority" } });
     fireEvent.change(screen.getByLabelText("Priority"), { target: { value: "1" } });
@@ -1299,6 +1304,7 @@ describe("Task screen boundaries", () => {
       action: { type: "priority", priority: 1 },
     });
     expect(screen.getByText("1 changed · 0 unchanged · 0 failed")).toBeVisible();
+    expect(screen.getByRole("checkbox", { name: "Select Plan garden" })).not.toBeChecked();
     fireEvent.change(search, { target: { value: "" } });
     expect(screen.getByRole("checkbox", { name: "Select Buy seedlings" })).not.toBeChecked();
     expect(screen.getByRole("checkbox", { name: "Select Plan garden" })).not.toBeChecked();
@@ -2081,12 +2087,14 @@ it.each([
       fireEvent.change(screen.getByLabelText("Search tasks and projects"), {
         target: { value: "HOME-1" },
       });
+      fireEvent.click(screen.getByRole("button", { name: "Open by ID" }));
+    } else {
+      if (status === "duplicate") {
+        selectFilter("View", "All tasks");
+        expect(screen.getByRole("button", { name: "Reopen Plan garden" })).toBeDisabled();
+      }
+      fireEvent.click(screen.getByText(task.title, { exact: true }));
     }
-    if (status === "duplicate") {
-      selectFilter("View", "All tasks");
-      expect(screen.getByRole("button", { name: "Reopen Plan garden" })).toBeDisabled();
-    }
-    fireEvent.click(screen.getByText(task.title, { exact: true }));
     const control = within(screen.getByRole("dialog")).getByLabelText("Status");
     expect(control).toHaveValue(status);
     expect(
@@ -2635,9 +2643,11 @@ it("adds only visible selected tasks from the toolbar to the chosen weekly goal"
   fireEvent.change(screen.getByRole("searchbox", { name: "Search tasks and projects" }), {
     target: { value: "fruit trees" },
   });
-  expect(screen.getByRole("checkbox", { name: `Select ${second.title}` })).toBeChecked();
+  const selectVisible = screen.getByRole("checkbox", { name: `Select ${second.title}` });
+  expect(selectVisible).not.toBeChecked();
   expect(screen.getByRole("checkbox", { name: `Select ${third.title}` })).not.toBeChecked();
   expect(screen.queryByRole("checkbox", { name: `Select ${task.title}` })).not.toBeInTheDocument();
+  fireEvent.click(selectVisible);
 
   fireEvent.click(screen.getByRole("button", { name: "Add to goal" }));
   const dialog = within(screen.getByRole("dialog", { name: "Add to goal" }));
@@ -3473,6 +3483,7 @@ describe("Task row boundaries", () => {
       },
     });
     selectFilter("View", "All tasks");
+    selectFilter("Group by", "Status");
     expect(rows.map(({ title }) => taskRow(title).style.marginInlineStart)).toEqual([
       "",
       "20px",
@@ -4063,8 +4074,9 @@ describe("Task panel boundaries", () => {
     });
     expect(screen.queryByText(messages.time.task.closedNotice)).not.toBeInTheDocument();
     selectFilter("View", "Active");
-    expect(screen.getByRole("status")).toHaveTextContent(messages.time.task.closedNotice);
-    fireEvent.click(screen.getByRole("button", { name: "All tasks" }));
+    const notice = screen.getByRole("status");
+    expect(notice).toHaveTextContent(messages.time.task.closedNotice);
+    fireEvent.click(within(notice).getByRole("button", { name: "All tasks" }));
     expect(filterTrigger("View")).toHaveTextContent("All tasks");
     selectFilter("View", "Active");
     expect(screen.queryByText(messages.time.task.closedNotice)).not.toBeInTheDocument();

@@ -2,7 +2,7 @@
 
 import React, { useRef, useState, useSyncExternalStore } from "react";
 import { useLocale, useTranslations } from "next-intl";
-import { CheckCircle2, Circle, Folder, GitBranch, List, Plus, User, X } from "lucide-react";
+import { CheckCircle2, Circle, Folder, GitBranch, List, Plus, Tags, User, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { SelectItem } from "@/components/ui/select";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
@@ -1105,7 +1105,7 @@ export function TimeTasks({
   }
 
   const listHeading = () => (
-    <div className="min-w-0">
+    <div className="col-span-2 min-w-0">
       <div className="flex items-baseline gap-2">
         <h2 className="text-xl font-semibold tracking-tight">{t("heading")}</h2>
         <span
@@ -1140,6 +1140,8 @@ export function TimeTasks({
     <>
       {labelManager && (
         <Button
+          className="col-start-1 row-start-2 max-sm:size-9"
+          title={t("manageLabels")}
           variant="outline"
           disabled={writesPaused}
           onClick={() => {
@@ -1147,13 +1149,16 @@ export function TimeTasks({
             setManagingLabels(true);
           }}
         >
-          {t("manageLabels")}
+          <Tags className="sm:hidden" aria-hidden />
+          <span className="max-sm:sr-only">{t("manageLabels")}</span>
         </Button>
       )}
       {tracking?.show && (
         <>
           <TaskListToday workspaceId={workspaceId} memberId={data.me.id} date={today} />
-          <TrackingAddTimeButton data={data} date={today} />
+          <div className="col-start-2 row-start-2">
+            <TrackingAddTimeButton data={data} date={today} />
+          </div>
         </>
       )}
     </>
@@ -1164,7 +1169,7 @@ export function TimeTasks({
     activeTeams.length > 0 && (
       <Button
         size="icon"
-        className="size-9"
+        className="col-start-4 row-start-1 size-9"
         title={t("newTask")}
         aria-label={t("newTask")}
         disabled={writesPaused}
