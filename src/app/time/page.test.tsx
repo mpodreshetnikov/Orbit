@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import messages from "@/messages/en.json";
 import TimeLayout from "./layout";
 import TimePage from "./page";
+import type { TimeTasksWithFeatures } from "./tasks";
 
 const hooks = vi.hoisted(() => ({
   useTimeWorkspace: vi.fn(),
@@ -67,41 +68,71 @@ vi.mock("./week-plan", () => ({
 }));
 vi.mock("./catalog", () => ({
   TimeCatalog: ({
+    active,
     initialWeek,
     onShowTasks,
     onOpenTrash,
   }: {
+    active: boolean;
     initialWeek?: string;
-    onShowTasks: (id: string, create: boolean, directionId: string) => void;
+    onShowTasks: (id: string, create: boolean, directionId?: string) => void;
     onOpenTrash: (week: string, kind?: "goal") => void;
-  }) => (
-    <>
-      <p>{initialWeek ?? "Current project week"}</p>
-      <button onClick={() => onShowTasks("project-1", true, "direction-1")}>
-        Create a project task
-      </button>
-      <button onClick={() => onOpenTrash("2027-01-11")}>Open project trash</button>
-    </>
-  ),
+  }) => {
+    const [query, setQuery] = useState("");
+    return (
+      <>
+        <p>{initialWeek ?? "Current project week"}</p>
+        <input
+          aria-label="Project query"
+          value={query}
+          disabled={!active}
+          onChange={(e) => setQuery(e.target.value)}
+        />
+        <button onClick={() => onShowTasks("project-1", true, "direction-1")}>
+          Create a project task
+        </button>
+        <button onClick={() => onShowTasks("project-1", false)}>Open project tasks</button>
+        <button onClick={() => onOpenTrash("2027-01-11")}>Open project trash</button>
+      </>
+    );
+  },
 }));
 vi.mock("./tasks", () => ({
   TimeTasksWithFeatures: ({
     projectContext,
+    mainListState,
     onOpenTrash,
     onOpenGoal,
-  }: {
-    projectContext?: { id: string; create: boolean; directionId?: string };
-    onOpenTrash: () => void;
-    onOpenGoal: (id: string, week: string, projectId: string) => void;
-  }) => (
+  }: React.ComponentProps<typeof TimeTasksWithFeatures>) => (
     <>
       <p>
         {projectContext
           ? `${projectContext.id} ${projectContext.create ? "create" : "list"} ${projectContext.directionId}`
           : "All tasks"}
       </p>
+      {mainListState && (
+        <button
+          onClick={() =>
+            mainListState[1]({
+              view: "mine",
+              group: "state",
+              sort: "order",
+              search: "",
+              teamFilter: "",
+              projectFilter: "",
+              directionFilter: "",
+              stateFilter: "",
+              assigneeFilter: "",
+              priorityFilter: "",
+              labelFilter: "",
+            })
+          }
+        >
+          {mainListState[0]?.view === "mine" ? "My tasks selected" : "Select my tasks"}
+        </button>
+      )}
       <button onClick={onOpenTrash}>Open task trash</button>
-      <button onClick={() => onOpenGoal("goal-1", "2027-01-18", "project-1")}>
+      <button onClick={() => onOpenGoal?.("goal-1", "2027-01-18", "project-1")}>
         Open task goal
       </button>
     </>
@@ -431,6 +462,27 @@ describe("Time workspace", () => {
     expect(screen.getByText("2027-01-25 goal-1 project-1")).toBeVisible();
     await user.click(screen.getByRole("tab", { name: "Tasks" }));
     expect(screen.getByText("All tasks")).toBeVisible();
+  });
+
+  it("retains the project after returning from scoped tasks and restores the main task settings", async () => {
+    const { user } = show();
+    expect(screen.queryByLabelText("Project query")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("tab", { name: "Tasks" }));
+    expect(screen.queryByLabelText("Project query")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Select my tasks" }));
+    await user.click(screen.getByRole("tab", { name: "Projects" }));
+    await user.type(screen.getByLabelText("Project query"), "Orchard");
+    await user.click(screen.getByRole("button", { name: "Open project tasks" }));
+
+    expect(screen.getByText("project-1 list undefined")).toBeVisible();
+    expect(screen.getByLabelText("Project query")).not.toBeVisible();
+    expect(screen.getByLabelText("Project query")).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "My tasks selected" })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: messages.time.catalog.back }));
+    expect(screen.getByLabelText("Project query")).toHaveValue("Orchard");
+    expect(screen.getByLabelText("Project query")).toBeEnabled();
+    await user.click(screen.getByRole("tab", { name: "Tasks" }));
+    expect(screen.getByRole("button", { name: "My tasks selected" })).toBeVisible();
   });
 
   it("keeps the workspace in its own landmark outside the shared navigation", () => {

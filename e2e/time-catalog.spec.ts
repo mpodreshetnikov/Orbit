@@ -47,7 +47,7 @@ test("Time keeps a project, its nested directions, and its weekly goal through r
   const title = "Finish the first session";
   const monday = "2026-01-05";
   const button = (name: string) => page.getByRole("button", { name, exact: true });
-  const projectButton = page.getByRole("button", { name: new RegExp(`^${project} PRJ-\\d+$`) });
+  const projectButton = page.getByRole("button", { name: new RegExp(`^${project} PRJ-\\d+ ·`) });
   const projectHeading = page.getByRole("heading", { name: project, exact: true });
   const dialog = page.getByRole("dialog");
   const goal = page.getByRole("checkbox", { name: title, exact: true });
@@ -94,7 +94,6 @@ test("Time keeps a project, its nested directions, and its weekly goal through r
     await dialog.getByLabel("Project name", { exact: true }).fill(project);
     await submit("Create");
     created = true;
-    await projectButton.click();
     await expect(projectHeading).toBeVisible();
 
     await createDirection(parent);
@@ -120,6 +119,12 @@ test("Time keeps a project, its nested directions, and its weekly goal through r
 
     await page.reload();
     await openProjects();
+    const search = page.getByRole("textbox", { name: "Find a project" });
+    await search.fill(project.toUpperCase());
+    await projectButton.click();
+    await button("Back to projects").click();
+    await expect(search).toHaveValue(project.toUpperCase());
+    await expect(projectButton).toBeFocused();
     await projectButton.click();
     await expect(parentRow.getByText(child, { exact: true })).toBeVisible();
     await page.getByLabel("Week starts on", { exact: true }).fill(monday);
@@ -133,6 +138,8 @@ test("Time keeps a project, its nested directions, and its weekly goal through r
     await trashRow.getByRole("button", { name: "Restore", exact: true }).click();
     await expect(trashRow).toHaveCount(0);
     await button("Back to projects").click();
+    await expect(search).toHaveValue(project.toUpperCase());
+    await expect(button("Trash")).toBeFocused();
     await projectButton.click();
     await expect(parentRow.getByText(child, { exact: true })).toBeVisible();
     await expect(goal).toBeChecked();

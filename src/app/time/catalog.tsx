@@ -1,11 +1,12 @@
 "use client";
 
-import React, { useState, type DragEvent, type ReactNode } from "react";
+import React, { useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from "react";
 import { useLocale, useTranslations } from "next-intl";
 import {
   BookOpen,
   BriefcaseBusiness,
   CalendarDays,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Folder,
@@ -13,10 +14,13 @@ import {
   GripVertical,
   Heart,
   House,
+  Inbox,
   MoreHorizontal,
   Plus,
+  Search,
   Sparkles,
   Trash2,
+  X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
@@ -33,6 +37,7 @@ import {
   useTimeCatalogMutation,
   type TimeCatalogAction,
 } from "@/hooks/use-time-catalog";
+import { useTimeTasks } from "@/hooks/use-time-tasks";
 import type { TimeWorkspace } from "@/hooks/use-time-workspace";
 import {
   CatalogDialog,
@@ -40,6 +45,8 @@ import {
   type CatalogDialogState,
   type CatalogItem,
 } from "./catalog-dialog";
+import { ProjectTaskDialog } from "./project-task-dialog";
+import { projectCounts, type Direction } from "./project-tree";
 import { achievedInGoalWeek, goalWeekRange, goalWeekStart } from "./week-goal-model";
 
 const colors = [
@@ -57,10 +64,11 @@ const icons = {
   sparkles: Sparkles,
 };
 type Project = Extract<CatalogItem, { kind: "project" }>;
-type Direction = Extract<CatalogItem, { kind: "direction" }>;
 type Goal = Extract<CatalogItem, { kind: "goal" }>;
 type MenuAction = { label: string; run: () => void };
 type DropZone = "before" | "after" | "inside";
+type Position = { ids?: string[]; scrollTop: number };
+type TaskDialog = { projectId: string; taskId?: string };
 
 function isClosed(project: Project) {
   return project.status === "completed" || project.status === "canceled";
@@ -110,12 +118,14 @@ function RowMenu({ name, actions, busy }: { name: string; actions: MenuAction[];
 
 export function TimeCatalog({
   data,
+  active = true,
   initialWeek,
   onShowTasks,
   onOpenTrash,
   onOpenGoal,
 }: {
   data: TimeWorkspace;
+  active?: boolean;
   initialWeek?: string;
   onShowTasks?: (projectId: string, create: boolean, directionId?: string) => void;
   onOpenTrash?: (week: string, kind?: "goal") => void;
@@ -129,8 +139,17 @@ export function TimeCatalog({
   const locale = useLocale();
   const { workspace, me } = data;
   const catalog = useTimeCatalog(workspace.id);
+  const tasks = useTimeTasks(workspace.id);
   const mutation = useTimeCatalogMutation(workspace.id);
   const [projectId, setProjectId] = useState<string>();
+  const [catalogSearch, setCatalogSearch] = useState("");
+  const [closedProjectsOpen, setClosedProjectsOpen] = useState(false);
+  const [taskDialog, setTaskDialog] = useState<TaskDialog>();
+  const surface = useRef<HTMLElement>(null);
+  const searchInput = useRef<HTMLInputElement>(null);
+  const catalogPosition = useRef<Position>(null);
+  const restorePosition = useRef<Position>(null);
+  const openedProject = useRef<string>(null);
   const currentWeek = goalWeekStart(workspace.time_zone);
   const [week, setWeek] = useState(() => initialWeek ?? currentWeek);
   const [dialog, setDialog] = useState<CatalogDialogState>();
@@ -138,15 +157,111 @@ export function TimeCatalog({
   const [drag, setDrag] = useState<CatalogItem>();
   const [drop, setDrop] = useState<{ id: string; zone: DropZone }>();
   const busy = mutation.isPending;
+  const catalogQuery = catalogSearch.trim().toLocaleLowerCase(locale);
+  const noProject = t("noProject");
+  const catalogData = useMemo(() => {
+    if (!catalog.data) return undefined;
+    return {
+      ...catalog.data,
+      directions: catalog.data.directions.map(
+        (direction): Direction => ({
+          ...direction,
+          kind: "direction",
+          projectId: direction.project_id,
+          parentId: direction.parent_id,
+          closed: Boolean(direction.closed_at),
+          color: direction.color_index,
+          deletedAt: direction.deleted_at,
+        }),
+      ),
+    };
+  }, [catalog.data]);
+  const counts = useMemo(
+    () =>
+      catalogData && tasks.data && !tasks.isError
+        ? projectCounts(catalogData.directions, tasks.data)
+        : undefined,
+    [catalogData, tasks.data, tasks.isError],
+  );
+  const currentProjectVisible = catalog.data?.projects.some(
+    (item) => item.id === projectId && !item.deleted_at,
+  );
+
+  function rememberPosition(id: string) {
+    const ids = [...surface.current!.querySelectorAll<HTMLElement>("[data-catalog-focus]")].map(
+      (node) => node.dataset.catalogFocus!,
+    );
+    const following = ids.splice(ids.indexOf(id) + 1);
+    ids.pop();
+    return {
+      ids: [id, ...following, ...ids.reverse()],
+      scrollTop: document.scrollingElement?.scrollTop ?? 0,
+    };
+  }
+
+  useEffect(() => {
+    if (!active || dialog || taskDialog || !restorePosition.current) return;
+    if (projectId && !currentProjectVisible) return;
+    const position = restorePosition.current;
+    const frame = requestAnimationFrame(() => {
+      const section = surface.current;
+      if (!section) return;
+      restorePosition.current = null;
+      const nodes = new Map(
+        [...section.querySelectorAll<HTMLElement>("[data-catalog-focus]")].map((node) => [
+          node.dataset.catalogFocus,
+          node,
+        ]),
+      );
+      const row = nodes.get(position.ids?.find((id) => nodes.has(id)));
+      const target = row ?? section.querySelector<HTMLElement>("[data-catalog-heading]")!;
+      target.focus({ preventScroll: true });
+      if (document.scrollingElement) document.scrollingElement.scrollTop = position.scrollTop;
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [
+    active,
+    projectId,
+    currentProjectVisible,
+    dialog,
+    taskDialog,
+    catalog.isError,
+    catalog.isPending,
+  ]);
+
+  useEffect(() => {
+    if (projectId && currentProjectVisible) openedProject.current = projectId;
+    else if (openedProject.current === projectId && catalog.data) {
+      restorePosition.current = catalogPosition.current;
+      setProjectId(undefined);
+      setTaskDialog(undefined);
+      setDialog(undefined);
+    }
+  }, [projectId, currentProjectVisible, catalog.data]);
+
+  function openProject(id: string, position: Position | null = rememberPosition(id)) {
+    catalogPosition.current = position;
+    setProjectId(id);
+    restorePosition.current = { scrollTop: 0 };
+  }
+
+  function openTask(next: TaskDialog, origin: string) {
+    restorePosition.current = rememberPosition(origin);
+    setTaskDialog(next);
+  }
 
   function open(next: CatalogDialogState) {
+    if (!current)
+      restorePosition.current = rememberPosition("item" in next ? next.item.id : next.type);
     mutation.reset();
     setDialog(next);
   }
 
   async function save(action: TimeCatalogAction) {
     try {
-      await mutation.mutateAsync(action);
+      const createdId = await mutation.mutateAsync(action);
+      if (action.type === "createProject" && typeof createdId === "string")
+        openProject(createdId, restorePosition.current);
       if (action.type === "trash")
         setUndo({
           kind: action.kind,
@@ -171,13 +286,14 @@ export function TimeCatalog({
     }
   }
 
+  if (!active) return null;
   if (catalog.isPending)
     return (
       <p role="status" className="py-10 text-center text-muted-foreground">
         {common("loading")}
       </p>
     );
-  if (catalog.isError || !catalog.data)
+  if (catalog.isError || !catalogData)
     return (
       <div className="space-y-3 rounded-xl border p-5">
         <p role="alert">{t("loadError")}</p>
@@ -187,6 +303,7 @@ export function TimeCatalog({
       </div>
     );
 
+  const { directions } = catalogData;
   const member = me.kind === "human" && ["member", "admin", "owner"].includes(me.role);
   const myTeamIds = new Set(
     data.links.filter((link) => link.member_id === me.id).map((link) => link.team_id),
@@ -194,24 +311,15 @@ export function TimeCatalog({
   const joined = data.teams.filter((team) => myTeamIds.has(team.id) && !team.archived_at);
   const openTeams = new Set(joined.map((team) => team.id));
   const editableProjects = new Set(
-    catalog.data.teams.filter((team) => openTeams.has(team.team_id)).map((team) => team.project_id),
+    catalogData.teams.filter((team) => openTeams.has(team.team_id)).map((team) => team.project_id),
   );
-  const projects: Project[] = catalog.data.projects.map((p) => ({
+  const projects: Project[] = catalogData.projects.map((p) => ({
     ...p,
     kind: "project",
     color: p.color_index,
     deletedAt: p.deleted_at,
   }));
-  const directions: Direction[] = catalog.data.directions.map((d) => ({
-    ...d,
-    kind: "direction",
-    projectId: d.project_id,
-    parentId: d.parent_id,
-    closed: Boolean(d.closed_at),
-    color: d.color_index,
-    deletedAt: d.deleted_at,
-  }));
-  const goals: Goal[] = catalog.data.goals.map((g) => ({
+  const goals: Goal[] = catalogData.goals.map((g) => ({
     ...g,
     kind: "goal",
     projectId: g.project_id,
@@ -251,7 +359,7 @@ export function TimeCatalog({
     const openProject = Boolean(current && !isClosed(current));
     switch (item.kind) {
       case "project":
-        return true;
+        return !catalogQuery;
       case "direction":
         return openProject && !hasClosedAncestor(item, true);
       case "goal":
@@ -320,6 +428,12 @@ export function TimeCatalog({
           run: () => onShowTasks(item.projectId, true, item.id),
         });
       }
+    }
+    if (item.kind === "project" && !isClosed(item) && !current) {
+      actions.push({
+        label: task("newTask"),
+        run: () => openTask({ projectId: item.id }, item.id),
+      });
     }
     if (siblings) {
       const lane = siblings.filter(canEdit);
@@ -469,27 +583,42 @@ export function TimeCatalog({
     );
   }
 
+  function countText(id: string) {
+    if (!counts) return t(tasks.isError ? "countError" : "countLoading");
+    const count = counts.get(id) ?? { tasks: 0, directions: 0 };
+    const taskCount = t("openTaskCount", { count: count.tasks });
+    return id
+      ? `${t("openDirectionCount", { count: count.directions })} · ${taskCount}`
+      : taskCount;
+  }
+
   function projectList(items: Project[]) {
     return (
-      <ul className="divide-y rounded-xl border bg-card">
+      <ul className="space-y-2">
         {items.map((item) => (
-          <li key={item.id}>
+          <li key={item.id} className="rounded-xl border bg-card">
             {row(
               item,
               activeProjects,
-              <>
+              <button
+                type="button"
+                data-catalog-focus={item.id}
+                aria-label={`${item.name} PRJ-${item.number} · ${t(`status.${item.status}`)} ${countText(item.id)}`}
+                className="flex min-h-14 min-w-0 flex-1 items-center gap-3 rounded text-left focus-visible:outline-2 focus-visible:outline-ring"
+                onClick={() => openProject(item.id)}
+              >
                 <ProjectMark project={item} />
-                <button
-                  type="button"
-                  className="min-h-10 min-w-0 flex-1 rounded text-left focus-visible:outline-2 focus-visible:outline-ring"
-                  onClick={() => setProjectId(item.id)}
-                >
+                <span className="min-w-0 flex-1">
                   <span className="block break-words text-sm font-semibold">{item.name}</span>
-                  <span className="text-xs tabular-nums text-muted-foreground">
-                    PRJ-{item.number}
+                  <span className="block text-xs tabular-nums text-muted-foreground">
+                    PRJ-{item.number} · {t(`status.${item.status}`)}
                   </span>
-                </button>
-              </>,
+                  <span className="block text-xs tabular-nums text-muted-foreground">
+                    {countText(item.id)}
+                  </span>
+                </span>
+                <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+              </button>,
             )}
           </li>
         ))}
@@ -497,8 +626,58 @@ export function TimeCatalog({
     );
   }
 
+  function searchField(value: string, setValue: (value: string) => void, label: string) {
+    return (
+      <div className="relative min-w-0 flex-1">
+        <Search
+          aria-hidden
+          className="pointer-events-none absolute start-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
+        />
+        <Input
+          ref={searchInput}
+          value={value}
+          placeholder={label}
+          aria-label={label}
+          className={cn("min-h-11 bg-card ps-9 sm:min-h-9", value ? "pe-12 sm:pe-10" : "pe-3")}
+          onChange={(event) => setValue(event.target.value)}
+        />
+        {value && (
+          <Button
+            variant="ghost"
+            size="icon"
+            className="absolute end-0 top-0 size-11 sm:size-9"
+            aria-label={t("clearSearch")}
+            onClick={() => {
+              searchInput.current!.focus();
+              setValue("");
+            }}
+          >
+            <X aria-hidden />
+          </Button>
+        )}
+      </div>
+    );
+  }
+
+  function noResults(clear: () => void) {
+    return (
+      <div className="space-y-2 rounded-xl border p-5 text-sm text-muted-foreground">
+        <p>{t("noResults")}</p>
+        <Button size="sm" variant="outline" onClick={clear}>
+          {t("clearSearch")}
+        </Button>
+      </div>
+    );
+  }
+
+  const matchesProject = (item: Project) =>
+    item.name.toLocaleLowerCase(locale).includes(catalogQuery) ||
+    `prj-${item.number}`.includes(catalogQuery);
   const openProjects = activeProjects.filter((item) => !isClosed(item));
   const closedProjects = activeProjects.filter(isClosed);
+  const visibleOpenProjects = openProjects.filter(matchesProject);
+  const visibleClosedProjects = closedProjects.filter(matchesProject);
+  const showNoProject = noProject.toLocaleLowerCase(locale).includes(catalogQuery);
   const closedDirections = projectDirections.filter(
     (item) => item.closed && !hasClosedAncestor(item, false),
   );
@@ -512,8 +691,13 @@ export function TimeCatalog({
       targets.has(item.projectId) && !hasClosedAncestor(item, true) && !blockedParents.has(item.id),
   );
 
+  function openTrash(focusId: "trash" | "goal-trash", navigate: () => void) {
+    restorePosition.current = rememberPosition(focusId);
+    navigate();
+  }
+
   return (
-    <section className="space-y-5">
+    <section ref={surface} className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         {current ? (
           <Button
@@ -521,23 +705,42 @@ export function TimeCatalog({
             size="sm"
             className="-ml-2 text-muted-foreground"
             aria-label={t("back")}
-            onClick={() => setProjectId(undefined)}
+            onClick={() => {
+              restorePosition.current = catalogPosition.current;
+              setProjectId(undefined);
+            }}
           >
             <ChevronLeft aria-hidden />
             {agenda("allProjects")}
           </Button>
         ) : (
-          <h2 className="text-xl font-semibold tracking-tight">{t("projects")}</h2>
+          <h2 tabIndex={-1} data-catalog-heading className="text-xl font-semibold tracking-tight">
+            {t("projects")}{" "}
+            <span className="align-middle text-sm tabular-nums text-muted-foreground">
+              {activeProjects.length}
+            </span>
+          </h2>
         )}
-        <div className="flex flex-wrap gap-2">
+        <div className="ms-auto flex shrink-0 items-center gap-0.5 sm:gap-1">
           {!current && onOpenTrash && (
-            <Button variant="outline" onClick={() => onOpenTrash(week)}>
+            <Button
+              variant="outline"
+              aria-label={t("trash")}
+              title={t("trash")}
+              size="icon"
+              className="size-11 sm:size-9"
+              data-catalog-focus="trash"
+              onClick={() => openTrash("trash", () => onOpenTrash(week))}
+            >
               <Trash2 aria-hidden />
-              {t("trash")}
             </Button>
           )}
           {!current && member && joined.length > 0 && (
-            <Button onClick={() => open({ type: "createProject" })}>
+            <Button
+              className="min-h-11"
+              data-catalog-focus="createProject"
+              onClick={() => open({ type: "createProject" })}
+            >
               <Plus aria-hidden />
               {t("newProject")}
             </Button>
@@ -571,7 +774,11 @@ export function TimeCatalog({
               <p className="text-xs tabular-nums text-muted-foreground">
                 PRJ-{current.number} · {t(`status.${current.status}`)}
               </p>
-              <h2 className="break-words text-xl font-semibold tracking-tight sm:text-2xl">
+              <h2
+                tabIndex={-1}
+                data-catalog-heading
+                className="break-words text-xl font-semibold tracking-tight sm:text-2xl"
+              >
                 {current.name}
               </h2>
             </div>
@@ -582,7 +789,11 @@ export function TimeCatalog({
                     <Button
                       size="sm"
                       className="max-[359px]:px-2"
-                      onClick={() => onShowTasks(current.id, true)}
+                      data-catalog-focus="project-new-task"
+                      onClick={() => {
+                        restorePosition.current = rememberPosition("project-new-task");
+                        onShowTasks(current.id, true);
+                      }}
                     >
                       <Plus aria-hidden className="max-[359px]:hidden" />
                       {task("newTask")}
@@ -592,7 +803,11 @@ export function TimeCatalog({
                     size="sm"
                     variant="outline"
                     className="max-[359px]:px-2"
-                    onClick={() => onShowTasks(current.id, false)}
+                    data-catalog-focus="project-tasks"
+                    onClick={() => {
+                      restorePosition.current = rememberPosition("project-tasks");
+                      onShowTasks(current.id, false);
+                    }}
                   >
                     {task("projectTasks")}
                   </Button>
@@ -628,7 +843,8 @@ export function TimeCatalog({
                       className="size-8 text-muted-foreground"
                       aria-label={trash("deletedGoals")}
                       title={trash("deletedGoals")}
-                      onClick={() => onOpenTrash(week, "goal")}
+                      data-catalog-focus="goal-trash"
+                      onClick={() => openTrash("goal-trash", () => onOpenTrash(week, "goal"))}
                     >
                       <Trash2 aria-hidden />
                     </Button>
@@ -787,20 +1003,70 @@ export function TimeCatalog({
         </>
       ) : (
         <>
-          {openProjects.length > 0 ? (
-            projectList(openProjects)
-          ) : (
-            <p className="rounded-xl border p-5 text-sm text-muted-foreground">
-              {t("emptyProjects")}
-            </p>
+          {searchField(catalogSearch, setCatalogSearch, t("findProject"))}
+          {tasks.isError && (
+            <div className="flex flex-wrap items-center gap-2 text-sm" role="alert">
+              {t("countError")}
+              <Button variant="outline" size="sm" onClick={() => void tasks.refetch()}>
+                {common("retry")}
+              </Button>
+            </div>
           )}
-          {closedProjects.length > 0 && (
+          {visibleOpenProjects.length > 0 && projectList(visibleOpenProjects)}
+          {visibleClosedProjects.length > 0 && (
             <section className="space-y-2">
-              <h3 className="text-sm font-semibold">{t("closedProjects")}</h3>
-              {projectList(closedProjects)}
+              <Button
+                variant="ghost"
+                className="min-h-11"
+                aria-expanded={Boolean(catalogQuery) || closedProjectsOpen}
+                disabled={Boolean(catalogQuery)}
+                onClick={() => setClosedProjectsOpen(!closedProjectsOpen)}
+              >
+                <ChevronDown
+                  aria-hidden
+                  className={cn(!catalogQuery && !closedProjectsOpen && "-rotate-90")}
+                />
+                {t("closedProjects")}
+              </Button>
+              {(catalogQuery || closedProjectsOpen) && projectList(visibleClosedProjects)}
             </section>
           )}
+          {showNoProject && (
+            <button
+              type="button"
+              data-catalog-focus="no-project"
+              aria-label={`${noProject} ${countText("")}`}
+              className="flex min-h-16 w-full items-center gap-3 rounded-xl border bg-card p-3 text-left"
+              onClick={() => {
+                restorePosition.current = rememberPosition("no-project");
+                onShowTasks?.("", false);
+              }}
+            >
+              <span className="grid size-10 shrink-0 place-items-center rounded-lg bg-muted text-muted-foreground">
+                <Inbox aria-hidden className="size-5" />
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="block text-sm font-semibold">{noProject}</span>
+                <span className="block text-xs tabular-nums text-muted-foreground">
+                  {countText("")}
+                </span>
+              </span>
+              <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden />
+            </button>
+          )}
+          {!showNoProject &&
+            !visibleOpenProjects.length &&
+            !visibleClosedProjects.length &&
+            noResults(() => setCatalogSearch(""))}
         </>
+      )}
+      {taskDialog && (
+        <ProjectTaskDialog
+          {...taskDialog}
+          data={data}
+          onCreated={(taskId) => setTaskDialog({ projectId: taskDialog.projectId, taskId })}
+          onClose={() => setTaskDialog((current) => (current === taskDialog ? undefined : current))}
+        />
       )}
       {dialog && (
         <CatalogDialog
