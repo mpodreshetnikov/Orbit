@@ -1,6 +1,6 @@
 "use client";
 
-import React, { createContext, useContext, useState } from "react";
+import React, { createContext, useContext, useEffect, useState } from "react";
 import { useTranslations } from "next-intl";
 import { CheckCircle2, Circle, CircleX, Pencil } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -16,6 +16,7 @@ import type { TimeWorkspace } from "@/hooks/use-time-workspace";
 import { cn } from "@/lib/utils";
 import { TaskDate } from "./task-date";
 import { useTaskOffline } from "./task-dialog";
+import { useTaskInlineEdit, type LeaveInlineTask } from "./task-inline-editor";
 import { TaskRowMenu } from "./task-row-menu";
 import {
   TaskRowActual,
@@ -30,6 +31,7 @@ import {
   localizedState,
   taskChildren,
   taskDescendants,
+  taskDepth,
   taskIdentifier,
 } from "./task-views";
 import { useTrackingTimer } from "./tracking-timer";
@@ -38,10 +40,16 @@ type ProjectRow = {
   identifier: string;
   state?: TimeTaskState;
   toggleStatus?: () => void;
+  edit?: () => void;
+  renameEditor?: React.ReactNode;
+  followUpEditor?: React.ReactNode;
   writable: boolean;
   busy: boolean;
 };
-const ProjectRowContext = createContext<((task: TimeTask) => ProjectRow) | null>(null);
+const ProjectRowContext = createContext<{
+  projectRow: (task: TimeTask) => ProjectRow;
+  beforeLeaving: LeaveInlineTask;
+} | null>(null);
 
 function groupByTask<T>(items: readonly T[], taskId: (item: T) => string | null) {
   const groups = new Map<string, T[]>();
@@ -59,10 +67,18 @@ export function ProjectTaskRowsProvider({
   data,
   active,
   children,
+  visibleTaskIds,
+  canCreateInPlacement,
+  onCreated,
+  leaveGuard,
 }: {
   data: TimeWorkspace;
   active?: boolean;
   children: React.ReactNode;
+  visibleTaskIds?: ReadonlySet<string>;
+  canCreateInPlacement?: (task: TimeTask) => boolean;
+  onCreated?: (task: TimeTask, continuing: boolean) => void;
+  leaveGuard?: React.RefObject<LeaveInlineTask | null>;
 }) {
   const t = useTranslations("time.task");
   const offline = useTaskOffline();
@@ -71,6 +87,15 @@ export function ProjectTaskRowsProvider({
   const features = useTimeTaskFeatures(workspaceId);
   const featureMutation = useTimeTaskFeatureMutation(workspaceId);
   const mutation = useTimeTaskMutation(workspaceId);
+  const inline = useTaskInlineEdit();
+  const { beforeLeaving } = inline;
+  useEffect(() => {
+    if (!leaveGuard) return;
+    leaveGuard.current = beforeLeaving;
+    return () => {
+      leaveGuard.current = null;
+    };
+  }, [beforeLeaving, leaveGuard]);
   const [transition, setTransition] = useState<TaskTransition>();
   const [completionId, setCompletionId] = useState<string>();
   const taskById = new Map(query.data?.tasks.map((task) => [task.id, task]));
@@ -107,6 +132,27 @@ export function ProjectTaskRowsProvider({
       : error
         ? t("saveError")
         : null;
+  const writableTask = (task: TimeTask) =>
+    canWrite && !query.isError && !task.archived_at && activeTeams.has(task.team_id);
+  const visible = (id: string) => (visibleTaskIds ? visibleTaskIds.has(id) : taskById.has(id));
+  const editingRowId = inline.rowId(visible);
+  const inlineActions = {
+    lookup: (id: string) => taskById.get(id),
+    depth: (task: TimeTask) => taskDepth(task, taskById),
+    canWrite: writableTask,
+    canCreate: (task: TimeTask, kind: "sibling" | "subtask", depth: number) =>
+      writableTask(task) &&
+      Boolean(canCreateInPlacement?.(task)) &&
+      (kind === "sibling" ||
+        depth <
+          (query.data?.teams.find((team) => team.id === task.team_id)?.subtask_max_depth ?? 1)),
+    save: mutation.mutateAsync,
+    reset: mutation.reset,
+    onCreated: (task: TimeTask, continuing: boolean) => onCreated?.(task, continuing),
+    busy,
+    offline,
+    error: mutation.error ? errorText : null,
+  };
 
   function identifier(task: TimeTask) {
     return taskIdentifier(task, teamKeys.get(task.team_id), identifiers.get(task.id));
@@ -164,8 +210,8 @@ export function ProjectTaskRowsProvider({
 
   function projectRow(task: TimeTask): ProjectRow {
     const state = stateById.get(task.state_id);
-    const writable =
-      canWrite && !query.isError && !task.archived_at && activeTeams.has(task.team_id);
+    const writable = writableTask(task);
+    const editor = editingRowId === task.id ? inline.editor(inlineActions) : null;
     const closed = Boolean(task.completed_at || task.canceled_at || isClosedTask(state));
     const next =
       writable && !state?.is_duplicate_state && features.data && !features.isError
@@ -181,13 +227,16 @@ export function ProjectTaskRowsProvider({
       state,
       writable,
       busy: busy || offline,
-      toggleStatus: next ? () => requestStatus(task, next) : undefined,
+      toggleStatus: next ? () => beforeLeaving(() => requestStatus(task, next)) : undefined,
+      edit: writable ? () => inline.start(task, inlineActions) : undefined,
+      renameEditor: inline.draft?.kind === "rename" ? editor : undefined,
+      followUpEditor: inline.draft?.kind !== "rename" ? editor : undefined,
     };
   }
 
   return (
     <TaskTimingProvider data={data} active={active}>
-      <ProjectRowContext.Provider value={projectRow}>
+      <ProjectRowContext.Provider value={{ projectRow, beforeLeaving }}>
         {completionId && (
           <div
             role="status"
@@ -209,12 +258,14 @@ export function ProjectTaskRowsProvider({
             </Button>
           </div>
         )}
-        {!transition && errorText && (
+        {!transition && errorText && (!inline.draft || !mutation.error) && (
           <p role="alert" className="text-sm text-destructive">
             {errorText}
           </p>
         )}
         {children}
+        {inline.draft && !visible(editingRowId ?? "") && inline.editor(inlineActions)}
+        {inline.prompt(inlineActions)}
         {transition && (
           <TaskTransitionDialog
             transition={transition}
@@ -234,14 +285,13 @@ export function ProjectTaskRow({
   data,
   task,
   onOpen,
-  onEdit,
 }: {
   data: TimeWorkspace;
   task: TimeTask;
   onOpen: () => void;
-  onEdit?: () => void;
 }) {
-  const row = useContext(ProjectRowContext)?.(task);
+  const projectRows = useContext(ProjectRowContext);
+  const row = projectRows?.projectRow(task);
   const t = useTranslations("time.task");
   const trackingText = useTranslations("time.tracking");
   const tracking = useTrackingTimer();
@@ -255,6 +305,28 @@ export function ProjectTaskRow({
   const identifier =
     row?.identifier ??
     taskIdentifier(task, data.teams.find((team) => team.id === task.team_id)?.key);
+  const open = () => (projectRows ? projectRows.beforeLeaving(onOpen) : onOpen());
+
+  function titleKeyDown(event: React.KeyboardEvent<HTMLButtonElement>) {
+    if (event.key === "F2" && row?.edit && !row.busy) {
+      event.preventDefault();
+      row.edit();
+      return;
+    }
+    if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+    const titles = Array.from(
+      event.currentTarget
+        .closest("[data-project-task-list]")
+        ?.querySelectorAll<HTMLButtonElement>("[data-project-task-title]") ?? [],
+    );
+    const next = titles[titles.indexOf(event.currentTarget) + (event.key === "ArrowDown" ? 1 : -1)];
+    if (next) {
+      event.preventDefault();
+      const focus = () => next.focus();
+      if (projectRows) projectRows.beforeLeaving(focus);
+      else focus();
+    }
+  }
 
   return (
     <div
@@ -291,32 +363,31 @@ export function ProjectTaskRow({
           closed={closed}
         />
       </div>
-      <button
-        type="button"
-        data-project-task-title={task.id}
-        aria-label={`${identifier} ${task.title}`}
-        onClick={onOpen}
-        onKeyDown={(event) => {
-          if (event.key === "F2" && row?.writable && !row.busy && onEdit) {
-            event.preventDefault();
-            onEdit();
-          }
-        }}
-        className="flex min-w-0 flex-wrap items-baseline gap-x-2 rounded px-1 py-1 sm:py-2 text-left hover:bg-muted/70 focus-visible:outline-2 focus-visible:outline-ring"
-      >
-        <span className="order-last break-all font-mono text-xs text-muted-foreground sm:order-none">
-          {identifier}
-        </span>
-        <span className={cn("min-w-0 break-words text-sm font-medium", closed && "line-through")}>
-          {task.title}
-        </span>
-        {closed && <span className="text-xs text-muted-foreground">{statusLabel}</span>}
-        {focusState && (
-          <span className="text-xs font-medium text-primary">
-            {focusState === "paused" ? trackingText("paused") : t("inFocus")}
+      {row?.renameEditor ? (
+        <div className="min-w-0">{row.renameEditor}</div>
+      ) : (
+        <button
+          type="button"
+          data-project-task-title={task.id}
+          aria-label={`${identifier} ${task.title}`}
+          onClick={open}
+          onKeyDown={titleKeyDown}
+          className="flex min-w-0 flex-wrap items-baseline gap-x-2 rounded px-1 py-1 sm:py-2 text-left hover:bg-muted/70 focus-visible:outline-2 focus-visible:outline-ring"
+        >
+          <span className="order-last break-all font-mono text-xs text-muted-foreground sm:order-none">
+            {identifier}
           </span>
-        )}
-      </button>
+          <span className={cn("min-w-0 break-words text-sm font-medium", closed && "line-through")}>
+            {task.title}
+          </span>
+          {closed && <span className="text-xs text-muted-foreground">{statusLabel}</span>}
+          {focusState && (
+            <span className="text-xs font-medium text-primary">
+              {focusState === "paused" ? trackingText("paused") : t("inFocus")}
+            </span>
+          )}
+        </button>
+      )}
       <div className="col-span-full col-start-1 row-start-2 flex min-w-0 items-center gap-2 sm:contents">
         <div className="min-w-0 text-xs text-muted-foreground sm:col-start-3 sm:row-start-1 sm:text-right">
           <TaskRowSchedule task={task} compact />
@@ -337,7 +408,7 @@ export function ProjectTaskRow({
           tracking?.show ? "sm:col-start-5" : "sm:col-start-4",
         )}
       >
-        {row?.writable && onEdit && (
+        {row?.edit && (
           <Button
             type="button"
             size="icon"
@@ -346,7 +417,7 @@ export function ProjectTaskRow({
             disabled={row.busy}
             aria-label={`${t("edit")} ${task.title}`}
             title={t("edit")}
-            onClick={onEdit}
+            onClick={row.edit}
           >
             <Pencil aria-hidden />
           </Button>
@@ -355,11 +426,14 @@ export function ProjectTaskRow({
           task={task}
           busy={row?.busy ?? false}
           actions={[
-            { label: t("openTask"), run: onOpen },
-            row?.writable && onEdit ? { label: t("edit"), run: onEdit } : undefined,
+            { label: t("openTask"), run: open },
+            row?.edit ? { label: t("edit"), run: row.edit } : undefined,
           ]}
         />
       </div>
+      {row?.followUpEditor && (
+        <div className="col-span-full min-w-0 py-1 sm:col-start-2">{row.followUpEditor}</div>
+      )}
     </div>
   );
 }

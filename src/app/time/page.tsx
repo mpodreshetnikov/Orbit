@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { useTranslations } from "next-intl";
 import { ArrowLeft, ChevronDown, Layers, LockKeyhole, Plus, UserPlus } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -23,6 +23,7 @@ import {
   type TimeWorkspace,
 } from "@/hooks/use-time-workspace";
 import { TimeCatalog } from "./catalog";
+import type { LeaveInlineTask } from "./task-inline-editor";
 import { TimeTasksWithFeatures, type TaskListSettings } from "./tasks";
 import { TeamProcessEntry } from "./team-process";
 import { TimeTrash } from "./trash";
@@ -130,6 +131,7 @@ function WorkspaceTabs({ data }: Context) {
     directionId?: string;
   }>();
   const mainTaskList = useState<TaskListSettings>();
+  const projectInlineGuard = useRef<LeaveInlineTask | null>(null);
   const [projectPath, setProjectPath] = useState<{ projectId: string; directionId?: string }>();
   const sections = (
     [
@@ -163,12 +165,17 @@ function WorkspaceTabs({ data }: Context) {
   function changeSection(value: string) {
     const section = sections.find((key) => key === value);
     if (!section) return;
-    clearRoute();
-    if (section === "projects") setProjectsVisited(true);
-    setTab(section);
-    setTrashEntry(undefined);
-    setGoalEntry(undefined);
-    setProjectContext(undefined);
+    const navigate = () => {
+      clearRoute();
+      if (section === "projects") setProjectsVisited(true);
+      setTab(section);
+      setTrashEntry(undefined);
+      setGoalEntry(undefined);
+      setProjectContext(undefined);
+    };
+    const guard = tab === "projects" && section !== tab ? projectInlineGuard.current : null;
+    if (guard) guard(navigate);
+    else navigate();
   }
   const contents = (
     <Tabs
@@ -223,6 +230,7 @@ function WorkspaceTabs({ data }: Context) {
               data={data}
               active={tab === "projects"}
               projectPath={projectPath}
+              inlineTaskGuard={projectInlineGuard}
               initialWeek={trashEntry?.origin === "projects" ? trashEntry.week : undefined}
               onOpenTrash={(week, kind) => openTrash({ origin: "projects", week, kind })}
               onOpenGoal={openGoal}
