@@ -286,6 +286,27 @@ it("requires fresh confirmation when the chosen date changes after a warning", a
   ]);
 });
 
+it.each([
+  ["created slot", undefined, { id: "returned" }, "returned"],
+  ["existing slot with an updated ID", native, { id: "returned" }, "returned"],
+  ["existing slot without a response row", native, null, native.id],
+  ["existing slot without a response ID", native, {}, native.id],
+  ["existing slot with a non-string response ID", native, { id: 123 }, native.id],
+] as const)(
+  "reports the saved date and usable ID for a %s",
+  async (_scenario, plan, response, id) => {
+    const endpoint = plan ? "time_apply_plan_action" : "time_create_plan";
+    const writes = backend({ [endpoint]: () => Response.json(response) });
+    const onSaved = vi.fn();
+    show({ date: day, plan, taskId: plan ? undefined : task.id }, { onSaved });
+    fireEvent.click(await screen.findByRole("button", { name: "Save" }));
+
+    expect(await screen.findByRole("status")).toHaveTextContent("Back to planner");
+    expect(onSaved).toHaveBeenCalledExactlyOnceWith(day, id);
+    expect(writes.map(({ endpoint }) => endpoint)).toEqual([endpoint]);
+  },
+);
+
 it("keeps an existing task selected at its due-date boundary without carrying its deadline into a meeting", async () => {
   const writes = backend();
   show({ date: task.due_date });

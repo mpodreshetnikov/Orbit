@@ -48,7 +48,7 @@ type EditorProps = {
   data: TimeWorkspace;
   target: PlanEditorTarget;
   onClose: () => void;
-  onSaved?: (date: string) => void;
+  onSaved?: (date: string, planId?: string) => void;
   calendarEnabled?: boolean;
   onCalendarReview?: () => void;
 };
@@ -315,8 +315,8 @@ function PlanForm({
     }
     setError(undefined);
     try {
-      await mutation.mutateAsync(action);
-      onSaved?.(date);
+      const saved = await mutation.mutateAsync(action);
+      onSaved?.(date, saved && "id" in saved && typeof saved.id === "string" ? saved.id : plan?.id);
       onClose();
     } catch (failure) {
       setError(

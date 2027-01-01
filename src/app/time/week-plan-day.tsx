@@ -6,8 +6,13 @@ import {
   CalendarClock,
   CalendarDays,
   Check,
+  Circle,
   CircleCheck,
+  CircleX,
+  Flag,
   MoreHorizontal,
+  Pause,
+  Play,
   UsersRound,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -54,6 +59,17 @@ const slotColors = [
   "border-l-rose-600 dark:border-l-rose-400",
   "border-l-indigo-600 dark:border-l-indigo-400",
 ];
+
+export function usePlanDuration(minutes: number) {
+  const t = useTranslations("time.planner");
+  const hours = Math.floor(minutes / 60);
+  const remainder = minutes % 60;
+  return hours
+    ? remainder
+      ? t("hoursMinutes", { hours, minutes: remainder })
+      : t("durationHours", { count: hours })
+    : t("minutes", { count: minutes });
+}
 
 export function PlanDayLoad({
   plans,
@@ -309,30 +325,177 @@ export function PlanSlotClock({ plan }: { plan: TimePlan }) {
   return usePlanSlotClock(plan);
 }
 
+function CompactPlanSlot({
+  slot,
+  highlight,
+  ...controls
+}: SlotControls & {
+  slot: PlanSlot;
+  highlight: boolean;
+}) {
+  const t = useTranslations("time.planner");
+  const tt = useTranslations("time.tracking");
+  const tracking = useTrackingTimer();
+  const { onOpen } = controls;
+  const { plan, task } = slot;
+  const clock = usePlanSlotClock(plan);
+  const effort = effortMinutes(plan);
+  const duration = usePlanDuration(effort);
+  const title = slot.title ?? t("taskSlot");
+  const timer = tracking?.query.data;
+  const current =
+    timer?.state &&
+    timer.sessions.some((session) => session.plan_id === plan.id && !session.finished_at)
+      ? timer.state
+      : undefined;
+  const canStart =
+    tracking?.canUse &&
+    tracking.show &&
+    timer &&
+    plan.member_id === tracking.memberId &&
+    !plan.calendarMasked &&
+    !plan.completed_at &&
+    !plan.canceled_at &&
+    !plan.deleted_at;
+  const running = current && current.status === "running";
+  const TimerIcon = running ? Pause : Play;
+  const StatusIcon = plan.completed_at ? CircleCheck : plan.canceled_at ? CircleX : Circle;
+  const priority = plan.priority_override ?? task?.priority;
+  const path = task
+    ? [slot.projectName ?? t("noProject"), slot.directionName].filter(Boolean).join(" / ")
+    : plan.location;
+  const status = plan.canceled_at ? t("canceled") : plan.completed_at ? t("done") : t("openSlot");
+  const titleStyle = cn("break-words text-start font-semibold", plan.canceled_at && "line-through");
+
+  if (plan.calendarMasked)
+    return (
+      <li
+        className="flex min-h-12 items-center gap-3 px-2 text-sm text-muted-foreground"
+        key={plan.id}
+      >
+        <span className="w-24 shrink-0 text-xs tabular-nums">{clock}</span>
+        <span>{title}</span>
+      </li>
+    );
+  return (
+    <li
+      className={cn(
+        "grid min-h-12 min-w-0 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-1.5 px-2 py-1 text-sm sm:grid-cols-[auto_6.75rem_minmax(0,1fr)_4.5rem_auto] sm:gap-x-2",
+        (highlight || current) && "bg-teal-50 dark:bg-teal-950/60",
+      )}
+      draggable={slot.editable && !current && !controls.pending && Boolean(controls.onDragStart)}
+      onDragStart={(event) => controls.onDragStart?.(event, slot)}
+    >
+      <div className="flex items-center gap-1 self-center">
+        <StatusIcon
+          role="img"
+          aria-label={status}
+          className="size-4 shrink-0 text-muted-foreground"
+        />
+        <div className="w-7">
+          {canStart && (
+            <Button
+              size="icon"
+              variant="ghost"
+              className="size-7"
+              aria-label={tt(current ? (running ? "pause" : "resume") : "start")}
+              title={tt(current ? (running ? "pause" : "resume") : "start")}
+              disabled={tracking.pending}
+              onClick={() => {
+                if (current) tracking.toggle();
+                else if (timer.state || task?.completed_at || task?.canceled_at)
+                  tracking.openStart({ planId: plan.id, taskId: plan.task_id ?? undefined, title });
+                else
+                  void tracking.run({
+                    type: "start",
+                    plan_id: plan.id,
+                    task_id: plan.task_id,
+                    title,
+                  });
+              }}
+            >
+              <TimerIcon aria-hidden />
+            </Button>
+          )}
+        </div>
+      </div>
+      <span className="col-start-2 text-xs tabular-nums text-muted-foreground sm:col-auto">
+        {plan.time_mode === "date_only" ? t("onThisDay") : clock}
+      </span>
+      <div className="col-start-2 min-w-0 self-center sm:col-auto">
+        {(slot.editable || plan.calendar) && onOpen ? (
+          <button
+            type="button"
+            className={cn(titleStyle, "hover:underline")}
+            onClick={() => onOpen({ date: plan.plan_date, plan })}
+          >
+            {title}
+          </button>
+        ) : (
+          <p className={titleStyle}>{title}</p>
+        )}
+        {path && <p className="break-words text-xs text-muted-foreground">{path}</p>}
+        {plan.source === "calendar" && <CalendarSlotBadge plan={plan} hideIcon />}
+      </div>
+      <span className="hidden text-end text-xs tabular-nums text-muted-foreground sm:block">
+        {effort ? duration : "—"}
+      </span>
+      <div className="col-start-3 row-start-1 row-span-2 flex items-center justify-end sm:col-auto sm:row-auto">
+        {!!priority && (
+          <Flag
+            className="size-3 text-muted-foreground"
+            role="img"
+            aria-label={t("slotPriorityValue", { priority })}
+          />
+        )}
+        <PlanSlotMenu slot={slot} {...controls} compact canMove={!current} />
+      </div>
+    </li>
+  );
+}
+
 export function PlanDayList({
   slots,
   empty,
   showNotes,
   hideCalendarIcons,
+  compact,
+  highlightId,
   ...controls
 }: SlotControls & {
   slots: PlanSlot[];
   empty?: string | null;
   showNotes?: boolean;
   hideCalendarIcons?: boolean;
+  compact?: boolean;
+  highlightId?: string;
 }) {
   const t = useTranslations("time.planner");
   const { onOpen } = controls;
   if (!slots.length)
     return empty === null ? null : (
-      <p className="px-4 py-8 text-center text-sm text-muted-foreground">
+      <p
+        className={cn(
+          "text-sm text-muted-foreground",
+          compact ? "px-2 py-3" : "px-4 py-8 text-center",
+        )}
+      >
         {empty ?? t("emptyDay")}
       </p>
     );
   return (
-    <ul className="grid gap-2" aria-label={t("daySlots")}>
+    <ul className={compact ? "divide-y" : "grid gap-2"} aria-label={t("daySlots")}>
       {slots.map((slot) => {
         const { plan } = slot;
+        if (compact)
+          return (
+            <CompactPlanSlot
+              key={plan.id}
+              slot={slot}
+              highlight={plan.id === highlightId}
+              {...controls}
+            />
+          );
         const Icon = plan.completed_at
           ? CircleCheck
           : plan.kind === "meeting"

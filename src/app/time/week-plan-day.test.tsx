@@ -519,6 +519,242 @@ it("keeps day-list text readable when a drag bubbles without an enabled slot mov
   }
 });
 
+it("keeps compact days readable with distinct timing, paths, actions, and privacy", () => {
+  hooks.tracking.mockReturnValue(undefined);
+  const onOpen = vi.fn();
+  const onDragStart = vi.fn();
+  const calendar = {
+    link_id: "link",
+    calendar_id: "calendar",
+    state: "synced",
+    can_write: false,
+    visible_in_view: true,
+  } as const;
+  const slots: PlanSlot[] = [
+    {
+      plan: { ...plan, duration_minutes: 75, priority_override: 4, calendar },
+      title: "Budget review",
+      projectName: "Finance",
+      directionName: "Quarterly",
+      editable: true,
+      task: { ...task, priority: 2 },
+    },
+    {
+      plan: {
+        ...plan,
+        id: "undated",
+        time_mode: "date_only",
+        starts_at: null,
+        duration_minutes: null,
+      },
+      title: "Unestimated work",
+      editable: false,
+      task: { ...task, priority: 2 },
+    },
+    {
+      plan: {
+        ...plan,
+        id: "calendar",
+        kind: "meeting",
+        task_id: null,
+        time_mode: "all_day",
+        starts_at: null,
+        duration_minutes: null,
+        source: "calendar",
+        location: "Library",
+        canceled_at: date,
+        calendar,
+      },
+      title: "Read-only meeting",
+      editable: false,
+    },
+    {
+      plan: { ...plan, id: "busy", source: "calendar", calendarMasked: true },
+      title: "Busy",
+      editable: false,
+    },
+  ];
+  const list = (pending = false) =>
+    frame(
+      <PlanDayList
+        slots={slots}
+        compact
+        highlightId={plan.id}
+        pending={pending}
+        onOpen={onOpen}
+        onDragStart={onDragStart}
+      />,
+    );
+  const { rerender } = render(list());
+  const [work, unknown, meeting, busy] = screen.getAllByRole("listitem");
+  const planned = within(work);
+  expect(work).toHaveClass("bg-teal-50");
+  expect(work).toHaveAttribute("draggable", "true");
+  expect(planned.getByText("10:00–11:15")).toBeVisible();
+  expect(planned.getByText("Finance / Quarterly")).toHaveClass("text-muted-foreground");
+  expect(planned.getByText("1 hr 15 min")).toBeVisible();
+  expect(planned.getByRole("img", { name: "Priority 4" })).toBeVisible();
+  expect(planned.getByRole("img", { name: text.openSlot })).toBeVisible();
+  expect(planned.getByRole("button", { name: "Budget review" })).not.toHaveClass("line-through");
+  expect(planned.queryByText(/Google Calendar/)).not.toBeInTheDocument();
+  fireEvent.dragStart(work);
+  expect(onDragStart).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ type: "dragstart" }),
+    slots[0],
+  );
+
+  expect(unknown).not.toHaveClass("bg-teal-50");
+  expect(unknown).toHaveAttribute("draggable", "false");
+  expect(within(unknown).getByText(text.onThisDay)).toBeVisible();
+  expect(within(unknown).getByText(text.noProject)).toBeVisible();
+  expect(within(unknown).getByText("—")).toBeVisible();
+  expect(within(unknown).getByRole("img", { name: "Priority 2" })).toBeVisible();
+  expect(within(unknown).queryByRole("button")).not.toBeInTheDocument();
+
+  const appointment = within(meeting);
+  const title = appointment.getByRole("button", { name: "Read-only meeting" });
+  expect(title).toHaveClass("line-through");
+  expect(appointment.getByRole("img", { name: text.canceled })).toBeVisible();
+  expect(appointment.getByText("All day")).toBeVisible();
+  expect(appointment.getByText("Library")).toBeVisible();
+  expect(appointment.getByText("Google Calendar · Synced").querySelector("svg")).toBeNull();
+  expect(appointment.queryByRole("img", { name: /priority/i })).not.toBeInTheDocument();
+  fireEvent.click(title);
+  expect(onOpen).toHaveBeenCalledExactlyOnceWith({ date, plan: slots[2].plan });
+  expect(busy).toHaveTextContent("10:00–10:45Busy");
+  expect(within(busy).queryByRole("button")).not.toBeInTheDocument();
+  expect(within(busy).queryByRole("img")).not.toBeInTheDocument();
+
+  rerender(list(true));
+  expect(work).toHaveAttribute("draggable", "false");
+  rerender(frame(<PlanDayList slots={[slots[0]]} compact />));
+  expect(screen.getByRole("listitem")).toHaveAttribute("draggable", "false");
+  expect(screen.getByText("Budget review")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Budget review" })).not.toBeInTheDocument();
+  fireEvent.dragStart(screen.getByRole("listitem"));
+  expect(onDragStart).toHaveBeenCalledOnce();
+});
+
+it.each([
+  { reason: "tracking unavailable", canUse: false },
+  { reason: "tracking hidden", show: false },
+  { reason: "timer data loading", query: { data: undefined } },
+  { reason: "teammate's slot", memberId: "peer" },
+  { reason: "completed", patch: { completed_at: date }, status: text.done },
+  { reason: "canceled", patch: { canceled_at: date }, status: text.canceled },
+  { reason: "deleted", patch: { deleted_at: date } },
+  { reason: "masked", patch: { calendarMasked: true }, masked: true },
+])("does not offer a compact timer when $reason", ({ patch, status, masked, ...overrides }) => {
+  hooks.tracking.mockReturnValue({
+    canUse: true,
+    show: true,
+    memberId: plan.member_id,
+    query: { data: { state: null, sessions: [] } },
+    ...overrides,
+  });
+  const slot = { plan: { ...plan, ...patch }, title: "Budget task", editable: false };
+  render(frame(<PlanDayList slots={[slot]} compact />));
+  expect(screen.getByText("Budget task")).toBeVisible();
+  if (!masked) expect(screen.getByRole("img", { name: status ?? text.openSlot })).toBeVisible();
+  expect(screen.queryByRole("button", { name: /start|pause|resume/i })).not.toBeInTheDocument();
+});
+
+it("targets the exact compact slot when starting, pausing, or resuming tracking", () => {
+  const run = vi.fn();
+  const toggle = vi.fn();
+  const onDragStart = vi.fn();
+  const onOpen = vi.fn();
+  const main = { plan, task, title: "Budget work", editable: true };
+  const other = { ...main, plan: { ...plan, id: "another" }, title: "Follow-up" };
+  const ended = { ...other, task: { ...task, canceled_at: date } };
+  const finishedSession = { plan_id: other.plan.id, finished_at: date };
+  const runningSession = { plan_id: plan.id, finished_at: null };
+  function display(status?: "running" | "paused", pending = false) {
+    hooks.tracking.mockReturnValue({
+      canUse: true,
+      show: true,
+      memberId: plan.member_id,
+      query: {
+        data: { state: status ? { status } : null, sessions: [runningSession, finishedSession] },
+      },
+      run,
+      toggle,
+      openStart: hooks.start,
+      pending,
+    });
+    return frame(
+      <PlanDayList
+        slots={[main, status ? other : ended]}
+        compact
+        onDragStart={onDragStart}
+        onOpen={onOpen}
+      />,
+    );
+  }
+  const { rerender } = render(display());
+  const [mainSlot, otherSlot] = screen.getAllByRole("listitem");
+  const first = within(mainSlot);
+  const second = within(otherSlot);
+  fireEvent.click(first.getByRole("button", { name: tracking.start }));
+  expect(run).toHaveBeenCalledExactlyOnceWith({
+    type: "start",
+    plan_id: plan.id,
+    task_id: task.id,
+    title: main.title,
+  });
+  fireEvent.click(second.getByRole("button", { name: tracking.start }));
+  const otherTarget = { planId: other.plan.id, taskId: task.id, title: other.title };
+  expect(hooks.start).toHaveBeenCalledExactlyOnceWith(otherTarget);
+
+  rerender(display("running"));
+  expect(mainSlot).toHaveClass("bg-teal-50");
+  expect(mainSlot).toHaveAttribute("draggable", "false");
+  expect(otherSlot).not.toHaveClass("bg-teal-50");
+  expect(otherSlot).toHaveAttribute("draggable", "true");
+  fireEvent.click(first.getByRole("button", { name: tracking.pause }));
+  expect(toggle).toHaveBeenCalledOnce();
+  fireEvent.click(second.getByRole("button", { name: tracking.start }));
+  expect(hooks.start).toHaveBeenNthCalledWith(2, otherTarget);
+  fireEvent.keyDown(first.getByRole("button", { name: "Actions for Budget work" }), {
+    key: "Enter",
+  });
+  expect(screen.getByRole("menuitem", { name: text.edit })).toBeVisible();
+  expect(screen.queryByRole("menuitem", { name: text.move })).not.toBeInTheDocument();
+  fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+
+  rerender(display("paused", true));
+  expect(first.getByRole("button", { name: tracking.resume })).toBeDisabled();
+  rerender(display("paused"));
+  fireEvent.click(first.getByRole("button", { name: tracking.resume }));
+  expect(toggle).toHaveBeenCalledTimes(2);
+  expect(run).toHaveBeenCalledOnce();
+});
+
+it("starts an idle timer on a compact meeting without an associated task", () => {
+  const run = vi.fn();
+  hooks.tracking.mockReturnValue({
+    canUse: true,
+    show: true,
+    memberId: plan.member_id,
+    query: { data: { state: null, sessions: [] } },
+    run,
+  });
+  const meeting = { ...plan, kind: "meeting" as const, task_id: null };
+  render(
+    frame(
+      <PlanDayList slots={[{ plan: meeting, title: "Budget meeting", editable: true }]} compact />,
+    ),
+  );
+  expect(screen.getByText("Budget meeting")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: tracking.start, exact: true }));
+  expect(run).toHaveBeenCalledExactlyOnceWith({
+    type: "start",
+    plan_id: meeting.id,
+    task_id: null,
+    title: "Budget meeting",
+  });
+});
+
 it("hides agenda calendar icons while retaining meeting and completion marks", () => {
   hooks.tracking.mockReturnValue(undefined);
   const untimed = { starts_at: null, duration_minutes: null, time_mode: "date_only" } as const;
