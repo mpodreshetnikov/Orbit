@@ -697,7 +697,9 @@ describe("project task rows", () => {
       const { run, open } = timer({ status, sessions: status ? [session(child.id)] : [] });
       hooks.plan.mockReturnValue({ data: plans });
       show({ tasks: [task] });
-      fireEvent.click(timerButton());
+      fireEvent.click(
+        timerButton(status === "paused" ? trackingText.switchAndStart : trackingText.start),
+      );
       expect(open).toHaveBeenCalledExactlyOnceWith({
         kind: "picker",
         mode,
@@ -749,21 +751,22 @@ describe("project task rows", () => {
     });
     hooks.plan.mockReturnValue({ data: [noClock] });
     show({ tasks: [parent] });
-    expect(row().getByText(/No time/)).toBeVisible();
+    expect(row().getByText(labels.onThisDay)).toBeVisible();
     expect(
       row().queryByRole("button", { name: `${trackingText.start} · ${parent.title}` }),
     ).not.toBeInTheDocument();
     expect(row().queryByTitle(trackingText.today)).not.toBeInTheDocument();
-    expect(hooks.work).toHaveBeenCalledWith(undefined, data.me.id, today);
+    expect(hooks.work).toHaveBeenCalledWith(undefined, data.me.id, today, 30_000);
   });
 
   it("shows a single slot with a known start and no end without a more-slots action", () => {
     hooks.plan.mockReturnValue({ data: [slot("start-only", { duration_minutes: null })] });
     show({ tasks: [parent] });
-    expect(row().getByText(/· 10:00$/)).toBeVisible();
-    expect(
-      row().queryByRole("button", { name: `${labels.openTask} · ${parent.title}` }),
-    ).not.toBeInTheDocument();
+    const schedule = row().getByRole("button", {
+      name: `${messages.time.taskWeek.plannedSlots} · ${parent.title}`,
+    });
+    expect(schedule).toHaveTextContent("10:00");
+    expect(schedule).not.toHaveTextContent(/–\d|\+\d/);
   });
 
   it("uses the next local midnight for an untimed slot and keeps the due date separate", () => {
@@ -781,12 +784,17 @@ describe("project task rows", () => {
       ],
     });
     const { onOpen } = show({ tasks: [due] });
-    expect(row().getByText("Jan 3, 2027").parentElement).toHaveTextContent("All day");
+    const schedule = row().getByRole("button", {
+      name: `${messages.time.taskWeek.plannedSlots} · ${parent.title}`,
+    });
+    expect(schedule).toHaveTextContent("Jan 3, 2027");
+    expect(schedule).toHaveTextContent("All day");
     expect(row().getByText("Jan 10, 2027").parentElement).toHaveTextContent(labels.dueDate);
-    const more = row().getByRole("button", { name: `${labels.openTask} · ${parent.title}` });
-    expect(more).toHaveTextContent("+1");
-    fireEvent.click(more);
-    expect(onOpen).toHaveBeenCalledOnce();
+    expect(schedule).toHaveTextContent("+1");
+    fireEvent.click(schedule);
+    const slots = screen.getByRole("dialog", { name: messages.time.taskWeek.plannedSlots });
+    expect(within(slots).getAllByRole("listitem")).toHaveLength(2);
+    expect(onOpen).not.toHaveBeenCalled();
   });
 
   it("ranks the nearest slot using earlier time, manual order and then ID, without hidden slots", () => {
@@ -805,7 +813,9 @@ describe("project task rows", () => {
     show();
     expect(row().getByText(/11:00–11:45/)).toBeVisible();
     expect(
-      row().getByRole("button", { name: `${labels.openTask} · ${parent.title}` }),
+      row().getByRole("button", {
+        name: `${messages.time.taskWeek.plannedSlots} · ${parent.title}`,
+      }),
     ).toHaveTextContent("+4");
     expect(row(child).getByText("—")).toBeVisible();
   });
@@ -869,9 +879,15 @@ describe("project task rows", () => {
       workspace.workspace.id,
       workspace.me.id,
       "2027-01-01",
+      30_000,
     );
     act(() => vi.advanceTimersByTime(30_000));
-    expect(hooks.work).toHaveBeenLastCalledWith(workspace.workspace.id, workspace.me.id, today);
+    expect(hooks.work).toHaveBeenLastCalledWith(
+      workspace.workspace.id,
+      workspace.me.id,
+      today,
+      30_000,
+    );
     fireEvent.click(
       screen.getByRole("button", { name: `${trackingText.start} · ${parent.title}` }),
     );

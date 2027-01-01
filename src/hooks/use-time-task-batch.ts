@@ -8,6 +8,7 @@ import {
   tasksKey,
   timeWorkspaceQueries,
   trashKey,
+  trackingKey,
 } from "@/hooks/time-query-keys";
 import { TimeTaskError } from "@/hooks/use-time-tasks";
 import { authorization, useTimeUserId } from "@/hooks/use-time-workspace";
@@ -121,18 +122,14 @@ export function useTimeTaskBatch(workspaceId: string) {
       if (error) throw new TimeTaskError(error.code);
       return readResult(data, request.items.length);
     },
-    onSettled: async () => {
-      await cache.invalidateQueries(
-        timeWorkspaceQueries(
-          userId,
-          workspaceId,
-          tasksKey,
-          catalogKey,
-          goalsKey,
-          plansKey,
-          trashKey,
-        ),
-      );
+    onSettled: async (_result, _error, request) => {
+      const keys = [tasksKey, catalogKey, goalsKey, plansKey, trashKey];
+      if (
+        "undo" in request ||
+        ["archive", "trash", "complete", "cancel", "state"].includes(request.action.type)
+      )
+        keys.push(trackingKey);
+      await cache.invalidateQueries(timeWorkspaceQueries(userId, workspaceId, ...keys));
     },
   });
 }

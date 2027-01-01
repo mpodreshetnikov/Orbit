@@ -9,6 +9,7 @@ import {
   plansKey,
   tasksKey,
   timeWorkspaceQueries,
+  trackingKey,
 } from "@/hooks/time-query-keys";
 
 type TaskFields = {
@@ -262,9 +263,9 @@ export function useTimeTaskMutation(workspaceId: string) {
     },
     onSettled: async (_data, error, action) => {
       if (!error) {
-        await cache.invalidateQueries(
-          timeWorkspaceQueries(userId, workspaceId, tasksKey, catalogKey, goalsKey, plansKey),
-        );
+        const keys = [tasksKey, catalogKey, goalsKey, plansKey];
+        if (action.type === "update" && action.patch.state_id) keys.push(trackingKey);
+        await cache.invalidateQueries(timeWorkspaceQueries(userId, workspaceId, ...keys));
       } else if (error instanceof TimeTaskError && ["PT409", "42501"].includes(error.code ?? "")) {
         const features = [tasksKey];
         if (error.code === "PT409" && action.requireLinkedProjectTeam) {

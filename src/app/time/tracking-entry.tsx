@@ -49,17 +49,18 @@ const dialogClass =
 
 export function TrackingAddTimeButton({
   data,
+  label,
   ...fields
-}: { data: TimeWorkspace } & Omit<NewTarget, "kind">) {
+}: { data: TimeWorkspace; label?: string } & Omit<NewTarget, "kind">) {
   const t = useTranslations("time.tracking");
   const [opened, setOpened] = useState(false);
   if (!data.settings.show_time_tracking || data.me.kind !== "human" || data.me.role === "guest")
     return null;
   return (
     <>
-      <Button size="sm" variant="outline" onClick={() => setOpened(true)}>
+      <Button size="sm" variant="outline" aria-label={t("addTime")} onClick={() => setOpened(true)}>
         <Plus aria-hidden />
-        {t("addTime")}
+        {label ?? t("addTime")}
       </Button>
       {opened && (
         <TrackingEntryDialog

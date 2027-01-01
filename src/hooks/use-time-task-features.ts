@@ -9,6 +9,7 @@ import {
   plansKey,
   tasksKey,
   timeWorkspaceQueries,
+  trackingKey,
 } from "@/hooks/time-query-keys";
 import { TimeTaskError } from "@/hooks/use-time-tasks";
 
@@ -177,11 +178,11 @@ export function useTimeTaskFeatureMutation(workspaceId: string) {
       if (error) throw new TimeTaskError(error.code);
       return typeof data === "string" ? data : null;
     },
-    onSettled: async (_data, error) => {
+    onSettled: async (_data, error, action) => {
       if (!error) {
-        await cache.invalidateQueries(
-          timeWorkspaceQueries(userId, workspaceId, tasksKey, catalogKey, goalsKey, plansKey),
-        );
+        const keys = [tasksKey, catalogKey, goalsKey, plansKey];
+        if (action.type === "complete" || action.type === "undoCompletion") keys.push(trackingKey);
+        await cache.invalidateQueries(timeWorkspaceQueries(userId, workspaceId, ...keys));
       } else if (
         error instanceof TimeTaskError &&
         ["PT409", "42501", "PT422"].includes(error.code ?? "")

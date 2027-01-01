@@ -25,10 +25,19 @@ import {
 } from "./tracking-today-model";
 import { useTrackingTimer } from "./tracking-timer";
 
-export function useTrackingToday(workspaceId: string | undefined, memberId: string, date: string) {
+export function useTrackingToday(
+  workspaceId: string | undefined,
+  memberId: string,
+  date: string,
+  refetchInterval?: number,
+) {
   const timer = useTrackingTimer();
   const clockOffset = timer?.query.data?.clockOffset ?? 0;
-  const query = useTimeWorkEntries(workspaceId, { ...trackingDateScope(date), memberId });
+  const query = useTimeWorkEntries(
+    workspaceId,
+    { ...trackingDateScope(date), memberId },
+    refetchInterval,
+  );
   const running = Boolean(query.data?.some((entry) => !entry.end_at));
   const [clock, setClock] = useState(() => Date.now());
   useEffect(() => {

@@ -61,12 +61,17 @@ async function fetchWorkEntries(
 
 export type TrackingEntry = Awaited<ReturnType<typeof fetchWorkEntries>>[number];
 
-export function useTimeWorkEntries(workspaceId: string | null | undefined, scope: WorkScope) {
+export function useTimeWorkEntries(
+  workspaceId: string | null | undefined,
+  scope: WorkScope,
+  refetchInterval?: number,
+) {
   const userId = useTimeUserId();
   return useQuery({
     queryKey: [trackingKey, userId, workspaceId, "entries", scope],
     queryFn: ({ signal }) => fetchWorkEntries(workspaceId!, userId!, scope, signal),
     enabled: Boolean(userId && workspaceId),
+    refetchInterval,
     gcTime: 0,
     retry: false,
   });

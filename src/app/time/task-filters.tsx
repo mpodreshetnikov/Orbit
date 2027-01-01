@@ -15,9 +15,6 @@ import {
 } from "@/components/ui/select";
 import { cn } from "@/lib/utils";
 import { taskViews, type TaskDueFilter, type TaskView } from "./task-views";
-import { WorkDuration } from "./time-report-records";
-import { useTrackingToday } from "./tracking-today";
-import { trackingDayTotals } from "./tracking-today-model";
 
 const emptyFilterValue = "__empty__";
 
@@ -195,32 +192,6 @@ export function TaskDueDateFilter({
         </>
       )}
     </>
-  );
-}
-
-export function TaskListToday({
-  workspaceId,
-  memberId,
-  date,
-}: {
-  workspaceId: string;
-  memberId: string;
-  date: string;
-}) {
-  const { query, slices, now } = useTrackingToday(workspaceId, memberId, date);
-  const tracking = useTranslations("time.tracking");
-  const common = useTranslations("common");
-  return (
-    <span className="col-start-3 row-start-1 flex items-center gap-1 text-xs text-muted-foreground">
-      {tracking("today")}
-      {query.isError ? (
-        <span className="text-destructive">{tracking("recordUnavailable")}</span>
-      ) : query.isPending ? (
-        common("loading")
-      ) : (
-        <WorkDuration seconds={trackingDayTotals(slices, now).actual} />
-      )}
-    </span>
   );
 }
 

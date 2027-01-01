@@ -209,6 +209,7 @@ function show(
   options: {
     data?: Partial<typeof defaultData>;
     initialWeek?: string;
+    projectPath?: React.ComponentProps<typeof TimeCatalog>["projectPath"];
     onOpenGoal?: React.ComponentProps<typeof TimeCatalog>["onOpenGoal"];
     onShowTasks?: React.ComponentProps<typeof TimeCatalog>["onShowTasks"];
     catalog?: Partial<{
@@ -265,6 +266,7 @@ function show(
   const view = (active: boolean) => (
     <NextIntlClientProvider locale="en" messages={messages} timeZone="UTC">
       <TimeCatalog
+        projectPath={options.projectPath}
         data={data as never}
         active={active}
         initialWeek={options.initialWeek}
@@ -491,6 +493,24 @@ describe("Time catalog screen", () => {
     expect(screen.queryByRole("button", { name: /Studio.*PRJ-2/ })).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: /No project.*1 open task/ }));
     expect(onShowTasks).toHaveBeenCalledExactlyOnceWith("", false);
+  });
+
+  it("reveals the requested project path without persisting the temporary expansion", () => {
+    show({
+      expandDirections: false,
+      projectPath: { projectId: project.id, directionId: child.id },
+      taskQuery: { data: taskData },
+    });
+    expect(screen.getByRole("button", { name: "Toggle Home" })).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    );
+    expect(screen.getByRole("button", { name: "Toggle Repairs" })).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    );
+    expect(screen.getByRole("button", { name: taskFixture.title })).toBeVisible();
+    expect(localStorage.getItem("time:projects:w1:m1:p1:branches")).toBeNull();
   });
 
   it("temporarily expands matching branches and keeps closed tasks behind Show closed", async () => {

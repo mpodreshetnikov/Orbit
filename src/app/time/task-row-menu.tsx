@@ -29,6 +29,19 @@ export function TaskRowMenu({
   const tracking = useTrackingTimer();
   const items = actions.filter((action): action is TaskRowAction => Boolean(action));
   if (tracking?.canUse && tracking.show && !task.archived_at) {
+    const timer = tracking.query?.data;
+    if (
+      timer?.state &&
+      !timer.sessions.some(
+        (session) => session.task_id === task.id && !session.finished_at && !session.deleted_at,
+      )
+    ) {
+      items.unshift({
+        label: trackingText("parallel"),
+        run: () =>
+          tracking.open({ kind: "picker", mode: "add_parallel", target: { taskId: task.id } }),
+      });
+    }
     items.unshift({
       label: trackingText("start"),
       run: () => tracking.openStart({ taskId: task.id }),

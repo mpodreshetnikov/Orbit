@@ -1,8 +1,19 @@
 "use client";
 
-import React, { useRef, useState, useSyncExternalStore } from "react";
+import React, { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useLocale, useTranslations } from "next-intl";
-import { CheckCircle2, Circle, Folder, GitBranch, List, Plus, Tags, User, X } from "lucide-react";
+import {
+  CheckCircle2,
+  Circle,
+  CircleX,
+  Folder,
+  GitBranch,
+  List,
+  Plus,
+  Tags,
+  User,
+  X,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { SelectItem } from "@/components/ui/select";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
@@ -51,13 +62,7 @@ import {
 } from "./task-views";
 import { TaskLabelChip, TaskLabelManager, TaskLabels } from "./task-labels";
 import { TaskRowMenu } from "./task-row-menu";
-import {
-  TaskDueDateFilter,
-  TaskFilterSelect,
-  TaskFilters,
-  TaskListToday,
-  TaskQuickViews,
-} from "./task-filters";
+import { TaskDueDateFilter, TaskFilterSelect, TaskFilters, TaskQuickViews } from "./task-filters";
 import { TaskDate } from "./task-date";
 import { TaskGoalDialog, TaskWeekPanel, taskCanJoinGoal, type OpenTaskGoal } from "./task-week";
 import { WeekPlanEditor, type PlanEditorTarget } from "./week-plan-editor";
@@ -73,9 +78,27 @@ import { orderTaskDrop, taskDropZone } from "./task-sort-model";
 import { TrackingAddTimeButton } from "./tracking-entry";
 import { TrackingTaskPanel } from "./tracking-records";
 import { useTrackingTimer } from "./tracking-timer";
+import {
+  TaskListToday,
+  TaskRowActual,
+  TaskRowSchedule,
+  TaskRowTimer,
+  TaskTimingProvider,
+  useTaskFocus,
+} from "./task-timing";
+import { TaskInlineEditor, TaskInlinePrompt } from "./task-inline-editor";
+import { ProjectMark } from "./project-mark";
 
 type ProjectContext = { id: string; create: boolean; directionId?: string };
 type TaskOverlay = { taskId: string; onClose: () => void; edit?: boolean };
+type InlineTaskEdit = {
+  taskId: string;
+  kind: "rename" | "sibling" | "subtask";
+  title: string;
+  original: string;
+  revision: number;
+  requestId: string;
+};
 export type TaskListSettings = {
   view: TaskView;
   group?: TaskGroup;
@@ -120,6 +143,7 @@ export function TimeTasks({
   batch,
   onOpenTrash,
   onOpenGoal,
+  onOpenProjectPath,
   planning = false,
   taskOverlay,
 }: {
@@ -133,10 +157,13 @@ export function TimeTasks({
   batch?: ReturnType<typeof useTimeTaskBatch>;
   onOpenTrash?: () => void;
   onOpenGoal?: OpenTaskGoal;
+  onOpenProjectPath?: (projectId: string, directionId?: string) => void;
   planning?: boolean;
   taskOverlay?: TaskOverlay;
 }) {
   const tracking = useTrackingTimer();
+  const taskFocus = useTaskFocus();
+  const trackingText = useTranslations("time.tracking");
   const t = useTranslations("time.task");
   const bt = useTranslations("time.batch");
   const weekText = useTranslations("time.taskWeek");
@@ -190,24 +217,34 @@ export function TimeTasks({
     due,
   } = list;
   const projectFilter = scoped ? (scopeProjectId ?? "") : list.projectFilter;
-  function updateList(patch: Partial<TaskListSettings>) {
-    selection.clear();
-    const update = (current: TaskListSettings | undefined) => ({ ...(current ?? list), ...patch });
-    if (mainListState) mainListState[1](update);
-    else setLocalList(update);
+  function updateList(patch: Partial<TaskListSettings>, after?: () => void) {
+    beforeLeavingInline(() => {
+      selection.clear();
+      const update = (current: TaskListSettings | undefined) => ({
+        ...(current ?? list),
+        ...patch,
+      });
+      if (mainListState) mainListState[1](update);
+      else setLocalList(update);
+      after?.();
+    });
   }
   function changeGrouping(group: TaskGroup) {
-    updateList({ group });
-    if (scoped) return;
-    try {
-      localStorage.setItem(groupingKey, group);
-    } catch {
-      /* Browser storage is optional. */
-    }
+    updateList({ group }, () => {
+      if (scoped) return;
+      try {
+        localStorage.setItem(groupingKey, group);
+      } catch {
+        /* Browser storage is optional. */
+      }
+    });
   }
   const [lastTeam, setLastTeam] = useState(data.settings.default_team_id);
   const [selectedId, setSelectedId] = useState(taskOverlay?.taskId);
   const taskOrigin = useRef<HTMLElement | null>(null);
+  const revealedTaskNotice = useRef<string>(undefined);
+  const [inlineEdit, setInlineEdit] = useState<InlineTaskEdit>();
+  const [inlineExit, setInlineExit] = useState<{ run: () => void }>();
   const [planTarget, setPlanTarget] = useState<PlanEditorTarget>();
   const [repeatTarget, setRepeatTarget] = useState<RepeatTarget>();
   const [goalTasks, setGoalTasks] = useState<TimeTask[]>();
@@ -224,6 +261,21 @@ export function TimeTasks({
       : undefined,
   );
   const detail = useTimeTaskDetail(workspaceId, selectedId);
+  useEffect(() => {
+    if (!notice || create || selectedId || inlineEdit || revealedTaskNotice.current === notice)
+      return;
+    const frame = requestAnimationFrame(() => {
+      const row = [...document.querySelectorAll<HTMLButtonElement>("[data-task-row-title]")].find(
+        (button) => button.dataset.taskRowTitle === notice,
+      );
+      if (row) {
+        revealedTaskNotice.current = notice;
+        row.focus({ preventScroll: true });
+        row.scrollIntoView?.({ block: "nearest" });
+      }
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [notice, create, selectedId, inlineEdit]);
   const overlayCreationProjectId = taskOverlay && (create?.parent?.project_id ?? create?.projectId);
   const reference = useTimeTaskReference(workspaceId, search);
   const busy =
@@ -252,23 +304,25 @@ export function TimeTasks({
       taskOverlay.onClose();
       return;
     }
-    if (id && !selectedId && document.activeElement instanceof HTMLElement) {
-      taskOrigin.current = document.activeElement;
-    } else if (!id && taskOrigin.current) {
-      const element = taskOrigin.current;
-      requestAnimationFrame(() => {
-        if (element.isConnected) element.focus({ preventScroll: true });
-      });
-    }
-    mutation.reset();
-    features?.mutation.reset();
-    setSelectedId(id);
+    beforeLeavingInline(() => {
+      if (id && !selectedId && document.activeElement instanceof HTMLElement) {
+        taskOrigin.current = document.activeElement;
+      } else if (!id && taskOrigin.current) {
+        const element = taskOrigin.current;
+        requestAnimationFrame(() => {
+          if (element.isConnected) element.focus({ preventScroll: true });
+        });
+      }
+      mutation.reset();
+      features?.mutation.reset();
+      setSelectedId(id);
+    });
   }
 
   async function save(action: TimeTaskAction) {
     try {
       const request =
-        action.type === "create" && overlayCreationProjectId
+        action.type === "create" && (action.fields?.project_id || create?.parent?.project_id)
           ? { ...action, requireLinkedProjectTeam: true }
           : action;
       const id = await mutation.mutateAsync(request);
@@ -765,8 +819,10 @@ export function TimeTasks({
   }
 
   function openCreate(initial: TaskCreateContext) {
-    mutation.reset();
-    setCreate(initial);
+    beforeLeavingInline(() => {
+      mutation.reset();
+      setCreate(initial);
+    });
   }
 
   function createNear(task: TimeTask, parent?: TimeTask, placement?: TaskCreateContext) {
@@ -830,12 +886,129 @@ export function TimeTasks({
         .map((team) => team.team_id),
     );
     const linkedTeams = activeTeams.filter((team) => linked.has(team.id));
-    const available = linkedTeams.length ? linkedTeams : activeTeams;
+    const available = initial.projectId ? linkedTeams : activeTeams;
     return (
       available.find((team) => team.id === teamFilter) ??
       available.find((team) => team.id === lastTeam) ??
       available[0]
     )?.id;
+  }
+
+  function beforeLeavingInline(run: () => void) {
+    if (inlineEdit && inlineEdit.title.trim() !== inlineEdit.original) {
+      setInlineExit({ run });
+      return;
+    }
+    if (inlineEdit) setInlineEdit(undefined);
+    run();
+  }
+
+  function startInlineEdit(task: TimeTask) {
+    beforeLeavingInline(() => {
+      mutation.reset();
+      setInlineEdit({
+        taskId: task.id,
+        kind: "rename",
+        title: task.title,
+        original: task.title,
+        revision: task.revision,
+        requestId: crypto.randomUUID(),
+      });
+    });
+  }
+
+  function rowTitleKeyDown(event: React.KeyboardEvent<HTMLButtonElement>, task: TimeTask) {
+    if (event.key === "F2" && writableTask(task) && !writesPaused) {
+      event.preventDefault();
+      startInlineEdit(task);
+      return;
+    }
+    if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+    const position = visibleIndex.get(task.id)! + (event.key === "ArrowDown" ? 1 : -1);
+    const id = visible[position]?.id;
+    const next = [
+      ...(event.currentTarget
+        .closest("[data-task-list]")
+        ?.querySelectorAll<HTMLButtonElement>("[data-task-row-title]") ?? []),
+    ].find((button) => button.dataset.taskRowTitle === id);
+    if (next) {
+      event.preventDefault();
+      next.focus();
+    }
+  }
+
+  async function saveInline(next?: "sibling" | "subtask") {
+    if (!inlineEdit || writesPaused) return;
+    const task = taskById.get(inlineEdit.taskId);
+    const title = inlineEdit.title.trim();
+    if (!task || !title || !writableTask(task)) return;
+    try {
+      if (inlineEdit.kind === "rename" && title !== inlineEdit.original) {
+        await mutation.mutateAsync({
+          type: "update",
+          id: task.id,
+          revision: inlineEdit.revision,
+          patch: { title },
+        });
+      } else if (inlineEdit.kind !== "rename") {
+        if (
+          !writablePlacement(task) ||
+          (task.project_id && !projectMatchesTeam(task.project_id, task.team_id))
+        )
+          return;
+        const parentId = inlineEdit.kind === "subtask" ? task.id : task.parent_task_id;
+        const id = await mutation.mutateAsync({
+          type: "create",
+          title,
+          teamId: task.team_id,
+          requestId: inlineEdit.requestId,
+          fields: parentId
+            ? { parent_task_id: parentId }
+            : { project_id: task.project_id, direction_id: task.direction_id },
+          ...(task.project_id ? { requireLinkedProjectTeam: true } : {}),
+        });
+        setNotice(id || undefined);
+      }
+      if (inlineExit) {
+        setInlineExit(undefined);
+        setInlineEdit(undefined);
+        inlineExit.run();
+      } else if (next && (next === "subtask" ? canAddSubtask(task) : writablePlacement(task))) {
+        setInlineEdit({
+          taskId: task.id,
+          kind: next,
+          title: "",
+          original: "",
+          revision: task.revision,
+          requestId: crypto.randomUUID(),
+        });
+      } else {
+        setInlineEdit(undefined);
+      }
+    } catch {
+      // The mutation error is shown beside the preserved draft.
+    }
+  }
+
+  function renderInlineEdit() {
+    if (!inlineEdit) return null;
+    return (
+      <TaskInlineEditor
+        key={inlineEdit.requestId}
+        kind={inlineEdit.kind}
+        value={inlineEdit.title}
+        busy={writesPaused}
+        error={inlineExit ? null : error}
+        onChange={(title) => setInlineEdit({ ...inlineEdit, title })}
+        onSave={(next) => void saveInline(next)}
+        onCancel={() => {
+          if (!busy) {
+            mutation.reset();
+            setInlineEdit(undefined);
+          }
+        }}
+      />
+    );
   }
 
   function renderTask(task: TimeTask) {
@@ -847,7 +1020,17 @@ export function TimeTasks({
     );
     const memberAllowed = writableTask(task);
     const label = state ? stateName(state) : t("unknownStatus");
-    const StatusIcon = closed ? CheckCircle2 : Circle;
+    const canceled = state?.type === "canceled";
+    const StatusIcon = canceled ? CircleX : closed ? CheckCircle2 : Circle;
+    const focusState = taskFocus(task.id);
+    const path = [projectName(task.project_id), directionPath(task.direction_id)]
+      .filter(Boolean)
+      .join(" / ");
+    const estimateUnit = settingsById.get(task.team_id)?.estimate_unit;
+    const timeEstimate =
+      estimateUnit === "minutes" && task.estimate !== null
+        ? t("minutes", { value: task.estimate })
+        : task.estimate;
     const family = features ? familyStatus(task.id) : undefined;
     const depth = features ? Math.min(taskDepth(task, taskById), 3) : 0;
     const assigned = taskLabels(task.id);
@@ -867,13 +1050,14 @@ export function TimeTasks({
         key={task.id}
         data-task-sort-row={task.id}
         className={cn(
-          "flex min-w-0 items-center gap-1 border-b p-1 last:border-b-0 sm:gap-2 sm:px-2",
+          "flex min-h-12 min-w-0 items-center gap-0.5 border-b py-0.5 last:border-b-0 sm:gap-1.5 sm:px-1",
+          focusState && "bg-primary/5",
           selectedForBatch && "bg-muted/50",
           (drop === "inside" || drop === "move" || drop === "topLevel") &&
             "bg-primary/10 ring-2 ring-inset ring-primary",
         )}
         style={{
-          marginInlineStart: depth > 0 ? depth * 20 : undefined,
+          marginInlineStart: depth > 0 ? depth * 8 : undefined,
           boxShadow:
             drop === "before"
               ? "inset 0 2px hsl(var(--primary))"
@@ -906,7 +1090,7 @@ export function TimeTasks({
           type="button"
           size="icon"
           variant="ghost"
-          className="size-10 shrink-0"
+          className="size-9 shrink-0"
           title={label}
           disabled={
             !next || !memberAllowed || busy || offline || !featureReady || state?.is_duplicate_state
@@ -916,55 +1100,107 @@ export function TimeTasks({
         >
           <StatusIcon
             aria-hidden
-            className={cn("size-5", closed && "text-teal-700 dark:text-teal-400")}
+            className={cn(
+              "size-5",
+              canceled ? "text-destructive" : closed && "text-teal-700 dark:text-teal-400",
+            )}
           />
         </Button>
-        <button
-          type="button"
-          className="grid min-w-0 flex-1 gap-0.5 rounded px-2 py-2 text-left hover:bg-muted/70 focus-visible:outline-2 focus-visible:outline-ring"
-          onClick={() => selectTask(task.id)}
-        >
-          <span className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-            <span className="break-all font-mono text-xs text-muted-foreground">
-              {shownId(task)}
-            </span>
-            <span className="min-w-0 break-words text-sm font-medium">{task.title}</span>
-          </span>
-          <span className="flex flex-wrap gap-x-2 text-xs text-muted-foreground">
-            {(group !== "state" || depth > 0) && <span>{label}</span>}
-            {task.parent_task_id && <span>{t("subtask")}</span>}
-            {family && family.family.length > 0 && (
-              <span>
-                {t("familyCount", { closed: family.closed, total: family.family.length })}
-              </span>
+        <TaskRowTimer task={task} writable={memberAllowed} busy={busy || offline} closed={closed} />
+        <div className="grid min-w-0 flex-1 items-center gap-x-2 gap-y-0.5 py-1 md:grid-cols-[6rem_minmax(0,1fr)]">
+          <TaskRowSchedule task={task} className="col-start-1 row-start-2 md:row-start-1" />
+          <div className="col-start-1 row-start-1 min-w-0 space-y-0.5 md:col-start-2">
+            {inlineEdit?.taskId === task.id && inlineEdit.kind === "rename" ? (
+              renderInlineEdit()
+            ) : (
+              <button
+                type="button"
+                data-task-row-title={task.id}
+                aria-label={`${shownId(task)} ${task.title}`}
+                className="flex min-w-0 flex-wrap items-baseline gap-x-2 rounded text-left hover:bg-muted/70 focus-visible:outline-2 focus-visible:outline-ring"
+                onClick={() => selectTask(task.id)}
+                onKeyDown={(event) => rowTitleKeyDown(event, task)}
+              >
+                <span className="break-all font-mono text-xs text-muted-foreground">
+                  {shownId(task)}
+                </span>
+                <span
+                  className={cn(
+                    "min-w-0 break-words text-sm font-medium",
+                    closed && "line-through",
+                  )}
+                >
+                  {task.title}
+                </span>
+              </button>
             )}
-            {!closed && blockersByTask.has(task.id) && (
-              <span className="text-destructive">{t("taskBlocked")}</span>
-            )}
-            {!projectFilter && <span className="break-words">{projectName(task.project_id)}</span>}
-            {task.due_date && (
-              <TaskDate
-                date={task.due_date}
-                className={cn(!closed && task.due_date < today && "font-medium text-destructive")}
-              />
-            )}
-            {!!task.priority && <span>{t(`priorities.p${task.priority}`)}</span>}
-            {task.assignee_member_id && (
-              <span className="break-words">{assigneeName(task.assignee_member_id)}</span>
-            )}
-          </span>
-          {assigned.length ? (
-            <span className="flex min-w-0 flex-wrap gap-1.5 pt-1">
+            <div className="flex flex-wrap items-baseline gap-x-2 text-xs text-muted-foreground">
+              {focusState && (
+                <span className="font-medium text-primary">
+                  {focusState === "paused" ? trackingText("paused") : t("inFocus")}
+                </span>
+              )}
+              {task.project_id && onOpenProjectPath && projectById.has(task.project_id) ? (
+                <button
+                  type="button"
+                  className="min-w-0 break-words text-left underline-offset-2 hover:underline"
+                  onClick={() =>
+                    beforeLeavingInline(() =>
+                      onOpenProjectPath(task.project_id!, task.direction_id ?? undefined),
+                    )
+                  }
+                >
+                  {path}
+                </button>
+              ) : (
+                <span className="min-w-0 break-words">{path}</span>
+              )}
+              {(closed || group !== "state" || depth > 0) && <span>{label}</span>}
+              {task.parent_task_id && <span>{t("subtask")}</span>}
+              {family && family.family.length > 0 && (
+                <span>
+                  {t("familyCount", { closed: family.closed, total: family.family.length })}
+                </span>
+              )}
+              {!closed && blockersByTask.has(task.id) && (
+                <span className="text-destructive">{t("taskBlocked")}</span>
+              )}
+              {task.due_date && (
+                <span>
+                  {t("dueDate")}{" "}
+                  <TaskDate
+                    date={task.due_date}
+                    className={cn(
+                      !closed && task.due_date < today && "font-medium text-destructive",
+                    )}
+                  />
+                </span>
+              )}
+              {!!task.priority && <span>{t(`priorities.p${task.priority}`)}</span>}
+              {task.assignee_member_id && (
+                <span className="break-words">{assigneeName(task.assignee_member_id)}</span>
+              )}
+              {task.delegate_member_id && (
+                <span className="break-words">{assigneeName(task.delegate_member_id)}</span>
+              )}
+              {timeEstimate !== null && <span title={t("estimate")}>{timeEstimate}</span>}
               {assigned.map((label) => (
                 <TaskLabelChip key={label.id} label={label} scope={labelScope(label)} />
               ))}
-            </span>
-          ) : null}
-        </button>
+            </div>
+            {inlineEdit?.taskId === task.id && inlineEdit.kind !== "rename" && renderInlineEdit()}
+          </div>
+        </div>
+        <TaskRowActual
+          task={task}
+          className="max-w-14 shrink-0 break-words text-right md:w-20 md:max-w-none"
+        />
         <TaskRowMenu
           task={task}
           busy={busy || offline}
           actions={[
+            { label: t("openTask"), run: () => selectTask(task.id) },
+            memberAllowed && { label: t("edit"), run: () => startInlineEdit(task) },
             planning &&
               canSchedule(task) && {
                 label: weekText("schedule"),
@@ -1065,6 +1301,14 @@ export function TimeTasks({
         : group === "assignee"
           ? User
           : List;
+  function groupMark(id: string) {
+    const project = group === "project" ? projectById.get(id) : undefined;
+    return project ? (
+      <ProjectMark compact project={{ icon: project.icon, color: project.color_index }} />
+    ) : (
+      <GroupIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+    );
+  }
 
   function resetFilters() {
     updateList({
@@ -1155,9 +1399,9 @@ export function TimeTasks({
       )}
       {tracking?.show && (
         <>
-          <TaskListToday workspaceId={workspaceId} memberId={data.me.id} date={today} />
+          <TaskListToday />
           <div className="col-start-2 row-start-2">
-            <TrackingAddTimeButton data={data} date={today} />
+            <TrackingAddTimeButton data={data} date={today} label={t("timeAction")} />
           </div>
         </>
       )}
@@ -1166,7 +1410,9 @@ export function TimeTasks({
 
   const listCreateAction = () =>
     canWrite &&
-    activeTeams.length > 0 && (
+    activeTeams.length > 0 &&
+    (!projectFilter || openProjectIds.has(projectFilter)) &&
+    (!directionFilter || openDirectionIds.has(directionFilter)) && (
       <Button
         size="icon"
         className="col-start-4 row-start-1 size-9"
@@ -1200,7 +1446,7 @@ export function TimeTasks({
             setView={(view) => updateList({ view })}
             disabled={noProject}
             showBlocked={Boolean(features)}
-            onOpenTrash={onOpenTrash}
+            onOpenTrash={onOpenTrash ? () => beforeLeavingInline(onOpenTrash) : undefined}
           />
           <TaskFilterSelect
             compact
@@ -1385,7 +1631,7 @@ export function TimeTasks({
           </Button>
         </div>
       )}
-      {error && listFeedback && (
+      {error && listFeedback && !inlineEdit && (
         <p
           role="alert"
           className="rounded-lg border border-destructive/30 p-3 text-sm text-destructive"
@@ -1404,7 +1650,7 @@ export function TimeTasks({
           role="status"
           className="flex items-center justify-between gap-2 rounded-lg bg-muted px-3 py-1 text-sm"
         >
-          {t("createdNotice")}
+          {t(taskById.has(notice) && !visibleIndex.has(notice) ? "createdHidden" : "createdNotice")}
           <Button
             size="sm"
             variant="ghost"
@@ -1485,11 +1731,12 @@ export function TimeTasks({
           </Button>
         </div>
       )}
+      {inlineEdit && !visibleIndex.has(inlineEdit.taskId) && renderInlineEdit()}
       {sections.map((section) => (
         <section key={section.id} className="space-y-1">
           {section.heading && (
             <h3 className="flex min-h-8 flex-wrap items-center gap-2 break-words px-1 text-sm font-semibold">
-              <GroupIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+              {groupMark(section.id)}
               {section.heading}
               <span className="font-normal tabular-nums text-muted-foreground">
                 {section.tasks.length}
@@ -1587,7 +1834,6 @@ export function TimeTasks({
       )
     : undefined;
   const chooseTeamAgain = Boolean(
-    scopedCreateTeams &&
     !create?.parent &&
     action?.type === "create" &&
     action.requireLinkedProjectTeam &&
@@ -1596,6 +1842,21 @@ export function TimeTasks({
   );
   const overlays = (
     <>
+      {inlineExit && inlineEdit && (
+        <TaskInlinePrompt
+          busy={busy}
+          canSave={!offline && Boolean(inlineEdit.title.trim())}
+          error={error}
+          onSave={() => void saveInline()}
+          onCancel={() => setInlineExit(undefined)}
+          onDiscard={() => {
+            setInlineExit(undefined);
+            setInlineEdit(undefined);
+            mutation.reset();
+            inlineExit.run();
+          }}
+        />
+      )}
       {create && canWrite && (
         <TaskCreateDialog
           initial={{ ...create, teamId: scopedCreateTeams ? create.teamId : teamForCreate(create) }}
@@ -1613,6 +1874,7 @@ export function TimeTasks({
           projectScope={
             scopedCreateTeams ? { chooseTeamAgain, onTeamChange: mutation.reset } : undefined
           }
+          projectTeams={{ links: projectTeamLinks, chooseTeamAgain, onTeamChange: mutation.reset }}
           busy={busy}
           offline={offline}
           error={
@@ -1838,7 +2100,7 @@ export function TimeTasks({
   return taskOverlay ? (
     overlays
   ) : (
-    <section className="space-y-4">
+    <section className="space-y-4" data-task-list>
       {renderList()}
       {overlays}
     </section>
@@ -1885,5 +2147,9 @@ export function TimeTasksWithFeatures(
   const query = useTimeTaskFeatures(props.data.workspace.id);
   const mutation = useTimeTaskFeatureMutation(props.data.workspace.id);
   const batch = useTimeTaskBatch(props.data.workspace.id);
-  return <TimeTasks {...props} features={{ query, mutation }} batch={batch} planning />;
+  return (
+    <TaskTimingProvider data={props.data}>
+      <TimeTasks {...props} features={{ query, mutation }} batch={batch} planning />
+    </TaskTimingProvider>
+  );
 }

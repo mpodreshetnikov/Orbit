@@ -109,6 +109,7 @@ export function TaskCreateDialog({
   projects,
   directions,
   projectScope,
+  projectTeams,
   busy,
   offline,
   error,
@@ -120,6 +121,11 @@ export function TaskCreateDialog({
   projects: TaskChoice[];
   directions: TaskDirection[];
   projectScope?: { chooseTeamAgain: boolean; onTeamChange: () => void };
+  projectTeams?: {
+    links: readonly { project_id: string; team_id: string }[];
+    chooseTeamAgain: boolean;
+    onTeamChange: () => void;
+  };
   busy: boolean;
   offline: boolean;
   error: string | null;
@@ -135,15 +141,25 @@ export function TaskCreateDialog({
     initial.teamId ?? (projectScope ? undefined : (teams[0]?.id ?? "")),
   );
   const fixedProject = Boolean(projectScope);
-  const defaultTeam = !fixedProject || teams.length === 1 ? teams[0]?.id : undefined;
+  const placementProject = initial.parent?.project_id ?? projectId;
+  const teamChoices =
+    placementProject && projectTeams
+      ? teams.filter((team) =>
+          projectTeams.links.some(
+            (link) => link.project_id === placementProject && link.team_id === team.id,
+          ),
+        )
+      : teams;
+  const scopedTeam = fixedProject || Boolean(placementProject && projectTeams);
+  const chooseTeamAgain = projectScope?.chooseTeamAgain || projectTeams?.chooseTeamAgain;
+  const defaultTeam = !scopedTeam || teamChoices.length === 1 ? teamChoices[0]?.id : undefined;
   const preferredTeam = selectedTeam ?? defaultTeam ?? "";
   const teamId =
-    projectScope &&
-    (projectScope.chooseTeamAgain || !teams.some((team) => team.id === preferredTeam))
+    scopedTeam && (chooseTeamAgain || !teamChoices.some((team) => team.id === preferredTeam))
       ? ""
       : preferredTeam;
   const locked = Boolean(initial.parent);
-  const canCreate = teams.some((team) => team.id === teamId);
+  const canCreate = teamChoices.some((team) => team.id === teamId);
   const availableProject = projects.some((project) => project.id === projectId);
   const availableDirection = directions.some(
     (direction) => direction.id === directionId && direction.projectId === projectId,
@@ -191,18 +207,18 @@ export function TaskCreateDialog({
           <TaskSelect
             label={t("team")}
             value={teamId}
-            disabled={locked || busy || (fixedProject && teams.length < 2 && Boolean(teamId))}
+            disabled={locked || busy || (scopedTeam && teamChoices.length < 2 && Boolean(teamId))}
             onChange={(event) => {
               setTeamId(event.target.value);
-              projectScope?.onTeamChange();
+              (projectScope?.onTeamChange ?? projectTeams?.onTeamChange)?.();
             }}
           >
-            {fixedProject && !teamId && (
+            {scopedTeam && !teamId && (
               <option value="" disabled>
                 {t("chooseTeam")}
               </option>
             )}
-            {teams.map((team) => (
+            {teamChoices.map((team) => (
               <option value={team.id} key={team.id}>
                 {team.name}
               </option>
@@ -215,8 +231,18 @@ export function TaskCreateDialog({
                 value={projectId}
                 disabled={busy || fixedProject}
                 onChange={(event) => {
-                  setProjectId(event.target.value);
+                  const id = event.target.value;
+                  if (
+                    projectTeams &&
+                    id &&
+                    !projectTeams.links.some(
+                      (link) => link.project_id === id && link.team_id === teamId,
+                    )
+                  )
+                    setTeamId(undefined);
+                  setProjectId(id);
                   setDirectionId("");
+                  projectTeams?.onTeamChange();
                 }}
               >
                 {!fixedProject && <option value="">{t("noProject")}</option>}

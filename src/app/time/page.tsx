@@ -130,6 +130,7 @@ function WorkspaceTabs({ data }: Context) {
     directionId?: string;
   }>();
   const mainTaskList = useState<TaskListSettings>();
+  const [projectPath, setProjectPath] = useState<{ projectId: string; directionId?: string }>();
   const sections = (
     [
       "today",
@@ -221,6 +222,7 @@ function WorkspaceTabs({ data }: Context) {
             <TimeCatalog
               data={data}
               active={tab === "projects"}
+              projectPath={projectPath}
               initialWeek={trashEntry?.origin === "projects" ? trashEntry.week : undefined}
               onOpenTrash={(week, kind) => openTrash({ origin: "projects", week, kind })}
               onOpenGoal={openGoal}
@@ -251,6 +253,10 @@ function WorkspaceTabs({ data }: Context) {
             mainListState={projectContext ? undefined : mainTaskList}
             onOpenTrash={() => openTrash({ origin: "tasks", kind: "task" })}
             onOpenGoal={openGoal}
+            onOpenProjectPath={(projectId, directionId) => {
+              changeSection("projects");
+              setProjectPath({ projectId, directionId });
+            }}
           />
         </TabsContent>
         <TabsContent value="planner">
