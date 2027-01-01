@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useRef, useState, useSyncExternalStore } from "react";
+import React, { useRef, useState } from "react";
 import { useLocale, useTranslations } from "next-intl";
 import { CheckCircle2, Circle, Plus, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -26,7 +26,13 @@ import {
 import { useTimeTaskBatch, type TaskBatchAction } from "@/hooks/use-time-task-batch";
 import type { TimeWorkspace } from "@/hooks/use-time-workspace";
 import { cn } from "@/lib/utils";
-import { TaskCard, TaskCreateDialog, TaskSelect, type TaskCreateContext } from "./task-dialog";
+import {
+  TaskCard,
+  TaskCreateDialog,
+  TaskSelect,
+  useTaskOffline,
+  type TaskCreateContext,
+} from "./task-dialog";
 import type { TaskDescriptionDraft } from "./task-description";
 import {
   aliasesByTask,
@@ -55,7 +61,7 @@ import { WeekPlanEditor, type PlanEditorTarget } from "./week-plan-editor";
 import { weekDates } from "./week-plan-model";
 import { WeekRepeatEditor, type RepeatTarget } from "./week-repeat-editor";
 import { TaskParentPicker, TaskRelations, type TaskLinkChoice } from "./task-relations";
-import { TaskTransitionDialog, type TaskTransition } from "./task-transition";
+import { TaskTransitionDialog, taskTransitionIntent, type TaskTransition } from "./task-transition";
 import { TaskBatchDialog, type TaskBatchIntent } from "./task-batch-dialog";
 import { TaskBatchFailure, TaskBatchFeedback, useTaskBatchFeedback } from "./task-batch-feedback";
 import { TaskBatchBar, TaskSelectionBox, useTaskListSelection } from "./task-list-batch";
@@ -66,6 +72,20 @@ import { TrackingTaskPanel } from "./tracking-records";
 import { useTrackingTimer } from "./tracking-timer";
 
 type ProjectContext = { id: string; create: boolean; directionId?: string };
+type TaskOverlay = { taskId: string; onClose: () => void; edit?: boolean };
+export type TaskListSettings = {
+  view: TaskView;
+  group: TaskGroup;
+  sort: TaskSort;
+  search: string;
+  teamFilter: string;
+  projectFilter: string;
+  directionFilter: string;
+  stateFilter: string;
+  assigneeFilter: string;
+  priorityFilter: string;
+  labelFilter: string;
+};
 const sevenDays = 7 * 24 * 60 * 60 * 1000;
 
 function accessDenied(error: unknown) {
@@ -74,31 +94,29 @@ function accessDenied(error: unknown) {
   );
 }
 
-function subscribeOnline(onChange: () => void) {
-  window.addEventListener("online", onChange);
-  window.addEventListener("offline", onChange);
-  return () => {
-    window.removeEventListener("online", onChange);
-    window.removeEventListener("offline", onChange);
-  };
-}
-
 export function TimeTasks({
   data,
   projectContext,
+  mainListState,
   features,
   batch,
   onOpenTrash,
   onOpenGoal,
   planning = false,
+  taskOverlay,
 }: {
   data: TimeWorkspace;
   projectContext?: ProjectContext;
+  mainListState?: [
+    TaskListSettings | undefined,
+    React.Dispatch<React.SetStateAction<TaskListSettings | undefined>>,
+  ];
   features?: TaskFeatures;
   batch?: ReturnType<typeof useTimeTaskBatch>;
   onOpenTrash?: () => void;
   onOpenGoal?: OpenTaskGoal;
   planning?: boolean;
+  taskOverlay?: TaskOverlay;
 }) {
   const tracking = useTrackingTimer();
   const t = useTranslations("time.task");
@@ -116,24 +134,45 @@ export function TimeTasks({
   const [batchIntent, setBatchIntent] = useState<TaskBatchIntent>();
   const [phoneSorting, setPhoneSorting] = useState(false);
   const drag = useTaskSortDrag({ resolveDrop, commitDrop });
-  const offline = !useSyncExternalStore(
-    subscribeOnline,
-    () => navigator.onLine,
-    () => true,
-  );
-  const [view, setView] = useState<TaskView>("active");
-  const [group, setGroup] = useState<TaskGroup>("state");
-  const [sort, setSort] = useState<TaskSort>("order");
-  const [search, setSearch] = useState("");
-  const [teamFilter, setTeamFilter] = useState("");
-  const [projectFilter, setProjectFilter] = useState(projectContext?.id ?? "");
-  const [directionFilter, setDirectionFilter] = useState(projectContext?.directionId ?? "");
-  const [stateFilter, setStateFilter] = useState("");
-  const [assigneeFilter, setAssigneeFilter] = useState("");
-  const [priorityFilter, setPriorityFilter] = useState("");
-  const [labelFilter, setLabelFilter] = useState("");
+  const offline = useTaskOffline();
+  const scopeProjectId =
+    projectContext && !projectContext.create ? projectContext.id || null : undefined;
+  const scoped = scopeProjectId !== undefined;
+  const noProject = scopeProjectId === null;
+  const [localList, setLocalList] = useState<TaskListSettings>({
+    view: noProject ? "noProject" : scoped ? "all" : "active",
+    group: "state",
+    sort: "order",
+    search: "",
+    teamFilter: "",
+    projectFilter: projectContext?.id ?? "",
+    directionFilter: projectContext?.directionId ?? "",
+    stateFilter: "",
+    assigneeFilter: "",
+    priorityFilter: "",
+    labelFilter: "",
+  });
+  const list = mainListState?.[0] ?? localList;
+  const {
+    view,
+    group,
+    sort,
+    search,
+    teamFilter,
+    directionFilter,
+    stateFilter,
+    assigneeFilter,
+    priorityFilter,
+    labelFilter,
+  } = list;
+  const projectFilter = scoped ? (scopeProjectId ?? "") : list.projectFilter;
+  function updateList(patch: Partial<TaskListSettings>) {
+    const update = (current: TaskListSettings | undefined) => ({ ...(current ?? list), ...patch });
+    if (mainListState) mainListState[1](update);
+    else setLocalList(update);
+  }
   const [lastTeam, setLastTeam] = useState(data.settings.default_team_id);
-  const [selectedId, setSelectedId] = useState<string>();
+  const [selectedId, setSelectedId] = useState(taskOverlay?.taskId);
   const [planTarget, setPlanTarget] = useState<PlanEditorTarget>();
   const [repeatTarget, setRepeatTarget] = useState<RepeatTarget>();
   const [goalTasks, setGoalTasks] = useState<TimeTask[]>();
@@ -150,6 +189,7 @@ export function TimeTasks({
       : undefined,
   );
   const detail = useTimeTaskDetail(workspaceId, selectedId);
+  const overlayCreationProjectId = taskOverlay && (create?.parent?.project_id ?? create?.projectId);
   const reference = useTimeTaskReference(workspaceId, search);
   const busy =
     mutation.isPending ||
@@ -173,6 +213,10 @@ export function TimeTasks({
   }
 
   function selectTask(id?: string) {
+    if (!id && taskOverlay) {
+      taskOverlay.onClose();
+      return;
+    }
     mutation.reset();
     features?.mutation.reset();
     setSelectedId(id);
@@ -180,7 +224,11 @@ export function TimeTasks({
 
   async function save(action: TimeTaskAction) {
     try {
-      const id = await mutation.mutateAsync(action);
+      const request =
+        action.type === "create" && overlayCreationProjectId
+          ? { ...action, requireLinkedProjectTeam: true }
+          : action;
+      const id = await mutation.mutateAsync(request);
       if (action.type === "create") {
         setLastTeam(action.teamId);
         setNotice(id || undefined);
@@ -195,22 +243,27 @@ export function TimeTasks({
   }
 
   const badRead = query.isError || catalog.isError;
-  if (
+  const failedRead =
     (badRead && (!query.data || !catalog.data)) ||
     accessDenied(query.error) ||
-    accessDenied(catalog.error)
-  )
+    accessDenied(catalog.error);
+  function retryRead() {
+    void query.refetch();
+    void catalog.refetch();
+  }
+  if (taskOverlay && (failedRead || !query.data || !catalog.data))
+    return (
+      <TaskUnavailableSheet
+        title={failedRead ? t("loadError") : common("loading")}
+        onClose={taskOverlay.onClose}
+        onRetry={failedRead && !offline ? retryRead : undefined}
+      />
+    );
+  if (failedRead)
     return (
       <div className="space-y-3 rounded-xl border p-5">
         <p role="alert">{t("loadError")}</p>
-        <Button
-          variant="outline"
-          disabled={offline}
-          onClick={() => {
-            void query.refetch();
-            void catalog.refetch();
-          }}
-        >
+        <Button variant="outline" disabled={offline} onClick={retryRead}>
           {common("retry")}
         </Button>
       </div>
@@ -445,63 +498,58 @@ export function TimeTasks({
       return;
     }
     features.mutation.reset();
-    const { open } = familyStatus(task.id);
-    const policy = settingsById.get(task.team_id)?.subtask_close_policy ?? "ask";
-    const stateTypeChanged = stateById.get(task.state_id)?.type !== state.type;
-    const family = stateTypeChanged && isClosedTask(state) && open.length > 0 && policy === "ask";
-    const blockingTasks = [task];
-    if (state.type === "completed" && (family || policy === "cascade")) blockingTasks.push(...open);
-    const blockers =
-      stateTypeChanged && ["started", "completed"].includes(state.type)
-        ? [
-            ...new Set(
-              blockingTasks.flatMap((item) =>
-                (blockersByTask.get(item.id) ?? []).map(
-                  (blocker) => `${shownId(blocker)} · ${blocker.title}`,
-                ),
-              ),
-            ),
-          ]
-        : [];
-    const intent = { task, state, family, openCount: open.length, blockers };
-    if (family || blockers.length) setTransition(intent);
+    const intent = taskTransitionIntent({
+      task,
+      state,
+      current: stateById.get(task.state_id),
+      openSubtasks: familyStatus(task.id).open,
+      policy: settingsById.get(task.team_id)?.subtask_close_policy ?? "ask",
+      blockersFor: (item) =>
+        (blockersByTask.get(item.id) ?? []).map(
+          (blocker) => `${shownId(blocker)} · ${blocker.title}`,
+        ),
+    });
+    if (intent.family || intent.blockers.length) setTransition(intent);
     else void applyTransition(intent);
   }
 
-  const sections = buildTaskSections(
-    tasks,
-    {
-      view,
-      group,
-      sort,
-      search,
-      teamId: teamFilter,
-      projectId: projectFilter,
-      directionId: directionFilter,
-      stateId: stateFilter,
-      assigneeId: assigneeFilter,
-      priority: priorityFilter,
-      labelId: activeLabelFilter || undefined,
-      keepFamilies: Boolean(features),
-      referenceId: reference.data,
-      memberId: data.me.id,
-      today,
-      recent,
-      locale,
-    },
-    {
-      states: stateById,
-      aliases,
-      identifier: shownId,
-      stateName,
-      projectName,
-      directionName,
-      assigneeName,
-      unknownState: t("unknownStatus"),
-      labelsByTask,
-      blocked: new Set(blockersByTask.keys()),
-    },
-  );
+  const buildSections = () =>
+    buildTaskSections(
+      tasks,
+      {
+        view,
+        group,
+        sort,
+        search,
+        teamId: teamFilter,
+        projectId: projectFilter,
+        scopeProjectId,
+        directionId: directionFilter,
+        stateId: stateFilter,
+        assigneeId: assigneeFilter,
+        priority: priorityFilter,
+        labelId: activeLabelFilter || undefined,
+        keepFamilies: Boolean(features),
+        referenceId: reference.data,
+        memberId: data.me.id,
+        today,
+        recent,
+        locale,
+      },
+      {
+        states: stateById,
+        aliases,
+        identifier: shownId,
+        stateName,
+        projectName,
+        directionName,
+        assigneeName,
+        unknownState: t("unknownStatus"),
+        labelsByTask,
+        blocked: new Set(blockersByTask.keys()),
+      },
+    );
+  const sections = taskOverlay ? [] : buildSections();
   const visible = sections.flatMap((section) => section.tasks);
   const selectable = visible.filter(writableTeam);
   const targets = selection
@@ -659,8 +707,7 @@ export function TimeTasks({
   }
 
   function clearProject() {
-    setProjectFilter("");
-    setDirectionFilter("");
+    updateList({ projectFilter: "", directionFilter: "" });
   }
 
   function openCreate(initial: TaskCreateContext) {
@@ -946,11 +993,11 @@ export function TimeTasks({
   const detailEstimateUnit = selected && settingsById.get(selected.team_id)?.estimate_unit;
   const canPlanSelected = selected && canSchedule(selected) && !detail.isError && !writesPaused;
   const activeFilters = [
-    view !== "active",
+    view !== (noProject ? "noProject" : scoped ? "all" : "active"),
     group !== "state",
     sort !== "order",
     teamFilter,
-    projectFilter,
+    !scoped && projectFilter,
     directionFilter,
     stateFilter,
     assigneeFilter,
@@ -958,21 +1005,42 @@ export function TimeTasks({
     activeLabelFilter,
   ].filter(Boolean).length;
 
-  return (
-    <section className="space-y-4">
+  const featureLoadFeedback = features?.query.isError && !offline && (
+    <div
+      role="alert"
+      className="flex items-center justify-between gap-2 rounded-lg border p-3 text-sm"
+    >
+      {t("featureLoadError")}
+      <Button size="sm" variant="outline" onClick={() => void features.query.refetch()}>
+        {common("retry")}
+      </Button>
+    </div>
+  );
+
+  const renderList = () => (
+    <>
       <div className="flex min-w-0 flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
           <h2 className="text-xl font-semibold tracking-tight">{t("heading")}</h2>
-          {projectScope && (
-            <Button
-              variant="ghost"
-              size="sm"
-              className="mt-1 h-auto max-w-full whitespace-normal px-0 text-left"
-              onClick={clearProject}
-            >
-              {projectScope.name}
-              <X aria-label={t("clearProject")} />
-            </Button>
+          {scoped ? (
+            <p className="mt-1 break-words text-sm text-muted-foreground">
+              {noProject ? t("noProject") : projectName(scopeProjectId)}
+            </p>
+          ) : (
+            projectScope && (
+              <Button
+                variant="ghost"
+                size="sm"
+                className="mt-1 h-auto max-w-full whitespace-normal px-0 text-left"
+                onClick={clearProject}
+              >
+                {projectScope.name}
+                <X aria-label={t("clearProject")} />
+              </Button>
+            )
+          )}
+          {noProject && (
+            <p className="mt-1 text-sm text-muted-foreground">{t("assignProjectHint")}</p>
           )}
         </div>
         <div className="flex flex-wrap gap-2">
@@ -1036,17 +1104,7 @@ export function TimeTasks({
           {error}
         </p>
       )}
-      {features?.query.isError && !offline && (
-        <div
-          role="alert"
-          className="flex items-center justify-between gap-2 rounded-lg border p-3 text-sm"
-        >
-          {t("featureLoadError")}
-          <Button size="sm" variant="outline" onClick={() => void features.query.refetch()}>
-            {common("retry")}
-          </Button>
-        </div>
-      )}
+      {featureLoadFeedback}
       {relatedError && !selected && !managingLabels && (
         <p role="alert" className="text-sm text-destructive">
           {relatedError}
@@ -1081,8 +1139,7 @@ export function TimeTasks({
             size="sm"
             variant="ghost"
             onClick={() => {
-              setView("all");
-              setStateFilter("");
+              updateList({ view: "all", stateFilter: "" });
               setClosedNotice(false);
             }}
           >
@@ -1108,7 +1165,7 @@ export function TimeTasks({
               toggleSorting={() => {
                 if (!phoneSorting) {
                   if (selection.phoneMode) selection.togglePhone();
-                  setSort("order");
+                  updateList({ sort: "order" });
                 }
                 setPhoneSorting(!phoneSorting);
               }}
@@ -1125,13 +1182,14 @@ export function TimeTasks({
       )}
       <TaskFilters
         search={search}
-        setSearch={setSearch}
+        setSearch={(search) => updateList({ search })}
         count={activeFilters}
         primary={
           <>
             <TaskSelect
               label={t("view")}
               value={view}
+              disabled={noProject}
               onChange={(event) => {
                 selection.clear();
                 if (event.target.value === "deleted") {
@@ -1139,7 +1197,7 @@ export function TimeTasks({
                   onOpenTrash?.();
                   return;
                 }
-                setView(event.target.value as TaskView);
+                updateList({ view: event.target.value as TaskView });
               }}
             >
               {taskViews
@@ -1154,7 +1212,7 @@ export function TimeTasks({
             <TaskSelect
               label={t("groupBy")}
               value={group}
-              onChange={(event) => setGroup(event.target.value as TaskGroup)}
+              onChange={(event) => updateList({ group: event.target.value as TaskGroup })}
             >
               {taskGroups.map((item) => (
                 <option value={item} key={item}>
@@ -1168,10 +1226,12 @@ export function TimeTasks({
                 value={teamFilter}
                 onChange={(event) => {
                   const teamId = event.target.value;
-                  setTeamFilter(teamId);
-                  setStateFilter("");
                   const labelTeamId = labelsById.get(labelFilter)?.team_id;
-                  if (teamId && labelTeamId && labelTeamId !== teamId) setLabelFilter("");
+                  updateList({
+                    teamFilter: teamId,
+                    stateFilter: "",
+                    labelFilter: teamId && labelTeamId && labelTeamId !== teamId ? "" : labelFilter,
+                  });
                 }}
               >
                 <option value="">{t("allTeams")}</option>
@@ -1185,7 +1245,7 @@ export function TimeTasks({
             <TaskSelect
               label={t("sort")}
               value={sort}
-              onChange={(event) => setSort(event.target.value as TaskSort)}
+              onChange={(event) => updateList({ sort: event.target.value as TaskSort })}
             >
               {taskSorts.map((item) => (
                 <option value={item} key={item}>
@@ -1200,10 +1260,10 @@ export function TimeTasks({
             <TaskSelect
               label={t("projectFilter")}
               value={projectFilter}
-              onChange={(event) => {
-                setProjectFilter(event.target.value);
-                setDirectionFilter("");
-              }}
+              disabled={scoped}
+              onChange={(event) =>
+                updateList({ projectFilter: event.target.value, directionFilter: "" })
+              }
             >
               <option value="">{t("any")}</option>
               {projects.map((project) => (
@@ -1216,7 +1276,7 @@ export function TimeTasks({
               label={t("directionFilter")}
               value={directionFilter}
               disabled={!projectFilter}
-              onChange={(event) => setDirectionFilter(event.target.value)}
+              onChange={(event) => updateList({ directionFilter: event.target.value })}
             >
               <option value="">{t("any")}</option>
               {directions
@@ -1230,7 +1290,7 @@ export function TimeTasks({
             <TaskSelect
               label={t("stateFilter")}
               value={stateFilter}
-              onChange={(event) => setStateFilter(event.target.value)}
+              onChange={(event) => updateList({ stateFilter: event.target.value })}
             >
               <option value="">{t("any")}</option>
               {states
@@ -1248,7 +1308,7 @@ export function TimeTasks({
             <TaskSelect
               label={t("assigneeFilter")}
               value={assigneeFilter}
-              onChange={(event) => setAssigneeFilter(event.target.value)}
+              onChange={(event) => updateList({ assigneeFilter: event.target.value })}
             >
               <option value="">{t("any")}</option>
               <option value="none">{t("unassigned")}</option>
@@ -1263,7 +1323,7 @@ export function TimeTasks({
             <TaskSelect
               label={t("priorityFilter")}
               value={priorityFilter}
-              onChange={(event) => setPriorityFilter(event.target.value)}
+              onChange={(event) => updateList({ priorityFilter: event.target.value })}
             >
               <option value="">{t("any")}</option>
               {[0, 1, 2, 3, 4].map((priority) => (
@@ -1276,7 +1336,7 @@ export function TimeTasks({
               <TaskSelect
                 label={t("labelFilter")}
                 value={activeLabelFilter}
-                onChange={(event) => setLabelFilter(event.target.value)}
+                onChange={(event) => updateList({ labelFilter: event.target.value })}
               >
                 <option value="">{t("any")}</option>
                 {[...labelsById.values()]
@@ -1386,15 +1446,48 @@ export function TimeTasks({
           apply={(action) => void submitBatch(batchIntent, action)}
         />
       )}
+    </>
+  );
+
+  const scopedCreateTeams = overlayCreationProjectId
+    ? new Set(
+        projectTeamLinks
+          .filter((link) => link.project_id === overlayCreationProjectId)
+          .map((link) => link.team_id),
+      )
+    : undefined;
+  const chooseTeamAgain = Boolean(
+    scopedCreateTeams &&
+    !create?.parent &&
+    action?.type === "create" &&
+    action.requireLinkedProjectTeam &&
+    mutation.error instanceof TimeTaskError &&
+    mutation.error.code === "PT409",
+  );
+  const overlays = (
+    <>
       {create && canWrite && (
         <TaskCreateDialog
-          initial={{ ...create, teamId: teamForCreate(create) }}
-          teams={activeTeams}
-          projects={createProjects}
+          initial={{ ...create, teamId: scopedCreateTeams ? create.teamId : teamForCreate(create) }}
+          teams={
+            scopedCreateTeams
+              ? activeTeams.filter((team) => scopedCreateTeams.has(team.id))
+              : activeTeams
+          }
+          projects={
+            overlayCreationProjectId
+              ? createProjects.filter((project) => project.id === overlayCreationProjectId)
+              : createProjects
+          }
           directions={openDirections}
+          projectScope={
+            scopedCreateTeams ? { chooseTeamAgain, onTeamChange: mutation.reset } : undefined
+          }
           busy={busy}
           offline={offline}
-          error={action?.type === "update" ? null : error}
+          error={
+            chooseTeamAgain ? t("projectTeamUnavailable") : action?.type === "update" ? null : error
+          }
           close={() => setCreate(undefined)}
           save={save}
         />
@@ -1432,6 +1525,7 @@ export function TimeTasks({
         (selected && detail.data && !accessDenied(detail.error) ? (
           <TaskCard
             key={selectedId}
+            initialEdit={taskOverlay?.edit && selectedId === taskOverlay.taskId}
             task={selected}
             detail={detail.data}
             identifier={shownId(selected)}
@@ -1459,6 +1553,7 @@ export function TimeTasks({
             }}
             descriptionDrafts={descriptionDrafts.current}
             statusDisabled={!featureReady}
+            statusFeedback={taskOverlay && featureLoadFeedback}
             blockers={
               isClosedTask(stateById.get(selected.state_id))
                 ? undefined
@@ -1570,29 +1665,11 @@ export function TimeTasks({
             }
           />
         ) : (
-          <Sheet
-            open
-            onOpenChange={(open) => {
-              if (!open) selectTask();
-            }}
-          >
-            <SheetContent
-              aria-describedby={undefined}
-              side="right"
-              className="h-dvh w-full sm:max-w-xl"
-            >
-              <SheetHeader>
-                <SheetTitle>
-                  {detail.isPending ? common("loading") : t("unavailableTask")}
-                </SheetTitle>
-              </SheetHeader>
-              {detail.isError && (
-                <Button variant="outline" onClick={() => void detail.refetch()}>
-                  {common("retry")}
-                </Button>
-              )}
-            </SheetContent>
-          </Sheet>
+          <TaskUnavailableSheet
+            title={detail.isPending ? common("loading") : t("unavailableTask")}
+            onClose={() => selectTask()}
+            onRetry={detail.isError ? () => void detail.refetch() : undefined}
+          />
         ))}
       {planTarget && (
         <WeekPlanEditor data={data} target={planTarget} onClose={() => setPlanTarget(undefined)} />
@@ -1626,7 +1703,49 @@ export function TimeTasks({
           }}
         />
       )}
+    </>
+  );
+  return taskOverlay ? (
+    overlays
+  ) : (
+    <section className="space-y-4">
+      {renderList()}
+      {overlays}
     </section>
+  );
+}
+
+function TaskUnavailableSheet({
+  title,
+  onClose,
+  onRetry,
+}: {
+  title: string;
+  onClose: () => void;
+  onRetry?: () => void;
+}) {
+  const common = useTranslations("common");
+  return (
+    <Sheet open onOpenChange={(open) => !open && onClose()}>
+      <SheetContent aria-describedby={undefined} side="right" className="h-dvh w-full sm:max-w-xl">
+        <SheetHeader>
+          <SheetTitle>{title}</SheetTitle>
+        </SheetHeader>
+        {onRetry && (
+          <Button variant="outline" onClick={onRetry}>
+            {common("retry")}
+          </Button>
+        )}
+      </SheetContent>
+    </Sheet>
+  );
+}
+
+export function TimeTaskOverlay({ data, ...taskOverlay }: TaskOverlay & { data: TimeWorkspace }) {
+  const query = useTimeTaskFeatures(data.workspace.id);
+  const mutation = useTimeTaskFeatureMutation(data.workspace.id);
+  return (
+    <TimeTasks data={data} taskOverlay={taskOverlay} features={{ query, mutation }} planning />
   );
 }
 
