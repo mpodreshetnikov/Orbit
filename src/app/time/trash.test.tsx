@@ -103,6 +103,7 @@ it("shows one bundle, reveals nested matches and restores a task without its pro
       mode: "single",
     }),
   );
+  expect(await screen.findByRole("status")).toHaveTextContent(labels("restoredWithout"));
 });
 
 it("uses the same bundle for restore and requires a separate count confirmation for purge", async () => {
@@ -120,6 +121,7 @@ it("uses the same bundle for restore and requires a separate count confirmation 
   expect(hooks.mutate.mock.results[0].value.mutateAsync).toHaveBeenLastCalledWith(
     expect.objectContaining({ type: "purge", kind: "project", id: "p1", count: 2 }),
   );
+  expect(await screen.findByRole("status")).toHaveTextContent(labels("purged"));
 });
 
 it("filters by actor, team and date and hides purge for a member", async () => {
@@ -187,13 +189,17 @@ it("filters actors independently and includes the user-local date at both bounda
   expect(within(team).queryByRole("option", { name: "Empty" })).not.toBeInTheDocument();
   fireEvent.change(actor, { target: { value: "others" } });
   expect(screen.getByText("Shared project")).toBeVisible();
+  expect(screen.queryByText("Atlas")).not.toBeInTheDocument();
   expect(screen.queryByText("Agent project")).not.toBeInTheDocument();
   expect(screen.queryByText("Scheduled project")).not.toBeInTheDocument();
   fireEvent.change(actor, { target: { value: "agents" } });
-  expect(screen.getByText("Agent project")).toBeVisible();
-  expect(screen.getByText(/Planner.*Mira/)).toBeVisible();
+  expect(screen.getByRole("listitem")).toHaveTextContent("Agent project");
+  expect(screen.getByText(/Planner · confirmed by Mira/)).toBeVisible();
   fireEvent.change(actor, { target: { value: "automation" } });
-  expect(screen.getByText("Scheduled project")).toBeVisible();
+  expect(screen.getByRole("listitem")).toHaveTextContent("Scheduled project");
+  expect(screen.getByText(/^Automation ·/)).toBeVisible();
+  fireEvent.change(actor, { target: { value: "me" } });
+  expect(screen.getByRole("listitem")).toHaveTextContent("Atlas");
 
   fireEvent.change(actor, { target: { value: "anyone" } });
   fireEvent.change(team, { target: { value: "team" } });
@@ -291,6 +297,7 @@ it("offers recovery of kept children and keeps a stale restore open for retry", 
   fireEvent.click(screen.getByRole("button", { name: dataLabels.restore }));
   const dialog = within(screen.getByRole("dialog"));
   const restore = dialog.getByRole("button", { name: labels("restoreKept") });
+  expect(dialog.getByText(labels("keptChoice", { count: 2 }))).toBeVisible();
   fireEvent.click(restore);
 
   expect(await dialog.findByRole("alert")).toHaveTextContent(labels("changed"));

@@ -114,6 +114,12 @@ export function CatalogDialog({
   const editing = state.type === "edit";
   const creating = state.type.startsWith("create");
   const confirming = state.type === "trash";
+  const goalWeek =
+    state.type === "createGoal"
+      ? state.weekStart
+      : editing && state.item.kind === "goal"
+        ? state.item.weekStart
+        : null;
   const section = confirming && state.item.kind !== "goal";
   const preview = useCatalogTrashPreview(workspaceId, section ? state.item : undefined);
   const [keepTasks, setKeepTasks] = useState(false);
@@ -198,7 +204,7 @@ export function CatalogDialog({
       <DialogContent className="w-[calc(100%-2rem)] max-w-md rounded-xl p-5">
         <DialogHeader>
           <DialogTitle>{titleText}</DialogTitle>
-          {(item || confirming) && (
+          {item && (
             <DialogDescription className="break-words">
               {confirming
                 ? t("trashDescription", {
@@ -207,7 +213,7 @@ export function CatalogDialog({
                       ? preview.data.directions + preview.data.goals + preview.data.tasks
                       : 0,
                   })
-                : item?.name}
+                : item.name}
             </DialogDescription>
           )}
         </DialogHeader>
@@ -317,20 +323,14 @@ export function CatalogDialog({
               </select>
             </Label>
           )}
-          {isGoal && (creating || editing) && (
+          {goalWeek !== null && (
             <Label className="grid gap-2">
               {t("weekStart")}
               <Input
                 name="week"
                 type="date"
                 required
-                defaultValue={
-                  state.type === "createGoal"
-                    ? state.weekStart
-                    : item?.kind === "goal"
-                      ? item.weekStart
-                      : undefined
-                }
+                defaultValue={goalWeek}
                 onChange={() => setInvalidWeek(false)}
               />
             </Label>

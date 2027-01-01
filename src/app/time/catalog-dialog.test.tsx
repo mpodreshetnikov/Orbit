@@ -145,6 +145,9 @@ describe("catalog dialogs", () => {
   it("clears the non-Monday error after a correction and keeps the editor after a failed save", async () => {
     const { save, close } = show({ type: "edit", item: goal });
     save.mockResolvedValueOnce(false);
+    expect(screen.getByRole("dialog", { name: labels.edit })).toHaveAccessibleDescription(
+      goal.name,
+    );
     const week = screen.getByLabelText(labels.weekStart);
     const saveButton = screen.getByRole("button", { name: messages.common.save });
     expect(screen.queryByRole("combobox")).not.toBeInTheDocument();

@@ -472,6 +472,7 @@ describe("Time catalog screen", () => {
       }),
     );
     expect(screen.getByText("Finish list")).toBeVisible();
+    expect(screen.getByLabelText(messages.time.catalog.weekStart)).toHaveValue(weekStart);
     await user.click(screen.getByRole("button", { name: "Actions for Atlas" }));
     await user.click(screen.getByRole("menuitem", { name: "Close" }));
     expect(mutateAsync).toHaveBeenLastCalledWith(
@@ -483,6 +484,7 @@ describe("Time catalog screen", () => {
         patch: { closed: true },
       }),
     );
+    expect(screen.getByLabelText(messages.time.catalog.weekStart)).toHaveValue(weekStart);
     cleanup();
     const { user: reopenUser, mutateAsync: reopenMutation } = show({
       catalog: {
@@ -1147,7 +1149,10 @@ describe("project navigation and action boundaries", () => {
     const closed_at = "2026-12-01T10:00:00Z";
     const closed = { ...child, closed_at };
     const nested = { ...closed, id: "d3", parent_id: "d2", name: "Walls" };
-    show({ catalog: { directions: [root, closed, nested] }, onShowTasks: vi.fn() });
+    const { mutateAsync } = show({
+      catalog: { directions: [root, closed, nested] },
+      onShowTasks: vi.fn(),
+    });
     fireEvent.click(screen.getByRole("button", { name: /AtlasPRJ-1/ }));
     expect(
       within(screen.getByText("Home").closest("li")!).queryByRole("list"),
@@ -1157,9 +1162,46 @@ describe("project navigation and action boundaries", () => {
     expect(within(branch).getByText("Walls")).toBeVisible();
     expect(screen.getAllByText("Walls")).toHaveLength(1);
     expect(branch.querySelector("[draggable=true]")).toBeNull();
+    const activeHandle = screen.getByText("Home").closest("li")!.querySelector("[draggable=true]")!;
+    const closedRow = branch.querySelector(":scope > div")!;
+    const transfer = { setData: vi.fn(), effectAllowed: "none", dropEffect: "none" };
+    fireEvent.dragStart(activeHandle, { dataTransfer: transfer });
+    expect(fireEvent.dragOver(closedRow, { dataTransfer: transfer })).toBe(true);
+    fireEvent.drop(closedRow, { dataTransfer: transfer });
+    expect(transfer.dropEffect).toBe("none");
+    expect(mutateAsync).not.toHaveBeenCalled();
     openActions("Repairs");
     expect(screen.queryByRole("menuitem", { name: "New task" })).not.toBeInTheDocument();
     expect(screen.queryByRole("menuitem", { name: "Move up" })).not.toBeInTheDocument();
+  });
+});
+
+it("reorders a weekly goal between its neighbors and offers no move past the end", () => {
+  const { mutateAsync } = show({
+    catalog: {
+      goals: [
+        goal,
+        { ...goal, id: "next", title: "Send report", sort_order: 1 },
+        { ...goal, id: "last", title: "Publish notes", sort_order: 2 },
+      ],
+    },
+  });
+  fireEvent.click(screen.getByRole("button", { name: /AtlasPRJ-1/ }));
+  openActions("Publish notes");
+  expect(screen.getByRole("menuitem", { name: "Move up" })).toBeVisible();
+  expect(screen.queryByRole("menuitem", { name: "Move down" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("menuitem", { name: "Move to bottom" })).not.toBeInTheDocument();
+  fireEvent.keyDown(document, { key: "Escape" });
+  const drop = dragTo(goal.title, "Send report", 50);
+  const nextRow = screen.getByText("Send report").closest("li")!.querySelector(":scope > div")!;
+  expect(nextRow).not.toHaveClass("bg-teal-200/50");
+  expect(drop()).toBe(false);
+  expect(mutateAsync).toHaveBeenCalledExactlyOnceWith({
+    type: "reorder",
+    id: goal.id,
+    revision: goal.revision,
+    kind: "goal",
+    beforeId: "last",
   });
 });
 

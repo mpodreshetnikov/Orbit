@@ -263,19 +263,14 @@ export function TimeCatalog({
     return false;
   }
 
-  function descendants(item: CatalogItem): CatalogItem[] {
-    if (item.kind === "goal") return [];
-    if (item.kind === "project")
-      return [...directions, ...goals].filter((child) => child.projectId === item.id);
-    const result = [];
-    const parents = [item.id];
-    for (const id of parents) {
-      for (const child of directions.filter((direction) => direction.parentId === id)) {
-        result.push(child);
-        parents.push(child.id);
+  function directionBranchIds(id: string) {
+    const branch = new Set([id]);
+    for (const parentId of branch) {
+      for (const child of directions.filter((direction) => direction.parentId === parentId)) {
+        branch.add(child.id);
       }
     }
-    return result;
+    return branch;
   }
 
   function reorder(item: CatalogItem, beforeId?: string, inside?: Direction) {
@@ -339,9 +334,8 @@ export function TimeCatalog({
     if (!drag || drag.id === item.id || drag.kind !== item.kind || !canReorder(item)) return;
     const rect = event.currentTarget.getBoundingClientRect();
     const offset = (event.clientY - rect.top) / rect.height;
-    if (drag.kind === "direction" && item.kind === "direction") {
-      if (hasClosedAncestor(item, true) || descendants(drag).some((child) => child.id === item.id))
-        return;
+    if (item.kind === "direction") {
+      if (directionBranchIds(drag.id).has(item.id)) return;
       if (offset >= 0.3 && offset <= 0.7) return "inside";
     }
     return offset < 0.5 ? "before" : "after";
@@ -379,7 +373,7 @@ export function TimeCatalog({
           else {
             const lane = siblings.filter((sibling) => sibling.id !== drag.id && canEdit(sibling));
             const target = lane.findIndex((sibling) => sibling.id === item.id);
-            if (drag.kind === "direction" && item.kind === "direction") {
+            if (item.kind === "direction") {
               void save({
                 type: "moveDirection",
                 id: drag.id,
@@ -493,11 +487,8 @@ export function TimeCatalog({
     (item) => item.closed && !hasClosedAncestor(item, false),
   );
   const roots = projectDirections.filter((item) => !item.parentId && !item.closed);
-  const blockedParents = new Set(
-    dialog?.type === "move"
-      ? [dialog.item, ...descendants(dialog.item)].map((item) => item.id)
-      : [],
-  );
+  const blockedParents =
+    dialog?.type === "move" ? directionBranchIds(dialog.item.id) : new Set<string>();
   const targetProjects = openProjects.filter(canEdit);
   const targets = new Set(targetProjects.map((item) => item.id));
   const possibleParents = directions.filter(

@@ -23,8 +23,11 @@ function ConflictFields({
 }) {
   const t = useTranslations("time.googleCalendar");
   const format = useFormatter();
+  const conflict = entry.conflict;
+  if (!conflict) return null;
+  const remote = conflict.remote;
+
   function googleValue(group: CalendarGroup) {
-    const remote = entry.conflict?.remote;
     if (group !== "time")
       return typeof remote?.[group] === "string" ? remote[group] : t("emptyValue");
     const range = [remote?.start, remote?.end].flatMap((value) => {
@@ -42,7 +45,7 @@ function ConflictFields({
   }
   return (
     <div className="grid min-w-0 gap-2">
-      {entry.conflict?.groups.map((group) => (
+      {conflict.groups.map((group) => (
         <section key={group} className="grid min-w-0 gap-2 rounded-md border p-2.5">
           <h5 className="text-sm font-medium">{t(`groups.${group}`)}</h5>
           {group === "title" && entry.title && (
