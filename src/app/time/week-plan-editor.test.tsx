@@ -415,9 +415,12 @@ it("creates an unscheduled new task in the selected active project and team", as
   await user.selectOptions(teamSelect, "home");
   fireEvent.change(screen.getByRole("textbox", { name: "Title" }), { target: { value: "   " } });
   expect(save()).toBeDisabled();
-  await user.clear(screen.getByRole("textbox", { name: "Title" }));
-  await user.type(screen.getByRole("textbox", { name: "Title" }), "  Review invoices  ");
-  await user.type(screen.getByRole("spinbutton", { name: "Estimate in minutes" }), "45");
+  fireEvent.change(screen.getByRole("textbox", { name: "Title" }), {
+    target: { value: "  Review invoices  " },
+  });
+  fireEvent.change(screen.getByRole("spinbutton", { name: "Estimate in minutes" }), {
+    target: { value: "45" },
+  });
   await user.click(save());
   expect(await screen.findByRole("status")).toHaveTextContent(`Plan saved on ${day}`);
   expect(writes.map(({ body }) => body.p_fields)).toEqual([
