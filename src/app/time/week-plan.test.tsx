@@ -288,6 +288,9 @@ it("uses the portrait default without changing an explicitly chosen calendar vie
   );
   show();
   const list = button(messages.time.planner.byDays);
+  expect(
+    screen.getByText(/^Mar 13.*19, 2028$/, { selector: "header [aria-live=polite]" }),
+  ).toBeVisible();
   expect(list).toHaveAttribute("aria-pressed", "true");
   act(() => {
     matches = false;

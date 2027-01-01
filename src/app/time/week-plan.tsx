@@ -329,7 +329,7 @@ export function WeekPlanner({
   const totals = planTotals(periodPlans);
   const duration = usePlanDuration(totals.minutes);
   const dateFormatter = new Intl.DateTimeFormat(locale, {
-    month: "long",
+    month: narrow ? "short" : "long",
     day: "numeric",
     year: "numeric",
     timeZone: "UTC",
@@ -586,7 +586,7 @@ export function WeekPlanner({
           </h2>
           <p
             aria-live="polite"
-            className="text-sm font-semibold first-letter:uppercase sm:font-normal sm:text-muted-foreground"
+            className="text-[13px] font-semibold text-balance first-letter:uppercase sm:text-sm sm:font-normal sm:text-muted-foreground"
           >
             {dateRange}
           </p>
