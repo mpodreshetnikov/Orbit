@@ -486,7 +486,9 @@ it("pauses polling after a failed range read, resumes on retry, and refreshes pl
   await act(async () => {
     await result.current.retry();
   });
-  await waitFor(() => expect(result.current.status).toBe("error"));
+  // Testing Library polls with setInterval, which is paused here alongside the range poller.
+  // A renderHook update does not trigger a DOM mutation for its observer either.
+  await vi.waitFor(() => expect(result.current.status).toBe("error"));
   expect(cache.getQueryState(rangeKey)?.error?.message).toBe(
     "Could not request the Google Calendar range",
   );
