@@ -203,7 +203,10 @@ test("Time tasks support editing, subtasks, status, filters, reload, and a 390px
     const filters = page.getByRole("button", { name: /^Filters( · \d+)?$/ });
     await expect(filters).toBeVisible();
     if ((await filters.getAttribute("aria-expanded")) !== "true") await filters.click();
-    await page.getByRole("combobox", { name: "View", exact: true }).selectOption({ label });
+    const view = page.getByRole("combobox", { name: "View", exact: true });
+    await view.click();
+    await page.getByRole("option", { name: label, exact: true }).click();
+    if (label !== "Deleted") await expect(view).toHaveText(label);
     if (label !== "Deleted") await filters.click();
   }
   const taskIds: string[] = [];
