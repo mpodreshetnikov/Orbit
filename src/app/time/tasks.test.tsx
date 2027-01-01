@@ -210,6 +210,31 @@ function show(
   };
 }
 
+function filterTrigger(label: string) {
+  return screen.getByLabelText(label, { selector: "button" });
+}
+
+function openFilter(label: string) {
+  fireEvent.keyDown(filterTrigger(label), { key: "Enter" });
+  return screen.getByRole("listbox");
+}
+
+function selectFilter(label: string, option: string) {
+  const listbox = openFilter(label);
+  fireEvent.keyDown(within(listbox).getByRole("option", { name: option }), {
+    key: "Enter",
+  });
+}
+
+function filterOptions(label: string) {
+  const listbox = openFilter(label);
+  const options = within(listbox)
+    .getAllByRole("option")
+    .map((option) => option.textContent);
+  fireEvent.keyDown(listbox, { key: "Escape" });
+  return options;
+}
+
 function featureQuery(data: TaskFeatureData, isError = false): TaskFeatures["query"] {
   const result = { data, isError } satisfies Pick<TaskFeatures["query"], "data" | "isError">;
   return result as unknown as TaskFeatures["query"];
@@ -288,7 +313,7 @@ describe("Time tasks screen", () => {
     await user.type(screen.getByLabelText("Search by title or identifier"), "unknown");
     expect(screen.getByRole("status")).toHaveTextContent("No tasks match");
     await user.clear(screen.getByLabelText("Search by title or identifier"));
-    await user.selectOptions(screen.getByLabelText("View"), "all");
+    selectFilter("View", "All tasks");
     expect(screen.getByText("Plan garden")).toBeVisible();
   });
 
@@ -464,7 +489,7 @@ describe("Time task regressions", () => {
     ).toBeVisible();
   });
 
-  it("combines task filters and keeps an archived task readable without edit actions", async () => {
+  function showTaskFilters() {
     const { user, refresh, mutateAsync } = show();
     const assigned = { ...task, assignee_member_id: member.id };
     const work = {
@@ -496,25 +521,41 @@ describe("Time task regressions", () => {
       ],
       links: [...workspace.links, { ...workspace.links[0], team_id: "team-2" }],
     });
-    await user.selectOptions(screen.getByLabelText("Filter by team"), "team-2");
-    await user.selectOptions(screen.getByLabelText("Group by"), "direction");
-    await user.selectOptions(screen.getByLabelText("Sort by"), "due");
+    return { user, work, archived, mutateAsync };
+  }
+
+  it("combines team, grouping and sorting filters and clears the team", () => {
+    const { work } = showTaskFilters();
+    selectFilter("Filter by team", "Work");
+    selectFilter("Group by", "Direction");
+    selectFilter("Sort by", "Due date");
     expect(screen.getByRole("heading", { name: /^No direction/ })).toBeVisible();
     expect(screen.getByText(work.title)).toBeVisible();
     expect(screen.queryByText(task.title, { exact: true })).not.toBeInTheDocument();
-    await user.selectOptions(screen.getByLabelText("Filter by team"), "");
+    selectFilter("Filter by team", "All teams");
 
-    await user.click(screen.getByRole("button", { name: /More filters/ }));
-    await user.selectOptions(screen.getByLabelText("Filter by project"), "project-1");
-    await user.selectOptions(screen.getByLabelText("Filter by direction"), "direction-1");
-    await user.selectOptions(screen.getByLabelText("Filter by status"), todo.id);
-    await user.selectOptions(screen.getByLabelText("Filter by assignee"), member.id);
-    await user.selectOptions(screen.getByLabelText("Filter by priority"), "2");
+    expect(screen.getByText(task.title, { exact: true })).toBeVisible();
+  });
+
+  it("combines task filters across projects, directions, statuses, assignees and priorities", () => {
+    const { work } = showTaskFilters();
+    fireEvent.click(screen.getByRole("button", { name: /More filters/ }));
+    selectFilter("Filter by project", "Orchard");
+    selectFilter("Filter by direction", "Garden");
+    selectFilter("Filter by status", "Todo · HOME");
+    selectFilter("Filter by assignee", "Ana");
+    selectFilter("Filter by priority", "High");
     expect(screen.getByText(task.title, { exact: true })).toBeVisible();
     expect(screen.queryByText(work.title)).not.toBeInTheDocument();
-    await user.selectOptions(screen.getByLabelText("Filter by status"), "");
-    await user.selectOptions(screen.getByLabelText("Filter by assignee"), "");
-    await user.selectOptions(screen.getByLabelText("View"), "archive");
+    selectFilter("Filter by status", "Any");
+    selectFilter("Filter by assignee", "Any");
+    expect(filterTrigger("Filter by status")).toHaveTextContent("Any");
+    expect(filterTrigger("Filter by assignee")).toHaveTextContent("Any");
+  });
+
+  it("keeps an archived task readable without edit actions", async () => {
+    const { user, archived, mutateAsync } = showTaskFilters();
+    selectFilter("View", "Archive");
     expect(screen.queryByText(task.title, { exact: true })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: `Reopen ${archived.title}` })).toBeDisabled();
     hooks.useTimeTaskDetail.mockReturnValue({
@@ -589,8 +630,7 @@ describe("Time task regressions", () => {
     expect(mutateAsync).not.toHaveBeenCalled();
     await user.click(card.getByRole("button", { name: "Close" }));
     fireEvent.click(screen.getByRole("button", { name: "More filters" }));
-    const stateFilter = screen.getByLabelText("Filter by status");
-    fireEvent.change(stateFilter, { target: { value: todo.id } });
+    selectFilter("Filter by status", "Todo");
 
     const completed = {
       ...task,
@@ -605,7 +645,7 @@ describe("Time task regressions", () => {
     await user.click(screen.getByRole("button", { name: `Complete ${task.title}` }));
     expect(screen.queryByText(task.title, { exact: true })).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "All tasks" }));
-    expect(stateFilter).toHaveValue("");
+    expect(filterTrigger("Filter by status")).toHaveTextContent("Any");
     await user.click(screen.getByRole("button", { name: `Reopen ${task.title}` }));
     expect(mutateAsync).toHaveBeenLastCalledWith({
       type: "update",
@@ -971,7 +1011,7 @@ it("keeps manual order within each visible group until the tasks share a group",
   expect(batch).not.toHaveBeenCalled();
   expect(mutateAsync).not.toHaveBeenCalled();
 
-  fireEvent.change(screen.getByLabelText("Group by"), { target: { value: "none" } });
+  selectFilter("Group by", "None");
   await pointerDrop(source.title, task.title, 4);
   expect(batch).toHaveBeenCalledExactlyOnceWith({
     items: [
@@ -999,8 +1039,7 @@ it("limits archived selections to restoration or trash and clears the selection 
     archived_at: "2027-01-03T00:00:00Z",
   };
   show({ mutateAsync: vi.fn(), isPending: false } as never, [task, archived]);
-  const view = screen.getByLabelText("View");
-  fireEvent.change(view, { target: { value: "archive" } });
+  selectFilter("View", "Archive");
   const selection = () => screen.getByRole("checkbox", { name: `Select ${archived.title}` });
   fireEvent.click(selection());
   fireEvent.click(screen.getByRole("button", { name: "Bulk edit" }));
@@ -1013,9 +1052,9 @@ it("limits archived selections to restoration or trash and clears the selection 
   ).toEqual(["Choose an action", "Restore from archive", "Move to Trash"]);
   fireEvent.click(bulkDialog.getByRole("button", { name: "Cancel" }));
   expect(selection()).toBeChecked();
-  fireEvent.change(view, { target: { value: "active" } });
+  selectFilter("View", "Active");
   expect(screen.getByText(task.title, { exact: true })).toBeVisible();
-  fireEvent.change(view, { target: { value: "archive" } });
+  selectFilter("View", "Archive");
   expect(selection()).not.toBeChecked();
 });
 
@@ -1091,7 +1130,7 @@ describe("Task screen boundaries", () => {
           : undefined,
     }));
     refresh();
-    expect(screen.getByLabelText("View")).toHaveValue("active");
+    expect(filterTrigger("View")).toHaveTextContent("Active");
     fireEvent.click(screen.getByText(archived.title, { exact: true }));
     const card = within(screen.getByRole("dialog"));
     expect(card.getByRole("heading", { name: archived.title })).toBeVisible();
@@ -1247,7 +1286,7 @@ describe("Task screen boundaries", () => {
       },
     });
     refresh();
-    fireEvent.change(screen.getByLabelText("View"), { target: { value: "all" } });
+    selectFilter("View", "All tasks");
     expect(screen.getByText("Closed task", { exact: true })).toBeVisible();
     expect(
       screen.queryByRole("button", { name: "Actions for Closed task" }),
@@ -1409,9 +1448,8 @@ it("filters by active labels and stops offering workflow changes when related da
   const { refresh } = show(undefined, [task, other], { features });
   expect(screen.queryByText("Hidden label")).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: /More filters/ }));
-  const filter = screen.getByLabelText("Filter by label");
-  expect(filter).not.toHaveTextContent(/Former group|Hidden label/);
-  fireEvent.change(filter, { target: { value: "weekend" } });
+  expect(filterOptions("Filter by label")).toEqual(["Any", "Weekend work · Workspace"]);
+  selectFilter("Filter by label", "Weekend work · Workspace");
   expect(screen.getByRole("button", { name: "More filters · 1" })).toBeVisible();
   expect(screen.getByText(task.title, { exact: true })).toBeVisible();
   expect(screen.queryByText(other.title, { exact: true })).not.toBeInTheDocument();
@@ -1419,7 +1457,7 @@ it("filters by active labels and stops offering workflow changes when related da
   features.query = featureQuery(featureData, true);
   refresh();
   expect(screen.getByText(other.title, { exact: true })).toBeVisible();
-  expect(screen.queryByLabelText("Filter by label")).not.toBeInTheDocument();
+  expect(screen.queryByRole("combobox", { name: "Filter by label" })).not.toBeInTheDocument();
   expect(screen.getByRole("button", { name: "More filters" })).toBeVisible();
   expect(screen.getByLabelText("Complete Plan garden")).toBeDisabled();
   expect(screen.getByText("Could not load labels and task relations.")).toBeVisible();
@@ -1856,34 +1894,30 @@ it("resets dependent filters and hands off deleted tasks without changing the cu
   });
   taskSnapshot(rows, { states: [todo, done, otherState] });
   refresh();
-  const view = screen.getByLabelText("View");
-  expect(within(view).queryByRole("option", { name: "Blocked" })).not.toBeInTheDocument();
-  fireEvent.change(view, { target: { value: "all" } });
-  fireEvent.change(view, { target: { value: "deleted" } });
+  expect(filterOptions("View")).not.toContain("Blocked");
+  selectFilter("View", "All tasks");
+  selectFilter("View", "Deleted");
   expect(onOpenTrash).toHaveBeenCalledOnce();
-  expect(view).toHaveValue("all");
+  expect(filterTrigger("View")).toHaveTextContent("All tasks");
 
   fireEvent.click(screen.getByRole("button", { name: /More filters/ }));
-  const status = screen.getByLabelText("Filter by status");
-  expect(within(status).getByRole("option", { name: "Work queue · WORK" })).toBeVisible();
-  fireEvent.change(status, { target: { value: otherState.id } });
+  selectFilter("Filter by status", "Work queue · WORK");
   expect(screen.queryByText(task.title, { exact: true })).not.toBeInTheDocument();
-  fireEvent.change(screen.getByLabelText("Filter by team"), { target: { value: task.team_id } });
-  expect(status).toHaveValue("");
-  expect(within(status).queryByRole("option", { name: /Work queue/ })).not.toBeInTheDocument();
-  expect(within(status).getByRole("option", { name: "Todo" })).toBeVisible();
+  selectFilter("Filter by team", "Home");
+  expect(filterTrigger("Filter by status")).toHaveTextContent("Any");
+  expect(filterOptions("Filter by status")).toEqual(["Any", "Todo", "Done"]);
   expect(screen.getByText(task.title, { exact: true })).toBeVisible();
 
-  const project = screen.getByLabelText("Filter by project");
-  const direction = screen.getByLabelText("Filter by direction");
+  const project = filterTrigger("Filter by project");
+  const direction = filterTrigger("Filter by direction");
   expect(direction).toBeDisabled();
-  fireEvent.change(project, { target: { value: task.project_id } });
+  selectFilter("Filter by project", "Orchard");
   expect(direction).toBeEnabled();
-  fireEvent.change(direction, { target: { value: task.direction_id } });
-  expect(direction).toHaveValue(task.direction_id);
+  selectFilter("Filter by direction", "Garden");
+  expect(direction).toHaveTextContent("Garden");
   fireEvent.click(screen.getByRole("button", { name: /Orchard.*Clear project filter/ }));
-  expect(project).toHaveValue("");
-  expect(direction).toHaveValue("");
+  expect(project).toHaveTextContent("Any");
+  expect(direction).toHaveTextContent("Any");
   expect(direction).toBeDisabled();
   expect(screen.getByText(task.title, { exact: true })).toBeVisible();
 });
@@ -1931,26 +1965,25 @@ it("keeps workspace labels across teams and resets a team-specific label when it
   refresh();
 
   fireEvent.click(screen.getByRole("button", { name: /More filters/ }));
-  const label = screen.getByLabelText("Filter by label");
-  const team = screen.getByLabelText("Filter by team");
-  fireEvent.change(label, { target: { value: shared.id } });
-  fireEvent.change(team, { target: { value: otherTeam.id } });
-  expect(label).toHaveValue(shared.id);
+  const label = filterTrigger("Filter by label");
+  selectFilter("Filter by label", "Urgent review · Workspace");
+  selectFilter("Filter by team", "Work");
+  expect(label).toHaveTextContent("Urgent review · Workspace");
   expect(screen.getByText(other.title, { exact: true })).toBeVisible();
 
-  fireEvent.change(team, { target: { value: task.team_id } });
-  expect(label).toHaveValue(shared.id);
+  selectFilter("Filter by team", "Home");
+  expect(label).toHaveTextContent("Urgent review · Workspace");
   expect(screen.getByRole("status")).toHaveTextContent("No tasks match these filters.");
-  fireEvent.change(label, { target: { value: home.id } });
+  selectFilter("Filter by label", "Yard work · Home");
   expect(screen.getByText(task.title, { exact: true })).toBeVisible();
 
-  fireEvent.change(team, { target: { value: otherTeam.id } });
-  expect(label).toHaveValue("");
-  expect(within(label).queryByRole("option", { name: "Yard work · Home" })).toBeNull();
+  selectFilter("Filter by team", "Work");
+  expect(label).toHaveTextContent("Any");
+  expect(filterOptions("Filter by label")).not.toContain("Yard work · Home");
   expect(screen.getByText(other.title, { exact: true })).toBeVisible();
 
-  fireEvent.change(team, { target: { value: "" } });
-  expect(label).toHaveValue("");
+  selectFilter("Filter by team", "All teams");
+  expect(label).toHaveTextContent("Any");
   expect(screen.getByText(task.title, { exact: true })).toBeVisible();
   expect(screen.getByText(other.title, { exact: true })).toBeVisible();
 });
@@ -1986,7 +2019,7 @@ it.each([
       });
     }
     if (status === "duplicate") {
-      fireEvent.change(screen.getByLabelText("View"), { target: { value: "all" } });
+      selectFilter("View", "All tasks");
       expect(screen.getByRole("button", { name: "Reopen Plan garden" })).toBeDisabled();
     }
     fireEvent.click(screen.getByText(task.title, { exact: true }));
@@ -2172,12 +2205,8 @@ it("uses the available project team for creation and remembers the team after a 
   });
   refresh();
   fireEvent.click(screen.getByRole("button", { name: /More filters/ }));
-  fireEvent.change(screen.getByLabelText("Filter by project"), {
-    target: { value: task.project_id },
-  });
-  fireEvent.change(screen.getByLabelText("Filter by direction"), {
-    target: { value: task.direction_id },
-  });
+  selectFilter("Filter by project", "Orchard");
+  selectFilter("Filter by direction", "Garden");
   fireEvent.click(screen.getByRole("button", { name: "New task" }));
   const dialog = within(screen.getByRole("dialog", { name: "New task" }));
   expect(dialog.getByLabelText("Team")).toHaveValue(secondTeam.id);
@@ -2226,11 +2255,8 @@ it("prefers the selected team over the last used team when both belong to the pr
   });
   refresh();
   fireEvent.click(screen.getByRole("button", { name: /More filters/ }));
-  const teamFilter = screen.getByLabelText("Filter by team");
-  fireEvent.change(screen.getByLabelText("Filter by project"), {
-    target: { value: task.project_id },
-  });
-  fireEvent.change(teamFilter, { target: { value: secondTeam.id } });
+  selectFilter("Filter by project", "Orchard");
+  selectFilter("Filter by team", "Work");
   const start = () => fireEvent.click(screen.getByRole("button", { name: "New task" }));
   const dialog = () => within(screen.getByRole("dialog", { name: "New task" }));
   start();
@@ -2248,7 +2274,7 @@ it("prefers the selected team over the last used team when both belong to the pr
   });
   expect(screen.getByText("Task created.", { exact: true })).toBeVisible();
 
-  fireEvent.change(teamFilter, { target: { value: "" } });
+  selectFilter("Filter by team", "All teams");
   start();
   expect(dialog().getByLabelText("Team")).toHaveDisplayValue("Work");
   expect(dialog().getByLabelText("Project")).toHaveDisplayValue("Orchard");
@@ -2436,7 +2462,7 @@ it("renders task row metadata and finds closures at the seven-day boundary", () 
   expect(unknownRow.getByText("Unavailable member")).toBeVisible();
   expect(unknownRow.queryByText("None", { exact: true })).not.toBeInTheDocument();
 
-  fireEvent.change(screen.getByLabelText("View"), { target: { value: "recentlyClosed" } });
+  selectFilter("View", "Recently closed");
   expect(screen.queryByText(task.title, { exact: true })).not.toBeInTheDocument();
   expect(screen.queryByText(old.title, { exact: true })).not.toBeInTheDocument();
   const closedRow = within(screen.getByText(exact.title, { exact: true }).closest("li")!);
@@ -2794,7 +2820,7 @@ it("warns before starting a blocked task, ignoring archived, unrelated and missi
   const { refresh, mutateAsync } = show(undefined, rows, { features });
   taskSnapshot(rows, { states: [todo, done, started] });
   refresh();
-  fireEvent.change(screen.getByLabelText("View"), { target: { value: "blocked" } });
+  selectFilter("View", "Blocked");
   expect(screen.queryByText(blocker.title, { exact: true })).not.toBeInTheDocument();
   fireEvent.click(screen.getByText(task.title, { exact: true }));
   const detailDialog = within(screen.getByRole("dialog"));
@@ -2819,9 +2845,9 @@ it("warns before starting a blocked task, ignoring archived, unrelated and missi
 it("switches between phone selection and reordering without leaving an invisible sort active", () => {
   const second = { ...task, id: "second", number: 2, title: "Check rainfall", sort_order: 2 };
   show({ mutateAsync: vi.fn(), isPending: false } as never, [task, second]);
-  const sortBy = screen.getByLabelText("Sort by");
+  const sortBy = filterTrigger("Sort by");
   const reorder = screen.getByRole("button", { name: "Reorder tasks" });
-  fireEvent.change(sortBy, { target: { value: "due" } });
+  selectFilter("Sort by", "Due date");
   expect(
     screen.queryByRole("button", { name: "Drag to move Plan garden", hidden: true }),
   ).not.toBeInTheDocument();
@@ -2832,7 +2858,7 @@ it("switches between phone selection and reordering without leaving an invisible
     "true",
   );
   fireEvent.click(reorder);
-  expect(sortBy).toHaveValue("order");
+  expect(sortBy).toHaveTextContent("Manual order");
   expect(screen.getByRole("button", { name: "Done reordering" })).toHaveAttribute(
     "aria-pressed",
     "true",
@@ -2871,7 +2897,7 @@ it.each([
     };
     const mutate = vi.fn().mockResolvedValue({ results: [{ index: 0, status: "applied" }] });
     show({ mutateAsync: mutate, isPending: false } as never, [row]);
-    fireEvent.change(screen.getByLabelText("View"), { target: { value: view } });
+    selectFilter("View", messages.time.task.views[view]);
     fireEvent.keyDown(screen.getByRole("button", { name: "Actions for Plan garden" }), {
       key: "Enter",
     });
@@ -3010,7 +3036,7 @@ describe("Task action boundaries", () => {
       row.queryByRole("button", { name: `Actions for ${inaccessible.title}` }),
     ).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /More filters/ }));
-    expect(screen.queryByLabelText("Filter by team")).not.toBeInTheDocument();
+    expect(screen.queryByRole("combobox", { name: "Filter by team" })).not.toBeInTheDocument();
   });
 
   it("keeps historical identifiers searchable in the relation picker", () => {
@@ -3382,7 +3408,7 @@ describe("Task row boundaries", () => {
         mutation: featureMutation(),
       },
     });
-    fireEvent.change(screen.getByLabelText("View"), { target: { value: "all" } });
+    selectFilter("View", "All tasks");
     expect(rows.map(({ title }) => taskRow(title).style.marginInlineStart)).toEqual([
       "",
       "20px",
@@ -3413,7 +3439,7 @@ describe("Task row boundaries", () => {
     expect(
       finishedDetails.getByRole("button", { name: `Reopen ${last.title}` }).querySelector("svg"),
     ).toHaveClass("text-teal-700");
-    fireEvent.change(screen.getByLabelText("Group by"), { target: { value: "none" } });
+    selectFilter("Group by", "None");
     expect(within(taskRow(root.title)).getByText("Todo", { exact: true })).toBeVisible();
   });
 
@@ -3475,7 +3501,7 @@ describe("Task row boundaries", () => {
       },
     });
     expect(await screen.findByText("2 changed · 0 unchanged · 0 failed")).toBeVisible();
-    fireEvent.change(screen.getByLabelText("Sort by"), { target: { value: "due" } });
+    selectFilter("Sort by", "Due date");
     openActions(middle.title);
     expect(menuLabels()).not.toContain("Move up");
     expect(menuLabels()).not.toContain("Move down");
@@ -3569,8 +3595,8 @@ describe("Task row boundaries", () => {
     const { refresh, mutateAsync } = show(undefined, [unknown, duplicate]);
     taskSnapshot([unknown, duplicate], { states: [todo, done, duplicateState] });
     refresh();
-    fireEvent.change(screen.getByLabelText("View"), { target: { value: "all" } });
-    fireEvent.change(screen.getByLabelText("Group by"), { target: { value: "none" } });
+    selectFilter("View", "All tasks");
+    selectFilter("Group by", "None");
     const complete = screen.getByRole("button", { name: `Complete ${unknown.title}` });
     expect(complete).toHaveAttribute("title", "Unknown status");
     expect(screen.getByRole("button", { name: `Reopen ${duplicate.title}` })).toBeDisabled();
@@ -3737,8 +3763,6 @@ describe("Task panel boundaries", () => {
     within(label)
       .getAllByRole("option")
       .map((option) => option.textContent);
-  const change = (label: string, value: string) =>
-    fireEvent.change(screen.getByLabelText(label), { target: { value } });
   const openTask = (title = task.title) =>
     fireEvent.click(screen.getByText(title, { exact: true }));
   const closeDialog = (name: string) =>
@@ -3870,51 +3894,46 @@ describe("Task panel boundaries", () => {
     });
     refresh();
     fireEvent.click(screen.getByRole("button", { name: "More filters" }));
-    expect(options(screen.getByLabelText("Filter by status"))).toEqual([
+    expect(filterOptions("Filter by status")).toEqual([
       "Any",
       "Todo · HOME",
       "Done · HOME",
       "Intake · OFF",
       "Imported",
     ]);
-    expect(options(screen.getByLabelText("Filter by assignee"))).toEqual([
-      "Any",
-      "Unassigned",
-      "Ana",
-      "Ada",
-    ]);
-    change("View", "all");
+    expect(filterOptions("Filter by assignee")).toEqual(["Any", "Unassigned", "Ana", "Ada"]);
+    selectFilter("View", "All tasks");
     expect(screen.getByRole("button", { name: "More filters · 1" })).toBeVisible();
-    change("Group by", "none");
+    selectFilter("Group by", "None");
     expect(screen.getByRole("button", { name: "More filters · 2" })).toBeVisible();
-    change("Sort by", "due");
+    selectFilter("Sort by", "Due date");
     expect(screen.getByRole("button", { name: "More filters · 3" })).toBeVisible();
-    change("Filter by team", task.team_id);
-    expect(options(screen.getByLabelText("Filter by status"))).toEqual(["Any", "Todo", "Done"]);
-    expect(options(screen.getByLabelText("Filter by label"))).toEqual(["Any", "Water · Home"]);
-    change("Filter by project", task.project_id!);
-    expect(options(screen.getByLabelText("Filter by direction"))).toEqual(["Any", "Garden"]);
-    change("Filter by direction", task.direction_id!);
-    change("Filter by status", todo.id);
-    change("Filter by assignee", visitor.id);
-    change("Filter by priority", String(task.priority));
-    change("Filter by label", label.id);
+    selectFilter("Filter by team", "Home");
+    expect(filterOptions("Filter by status")).toEqual(["Any", "Todo", "Done"]);
+    expect(filterOptions("Filter by label")).toEqual(["Any", "Water · Home"]);
+    selectFilter("Filter by project", "Orchard");
+    expect(filterOptions("Filter by direction")).toEqual(["Any", "Garden"]);
+    selectFilter("Filter by direction", "Garden");
+    selectFilter("Filter by status", "Todo");
+    selectFilter("Filter by assignee", "Ada");
+    selectFilter("Filter by priority", "High");
+    selectFilter("Filter by label", "Water · Home");
     expect(screen.getByRole("button", { name: "More filters · 10" })).toBeVisible();
     expect(screen.getByText(task.title, { exact: true })).toBeVisible();
-    change("Filter by priority", "4");
+    selectFilter("Filter by priority", "Low");
     expect(screen.getByRole("status")).toHaveTextContent(messages.time.task.empty);
-    change("Filter by priority", "");
-    change("Filter by assignee", "none");
+    selectFilter("Filter by priority", "Any");
+    selectFilter("Filter by assignee", "Unassigned");
     expect(screen.getByRole("status")).toHaveTextContent(messages.time.task.empty);
 
-    change("Filter by label", label.id);
-    change("Filter by team", "");
-    expect(screen.getByLabelText("Filter by label")).toHaveValue(label.id);
-    expect(screen.getByLabelText("Filter by status")).toHaveValue("");
-    change("Filter by team", task.team_id);
-    expect(screen.getByLabelText("Filter by label")).toHaveValue(label.id);
-    change("Filter by team", secondTeam.id);
-    expect(screen.getByLabelText("Filter by label")).toHaveValue("");
+    selectFilter("Filter by label", "Water · Home");
+    selectFilter("Filter by team", "All teams");
+    expect(filterTrigger("Filter by label")).toHaveTextContent("Water · Home");
+    expect(filterTrigger("Filter by status")).toHaveTextContent("Any");
+    selectFilter("Filter by team", "Home");
+    expect(filterTrigger("Filter by label")).toHaveTextContent("Water · Home");
+    selectFilter("Filter by team", "Office");
+    expect(filterTrigger("Filter by label")).toHaveTextContent("Any");
   });
 
   it("confines save errors to the matching panel and restores list feedback on close", () => {
@@ -3964,7 +3983,7 @@ describe("Task panel boundaries", () => {
 
   it("keeps the active view's closure notice until the All tasks action clears it", async () => {
     const { mutateAsync } = show();
-    change("View", "all");
+    selectFilter("View", "All tasks");
     await act(async () =>
       fireEvent.click(screen.getByRole("button", { name: `Complete ${task.title}` })),
     );
@@ -3975,11 +3994,11 @@ describe("Task panel boundaries", () => {
       patch: { state_id: done.id },
     });
     expect(screen.queryByText(messages.time.task.closedNotice)).not.toBeInTheDocument();
-    change("View", "active");
+    selectFilter("View", "Active");
     expect(screen.getByRole("status")).toHaveTextContent(messages.time.task.closedNotice);
     fireEvent.click(screen.getByRole("button", { name: "All tasks" }));
-    expect(screen.getByLabelText("View")).toHaveValue("all");
-    change("View", "active");
+    expect(filterTrigger("View")).toHaveTextContent("All tasks");
+    selectFilter("View", "Active");
     expect(screen.queryByText(messages.time.task.closedNotice)).not.toBeInTheDocument();
   });
 
@@ -4015,9 +4034,9 @@ describe("Task panel boundaries", () => {
   it("keeps bulk selection and reordering exclusive when either mode is turned off", () => {
     const { refresh } = show({ mutateAsync: vi.fn(), isPending: false } as never);
     fireEvent.click(screen.getByRole("button", { name: "Reorder tasks" }));
-    change("Sort by", "due");
+    selectFilter("Sort by", "Due date");
     fireEvent.click(screen.getByRole("button", { name: "Done reordering" }));
-    expect(screen.getByLabelText("Sort by")).toHaveValue("due");
+    expect(filterTrigger("Sort by")).toHaveTextContent("Due date");
     expect(screen.getByRole("button", { name: "Reorder tasks" })).toHaveAttribute(
       "aria-pressed",
       "false",
@@ -4111,7 +4130,7 @@ describe("Task panel boundaries", () => {
     closeDialog("Bulk edit");
     expect(apply).not.toHaveBeenCalled();
 
-    change("View", "archive");
+    selectFilter("View", "Archive");
     fireEvent.click(screen.getByRole("checkbox", { name: `Select ${archived.title}` }));
     fireEvent.click(screen.getByRole("button", { name: "Bulk edit" }));
     const archivedDialog = within(screen.getByRole("dialog", { name: "Bulk edit" }));
@@ -4190,7 +4209,7 @@ describe("Task panel boundaries", () => {
       refresh();
     };
     simulatePolicy("ask");
-    change("View", "all");
+    selectFilter("View", "All tasks");
     fireEvent.click(screen.getByRole("checkbox", { name: `Select ${other.title}` }));
     fireEvent.click(screen.getByRole("checkbox", { name: `Select ${task.title}` }));
     fireEvent.click(screen.getByRole("button", { name: "Bulk edit" }));
@@ -4720,10 +4739,10 @@ describe("Task source boundaries", () => {
     expect(screen.getByText(task.title, { exact: true })).toBeVisible();
     expect(screen.queryByText(otherDirection.title, { exact: true })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: /More filters/ }));
-    expect(screen.getByLabelText(taskText.directionFilter)).toHaveDisplayValue("Garden");
-    fireEvent.change(screen.getByLabelText(taskText.directionFilter), { target: { value: "" } });
+    expect(filterTrigger(taskText.directionFilter)).toHaveTextContent("Garden");
+    selectFilter(taskText.directionFilter, "Any");
     expect(screen.getByText(otherDirection.title, { exact: true })).toBeVisible();
-    expect(screen.getByLabelText(taskText.projectFilter)).toHaveDisplayValue("Orchard");
+    expect(filterTrigger(taskText.projectFilter)).toHaveTextContent("Orchard");
   });
 
   it("opens all tasks from the chosen project and keeps exact references within that project", () => {
@@ -4733,7 +4752,7 @@ describe("Task source boundaries", () => {
       projectContext: { id: task.project_id!, create: false },
     });
 
-    expect(screen.getByLabelText(taskText.view)).toHaveValue("all");
+    expect(filterTrigger(taskText.view)).toHaveTextContent(taskText.views.all);
     expect(screen.getByText(closed.title, { exact: true })).toBeVisible();
     hooks.useTimeTaskReference.mockReturnValue({ data: outside.id, isFetching: false });
     refresh();
@@ -4777,14 +4796,14 @@ describe("Task source boundaries", () => {
     });
     refresh();
 
-    expect(screen.getByLabelText(taskText.view)).toHaveValue("noProject");
+    expect(filterTrigger(taskText.view)).toHaveTextContent(taskText.views.noProject);
     expect(screen.getByText(taskText.assignProjectHint)).toBeVisible();
     expect(screen.getByText(backlog.title, { exact: true })).toBeVisible();
     expect(screen.getByText(active.title, { exact: true })).toBeVisible();
     for (const excluded of [task, closed, archived]) {
       expect(screen.queryByText(excluded.title, { exact: true })).not.toBeInTheDocument();
     }
-    fireEvent.change(screen.getByLabelText(taskText.teamFilter), { target: { value: work.id } });
+    selectFilter(taskText.teamFilter, work.name);
     expect(screen.queryByText(backlog.title, { exact: true })).not.toBeInTheDocument();
     expect(screen.getByText(active.title, { exact: true })).toBeVisible();
   });
@@ -5043,8 +5062,8 @@ describe("Task source boundaries", () => {
     hooks.useTimeTasks.mockReturnValue({ ...query, data: { ...query.data, teams: [] } });
     hooks.useTimeTaskDetail.mockReturnValue({ data: { ...detail, state_id: row.state_id } });
     refresh();
-    fireEvent.change(screen.getByLabelText("View"), { target: { value: "all" } });
-    fireEvent.change(screen.getByLabelText("Group by"), { target: { value: "none" } });
+    selectFilter("View", "All tasks");
+    selectFilter("Group by", "None");
     fireEvent.click(screen.getByText(row.title, { exact: true }));
     const card = within(screen.getByRole("dialog", { name: row.title }));
     const status = card.getByLabelText(taskText.status);
@@ -5166,7 +5185,7 @@ describe("Task move and transition boundaries", () => {
     const snapshot = hooks.useTimeTasks();
     hooks.useTimeTasks.mockReturnValue({ ...snapshot, data: { ...snapshot.data, teams: [] } });
     refresh();
-    fireEvent.change(screen.getByLabelText("View"), { target: { value: "all" } });
+    selectFilter("View", "All tasks");
     fireEvent.click(screen.getByRole("button", { name: `Complete ${unknown.title}` }));
     const dialog = within(screen.getByRole("dialog", { name: "Complete parent task" }));
     expect(dialog.getByText("This task has 1 open subtask.")).toBeVisible();
@@ -5440,7 +5459,7 @@ describe("Task move and transition boundaries", () => {
         await pointerDrop(task.title, target.title, 36, () => {
           expect(row).toHaveClass("ring-primary");
           if (permission === "manual ordering") {
-            fireEvent.change(screen.getByLabelText("Sort by"), { target: { value: "due" } });
+            selectFilter("Sort by", "Due date");
           } else {
             const closedId =
               permission === "source placement" ? task.direction_id : target.direction_id;
@@ -5592,7 +5611,7 @@ describe("Task display boundaries", () => {
     const detached = { ...task, direction_id: "removed-direction" };
     show({ mutateAsync: vi.fn(), isPending: false } as never, [detached]);
     fireEvent.click(screen.getByRole("button", { name: "More filters" }));
-    expect(options(screen.getByLabelText("Filter by status"))).toEqual(["Any", "Todo", "Done"]);
+    expect(filterOptions("Filter by status")).toEqual(["Any", "Todo", "Done"]);
     expect(screen.getByRole("button", { name: "Select tasks" })).toBeEnabled();
     expect(screen.queryByRole("button", { name: "Reorder tasks" })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("checkbox", { name: `Select ${task.title}` }));
