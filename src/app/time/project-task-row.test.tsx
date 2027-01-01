@@ -653,15 +653,18 @@ describe("project task rows", () => {
     [{ loading: true }, { data: [] }],
     [{}, { isPending: true }],
     [{}, { isError: true }],
-  ] as const)("prevents start while the timer or schedule is pending or unavailable", (options, query) => {
-    const { run, open } = timer(options);
-    hooks.plan.mockReturnValue(query);
-    show();
-    expect(timerButton()).toBeDisabled();
-    fireEvent.click(timerButton());
-    expect(run).not.toHaveBeenCalled();
-    expect(open).not.toHaveBeenCalled();
-  });
+  ] as const)(
+    "prevents start while the timer or schedule is pending or unavailable",
+    (options, query) => {
+      const { run, open } = timer(options);
+      hooks.plan.mockReturnValue(query);
+      show();
+      expect(timerButton()).toBeDisabled();
+      fireEvent.click(timerButton());
+      expect(run).not.toHaveBeenCalled();
+      expect(open).not.toHaveBeenCalled();
+    },
+  );
 
   it("keeps schedule information visible and removes the timer and work controls when tracking is off", () => {
     timer({ show: false });
