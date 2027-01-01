@@ -3,22 +3,16 @@
 import React, { useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from "react";
 import { useLocale, useTranslations } from "next-intl";
 import {
-  BookOpen,
-  BriefcaseBusiness,
   CalendarDays,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
   Flag,
-  Folder,
   GripVertical,
-  Heart,
-  House,
   Inbox,
   MoreHorizontal,
   Plus,
   Search,
-  Sparkles,
   Trash2,
   X,
 } from "lucide-react";
@@ -46,17 +40,11 @@ import {
   type CatalogItem,
 } from "./catalog-dialog";
 import { ProjectTaskDialog } from "./project-task-dialog";
+import { ProjectMark } from "./project-mark";
 import { ProjectTaskRow, ProjectTaskRowsProvider } from "./project-task-row";
 import { projectCounts, projectTree, type Branch, type Direction } from "./project-tree";
 import { achievedInGoalWeek, goalWeekRange, goalWeekStart } from "./week-goal-model";
 
-const colors = [
-  "bg-teal-100 text-teal-900 dark:bg-teal-950 dark:text-teal-200",
-  "bg-blue-100 text-blue-900 dark:bg-blue-950 dark:text-blue-200",
-  "bg-amber-100 text-amber-900 dark:bg-amber-950 dark:text-amber-200",
-  "bg-rose-100 text-rose-900 dark:bg-rose-950 dark:text-rose-200",
-  "bg-indigo-100 text-indigo-900 dark:bg-indigo-950 dark:text-indigo-200",
-];
 const directionColors = [
   { fill: "bg-teal-700/[0.065] dark:bg-teal-300/10", mark: "text-teal-700 dark:text-teal-300" },
   { fill: "bg-blue-700/[0.065] dark:bg-blue-300/10", mark: "text-blue-700 dark:text-blue-300" },
@@ -68,13 +56,6 @@ const directionColors = [
   },
 ];
 const defaultDirectionColors = [2, 0, 1, 4, 3];
-const icons = {
-  home: House,
-  briefcase: BriefcaseBusiness,
-  heart: Heart,
-  book: BookOpen,
-  sparkles: Sparkles,
-};
 type Project = Extract<CatalogItem, { kind: "project" }>;
 type Goal = Extract<CatalogItem, { kind: "goal" }>;
 type MenuAction = { label: string; run: () => void; mobileOnly?: boolean };
@@ -105,25 +86,6 @@ function branchIds(branches: Branch[]): string[] {
 
 function isClosed(project: Project) {
   return project.status === "completed" || project.status === "canceled";
-}
-
-function ProjectMark({ project, className }: { project: Project; className?: string }) {
-  const Icon =
-    project.icon && Object.hasOwn(icons, project.icon)
-      ? icons[project.icon as keyof typeof icons]
-      : Folder;
-  return (
-    <span
-      aria-hidden
-      className={cn(
-        "grid size-10 shrink-0 place-items-center rounded-lg",
-        colors[project.color],
-        className,
-      )}
-    >
-      <Icon className="size-5" />
-    </span>
-  );
 }
 
 function RowMenu({
@@ -175,6 +137,7 @@ export function TimeCatalog({
   data,
   active = true,
   initialWeek,
+  projectPath,
   onShowTasks,
   onOpenTrash,
   onOpenGoal,
@@ -182,6 +145,7 @@ export function TimeCatalog({
   data: TimeWorkspace;
   active?: boolean;
   initialWeek?: string;
+  projectPath?: { projectId: string; directionId?: string };
   onShowTasks?: (projectId: string, create: boolean, directionId?: string) => void;
   onOpenTrash?: (week: string, kind?: "goal") => void;
   onOpenGoal?: (goalId: string, weekStart: string, projectId: string) => void;
@@ -208,6 +172,7 @@ export function TimeCatalog({
   const catalogPosition = useRef<Position>(null);
   const restorePosition = useRef<Position>(null);
   const openedProject = useRef<string>(null);
+  const openedPath = useRef<typeof projectPath>(undefined);
   const currentWeek = goalWeekStart(workspace.time_zone);
   const [week, setWeek] = useState(() => initialWeek ?? currentWeek);
   const [dialog, setDialog] = useState<CatalogDialogState>();
@@ -247,6 +212,36 @@ export function TimeCatalog({
   const currentProjectVisible = catalog.data?.projects.some(
     (item) => item.id === projectId && !item.deleted_at,
   );
+
+  useEffect(() => {
+    if (!active || !projectPath || openedPath.current === projectPath || !catalog.data) return;
+    openedPath.current = projectPath;
+    const { projectId: id, directionId } = projectPath;
+    if (!catalog.data.projects.some((project) => project.id === id && !project.deleted_at)) return;
+    const path = new Map(
+      directions
+        .filter((direction) => direction.projectId === id && !direction.deletedAt)
+        .map((direction) => [direction.id, direction]),
+    );
+    const next = storedBranches(`time:projects:${workspace.id}:${me.id}:${id}:branches`);
+    let direction = directionId ? path.get(directionId) : undefined;
+    let revealClosed = false;
+    while (direction) {
+      next.add(direction.id);
+      revealClosed ||= direction.closed;
+      direction = direction.parentId ? path.get(direction.parentId) : undefined;
+    }
+    if (revealClosed) next.add(closedSection);
+    setProjectId(id);
+    setProjectSearch("");
+    setShowClosed(revealClosed);
+    setExpanded(next);
+    restorePosition.current = {
+      ids: directionId ? [directionId] : [],
+      scrollTop: 0,
+      reveal: directionId,
+    };
+  }, [active, catalog.data, directions, me.id, projectPath, workspace.id]);
 
   function rememberPosition(id: string) {
     const nodes = [
@@ -1192,7 +1187,7 @@ export function TimeCatalog({
               </div>
             )}
           </section>
-          <ProjectTaskRowsProvider data={data}>
+          <ProjectTaskRowsProvider data={data} active={active}>
             <section aria-label={t("directions")} className="min-w-0 space-y-3">
               <div className="flex flex-wrap items-center gap-2 [&>div:first-child]:basis-full sm:[&>div:first-child]:basis-auto">
                 {searchField(projectSearch, setProjectSearch, t("findTaskOrDirection"))}

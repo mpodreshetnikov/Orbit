@@ -5,6 +5,7 @@ export const tasksKey = "time-tasks";
 export const goalsKey = "time-goals";
 export const plansKey = "time-plans";
 export const trashKey = "time-trash";
+export const trackingKey = "time-tracking";
 
 export function timeWorkspaceQueries(
   userId: string | null | undefined,

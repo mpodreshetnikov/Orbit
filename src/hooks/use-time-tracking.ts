@@ -4,11 +4,18 @@ import { useRef } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createClient } from "@/lib/supabase";
 import type { Json } from "@/types/database";
-import { catalogKey, goalsKey, plansKey, tasksKey, timeWorkspaceQueries } from "./time-query-keys";
+import {
+  catalogKey,
+  goalsKey,
+  plansKey,
+  tasksKey,
+  timeWorkspaceQueries,
+  trackingKey,
+} from "./time-query-keys";
 import { authorization, useTimeUserId } from "./use-time-workspace";
 import { timeReportsKey } from "./use-time-reports";
 
-export const trackingKey = "time-tracking";
+export { trackingKey } from "./time-query-keys";
 
 export type TrackingSession = {
   id: string;
@@ -111,6 +118,7 @@ export function useTimeTimer(workspaceId: string, memberId: string) {
   return useQuery({
     queryKey: timerKey(userId, workspaceId),
     enabled: Boolean(userId && memberId),
+    refetchInterval: 30_000,
     retry: false,
     gcTime: 0,
     queryFn: async ({ signal }) => {

@@ -55,6 +55,7 @@ vi.mock("@/hooks/use-time-goals", async (load) => ({
   useTimeGoalActions: hooks.useTimeGoalActions,
 }));
 
+const taskText = messages.time.task;
 const member: TimeWorkspace["me"] = {
   id: "m1",
   email: null,
@@ -1036,6 +1037,7 @@ it("keeps manual order within each visible group until the tasks share a group",
   ]);
   taskSnapshot([task, source], { states: [todo, done, started] });
   refresh();
+  selectFilter("Group by", "Status");
   expect(screen.getByRole("heading", { name: /Under way/ })).toHaveTextContent("1");
   await pointerDrop(source.title, task.title, 4);
   expect(batch).not.toHaveBeenCalled();
@@ -1131,6 +1133,42 @@ it.each([
 });
 
 describe("Task screen boundaries", () => {
+  it("renames in place with F2 and opens the next task draft on Enter", async () => {
+    const { mutateAsync } = show();
+    const title = screen.getByRole("button", { name: `HOME-1 ${task.title}` });
+    fireEvent.keyDown(title, { key: "F2" });
+    const draft = screen.getByRole("textbox", { name: taskText.title });
+    fireEvent.change(draft, { target: { value: "Prepare the orchard" } });
+    await act(async () => fireEvent.keyDown(draft, { key: "Enter" }));
+    expect(mutateAsync).toHaveBeenCalledExactlyOnceWith({
+      type: "update",
+      id: task.id,
+      revision: task.revision,
+      patch: { title: "Prepare the orchard" },
+    });
+    const next = screen.getByRole("textbox", { name: taskText.newTask });
+    expect(next).toHaveValue("");
+    fireEvent.keyDown(next, { key: "Escape" });
+    expect(screen.queryByRole("textbox", { name: taskText.newTask })).not.toBeInTheDocument();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("asks before discarding a changed row and opens the project path independently", () => {
+    const onOpenProjectPath = vi.fn();
+    const { mutateAsync } = show(undefined, [task], { onOpenProjectPath });
+    fireEvent.keyDown(screen.getByRole("button", { name: `HOME-1 ${task.title}` }), { key: "F2" });
+    fireEvent.change(screen.getByRole("textbox", { name: taskText.title }), {
+      target: { value: "Unsaved title" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Orchard / Garden" }));
+    const prompt = screen.getByRole("dialog", { name: taskText.inlineUnsaved });
+    expect(onOpenProjectPath).not.toHaveBeenCalled();
+    fireEvent.click(within(prompt).getByRole("button", { name: taskText.discardInline }));
+    expect(onOpenProjectPath).toHaveBeenCalledExactlyOnceWith(task.project_id, task.direction_id);
+    expect(mutateAsync).not.toHaveBeenCalled();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
   it("switches to Done, filters due dates, and remembers grouping across mounts", () => {
     const finished = {
       ...task,
@@ -2290,6 +2328,7 @@ it("uses the available project team for creation and remembers the team after a 
     title: "Prepare seedlings",
     requestId: expect.any(String),
     fields: { project_id: task.project_id, direction_id: task.direction_id },
+    requireLinkedProjectTeam: true,
   });
   expect(screen.getByRole("status")).toHaveTextContent("Task created.");
   fireEvent.click(screen.getByRole("button", { name: /Orchard.*Clear project filter/ }));
@@ -2335,6 +2374,7 @@ it("prefers the selected team over the last used team when both belong to the pr
     title: "Plan shared orchard",
     requestId: expect.any(String),
     fields: { project_id: task.project_id, direction_id: null },
+    requireLinkedProjectTeam: true,
   });
   expect(screen.getByText("Task created.", { exact: true })).toBeVisible();
 
@@ -2492,13 +2532,13 @@ it("renders task row metadata and finds closures at the seven-day boundary", () 
     "title",
     "Todo",
   );
-  expect(gardenRow.getByText("Orchard")).toBeVisible();
+  expect(gardenRow.getByText("Orchard / Garden")).toBeVisible();
   expect(gardenRow.getByText("High")).toBeVisible();
   expect(gardenRow.getByText("Mira")).toBeVisible();
   expect(gardenRow.getByText("Jan 7, 2027")).toHaveAttribute("datetime", open.due_date);
   expect(gardenRow.getByText("Jan 7, 2027")).toHaveClass("text-destructive");
   const unknownRow = within(screen.getByText(unknown.title, { exact: true }).closest("li")!);
-  expect(unknownRow.getByText("Unavailable project")).toBeVisible();
+  expect(unknownRow.getByText("Unavailable project / Garden")).toBeVisible();
   expect(unknownRow.getByText("Unavailable member")).toBeVisible();
   expect(unknownRow.queryByText("None", { exact: true })).not.toBeInTheDocument();
 
@@ -3128,6 +3168,7 @@ describe("Task action boundaries", () => {
       title: "Prepare seed trays",
       requestId: expect.any(String),
       fields: { parent_task_id: task.id },
+      requireLinkedProjectTeam: true,
     });
     expect(screen.getByRole("dialog", { name: task.title })).toBeVisible();
   });
@@ -4723,7 +4764,6 @@ describe("Task panel boundaries", () => {
 });
 
 describe("Task source boundaries", () => {
-  const taskText = messages.time.task;
   const emptyFeatureData = { labels: [], assignments: [], relations: [] };
   const unplaced = {
     ...task,
@@ -5003,6 +5043,7 @@ describe("Task source boundaries", () => {
       title: "Prepare seedlings",
       requestId: expect.any(String),
       fields: { project_id: task.project_id, direction_id: task.direction_id },
+      requireLinkedProjectTeam: true,
     });
     expect(screen.getByRole("dialog", { name: task.title })).toBeVisible();
   });
@@ -5363,6 +5404,7 @@ describe("Task move and transition boundaries", () => {
       title: "Follow-up garden task",
       requestId: expect.any(String),
       fields: { project_id: task.project_id, direction_id: task.direction_id },
+      requireLinkedProjectTeam: true,
     });
   });
 
@@ -5392,7 +5434,9 @@ describe("Task move and transition boundaries", () => {
     expect(form.getByLabelText("Team")).toHaveValue(work.id);
     expect(form.getByLabelText("Project")).toHaveValue(task.project_id);
     refresh({ ...bothTeams, links: [] });
-    expect(within(form.getByLabelText("Team")).queryByRole("option")).not.toBeInTheDocument();
+    expect(
+      within(form.getByLabelText("Team")).getByRole("option", { name: taskText.chooseTeam }),
+    ).toBeDisabled();
     expect(form.getByRole("button", { name: "Create" })).toBeDisabled();
     expect(mutateAsync).not.toHaveBeenCalled();
   });
@@ -5426,6 +5470,7 @@ describe("Task move and transition boundaries", () => {
       title: "Work follow-up",
       requestId: expect.any(String),
       fields: { parent_task_id: parent.id },
+      requireLinkedProjectTeam: true,
     });
   });
 
