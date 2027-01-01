@@ -806,12 +806,28 @@ describe("Time report export boundaries", () => {
     fireEvent.click(screen.getByRole("menuitem", { name }));
   }
 
+  function watchPrint() {
+    vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame"] });
+    const listen = vi.spyOn(window, "addEventListener");
+    const print = vi.spyOn(window, "print").mockImplementation(() => {});
+    async function runPrintFrame() {
+      // The portal is mounted before the passive effect queues the print frame.
+      await waitFor(() =>
+        expect(listen).toHaveBeenCalledWith("afterprint", expect.any(Function), { once: true }),
+      );
+      act(() => {
+        vi.advanceTimersToNextFrame();
+      });
+      expect(print).toHaveBeenCalledOnce();
+    }
+    return { print, runPrintFrame };
+  }
+
   it("waits for the audit before printing an empty workspace report", async () => {
     const audit = Promise.withResolvers<void>();
     hooks.exportSlices.mockResolvedValue([]);
     hooks.audit.mockReturnValueOnce(audit.promise);
-    vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame"] });
-    const print = vi.spyOn(window, "print").mockImplementation(() => {});
+    const { print, runPrintFrame } = watchPrint();
     showExport("workspace");
     selectFormat("Print or save as PDF");
     await waitFor(() => expect(hooks.audit).toHaveBeenCalledOnce());
@@ -830,10 +846,7 @@ describe("Time report export boundaries", () => {
     await act(async () => audit.resolve());
     await screen.findByRole("article", { hidden: true });
     expect(print).not.toHaveBeenCalled();
-    act(() => {
-      vi.advanceTimersToNextFrame();
-    });
-    expect(print).toHaveBeenCalledOnce();
+    await runPrintFrame();
     const article = within(screen.getByRole("article", { hidden: true }));
     expect(article.getByText("All teams · America/New_York")).toBeInTheDocument();
     expect(article.getByText("No time records for these filters.")).toBeInTheDocument();
@@ -879,15 +892,11 @@ describe("Time report export boundaries", () => {
 
   it("does not print an unrelated name if the requested team is missing from the directory", async () => {
     hooks.exportSlices.mockResolvedValue([]);
-    vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame"] });
-    const print = vi.spyOn(window, "print").mockImplementation(() => {});
+    const { runPrintFrame } = watchPrint();
     showExport("team", { ...workspace, teams: workspace.teams.slice(0, 1) });
     selectFormat("Print or save as PDF");
     const article = await screen.findByRole("article", { hidden: true });
-    act(() => {
-      vi.advanceTimersToNextFrame();
-    });
-    expect(print).toHaveBeenCalledOnce();
+    await runPrintFrame();
     expect(within(article).getByText("America/New_York")).toBeInTheDocument();
     expect(hooks.audit).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -910,16 +919,12 @@ describe("Time report export boundaries", () => {
         note: "Before school",
       },
     ]);
-    vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame"] });
-    const print = vi.spyOn(window, "print").mockImplementation(() => {});
+    const { print, runPrintFrame } = watchPrint();
     showExport();
     selectFormat("Print or save as PDF");
     await screen.findByRole("article", { hidden: true });
     expect(print).not.toHaveBeenCalled();
-    act(() => {
-      vi.advanceTimersToNextFrame();
-    });
-    expect(print).toHaveBeenCalledOnce();
+    await runPrintFrame();
     const article = within(screen.getByRole("article", { hidden: true }));
     expect(article.getByText("Ana · America/New_York")).toBeInTheDocument();
     expect(article.getByText("Manual breakfast")).toBeInTheDocument();
