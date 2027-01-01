@@ -139,16 +139,17 @@ it("acknowledges test Push delivery only for a matching notification received by
   expect(within(screen.getByRole("listitem")).getByText("Mar 8, 2026")).toBeVisible();
   await user.click(button("Send test notification"));
   expect(screen.getByRole("status")).toHaveTextContent("Check a subscribed browser");
-  function deliver(type: string, id: unknown) {
+  function deliver(data: unknown) {
     act(() => {
-      browser.dispatchEvent(new MessageEvent("message", { data: { type, id } }));
+      browser.dispatchEvent(new MessageEvent("message", { data }));
     });
   }
-  deliver("timeTestPushReceived", 22);
-  deliver("unrelatedMessage", "test-id");
-  deliver("timeTestPushReceived", "another-id");
+  deliver(null);
+  deliver({ type: "timeTestPushReceived", id: 22 });
+  deliver({ type: "unrelatedMessage", id: "test-id" });
+  deliver({ type: "timeTestPushReceived", id: "another-id" });
   expect(screen.getByRole("status")).toHaveTextContent("Check a subscribed browser");
-  deliver("timeTestPushReceived", "test-id");
+  deliver({ type: "timeTestPushReceived", id: "test-id" });
   expect(screen.getByRole("status")).toHaveTextContent(
     "This browser received the test notification.",
   );
@@ -181,9 +182,8 @@ it("reports inbox-only test delivery and refreshes the browser list on successfu
 
 it("distinguishes device, test-delivery and save failures, and holds pending controls disabled", async () => {
   hooks.devices.mockReturnValue({ isError: true });
-  hooks.mutate.mockImplementation((_action, callbacks) => {
-    callbacks.onError?.();
-    hooks.mutation.mockReturnValue({ mutate: hooks.mutate, isError: true });
+  hooks.mutate.mockImplementation((action: NoticeAction) => {
+    hooks.mutation.mockReturnValue({ mutate: hooks.mutate, isError: true, variables: action });
   });
   const { user, refresh } = show();
   expect(screen.getByRole("alert")).toHaveTextContent("Could not load browser subscriptions.");
@@ -191,12 +191,26 @@ it("distinguishes device, test-delivery and save failures, and holds pending con
   refresh();
   expect(screen.getByText("Could not send the test notification.")).toBeVisible();
   await user.click(button("Save"));
+  refresh();
   expect(screen.getByText("Could not save this notification change.")).toBeVisible();
   expect(screen.queryByText("Could not send the test notification.")).not.toBeInTheDocument();
   hooks.mutation.mockReturnValue({ mutate: hooks.mutate, isPending: true });
   refresh();
   expect(button("Save")).toBeDisabled();
   expect(button("Send test notification")).toBeDisabled();
+});
+
+it("keeps inbox test delivery available while browser subscriptions are unavailable", () => {
+  Object.defineProperty(navigator, "serviceWorker", { configurable: true, value: undefined });
+  hooks.devices.mockReturnValue({ isPending: true });
+  const { unmount } = show({
+    ...initial,
+    push_enabled: true,
+    categories: { ...initial.categories, system: { web_push: true } },
+  });
+  fireEvent.click(button("Send test notification"));
+  expect(screen.getByRole("status")).toHaveTextContent(/^Test notification sent to your inbox\.$/);
+  unmount();
 });
 
 it.each([

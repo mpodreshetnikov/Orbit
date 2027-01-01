@@ -3,6 +3,7 @@
 import React, { useEffect, useState } from "react";
 import { useTranslations } from "next-intl";
 import { Plus, X } from "lucide-react";
+import { z } from "zod";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { registerPushSubscription } from "@/hooks/use-ensure-push-subscription";
@@ -14,6 +15,11 @@ import {
 } from "@/hooks/use-time-notices";
 import { TaskDate } from "./task-date";
 import { TaskSelect } from "./task-dialog";
+
+const testPushMessage = z.object({
+  type: z.literal("timeTestPushReceived"),
+  id: z.string(),
+});
 
 function Toggle({
   label,
@@ -55,16 +61,16 @@ export function TimeNoticeSettings({
   const [success, setSuccess] = useState<"saved" | "testSent" | "testQueued">();
   const [testId, setTestId] = useState<string>();
   const [receivedId, setReceivedId] = useState<string>();
-  const [testError, setTestError] = useState(false);
 
   useEffect(() => {
     function receive(event: MessageEvent) {
-      if (event.data?.type === "timeTestPushReceived" && typeof event.data.id === "string") {
-        setReceivedId(event.data.id);
-      }
+      const message = testPushMessage.safeParse(event.data);
+      if (message.success) setReceivedId(message.data.id);
     }
-    navigator.serviceWorker?.addEventListener("message", receive);
-    return () => navigator.serviceWorker?.removeEventListener("message", receive);
+    const worker = navigator.serviceWorker;
+    worker?.addEventListener("message", receive);
+    return () => worker?.removeEventListener("message", receive);
+    // Stryker disable next-line ArrayDeclaration: a constant dependency list subscribes once per mount.
   }, []);
 
   const update = (patch: Partial<NoticeSettings>) => {
@@ -74,7 +80,6 @@ export function TimeNoticeSettings({
 
   function sendTest() {
     setSuccess(undefined);
-    setTestError(false);
     mutation.mutate(
       { type: "test" },
       {
@@ -86,7 +91,6 @@ export function TimeNoticeSettings({
               : "testSent",
           );
         },
-        onError: () => setTestError(true),
       },
     );
   }
@@ -108,7 +112,6 @@ export function TimeNoticeSettings({
       onSubmit={(event) => {
         event.preventDefault();
         setSuccess(undefined);
-        setTestError(false);
         const next = {
           ...values,
           reminder_offsets_minutes: [...new Set(offsets.map(Number))].sort((a, b) => b - a),
@@ -298,7 +301,7 @@ export function TimeNoticeSettings({
       )}
       {mutation.isError && (
         <p role="alert" className="text-sm text-destructive">
-          {t(testError ? "testError" : "saveError")}
+          {t(mutation.variables.type === "test" ? "testError" : "saveError")}
         </p>
       )}
       <Button type="submit" disabled={mutation.isPending} className="justify-self-end">

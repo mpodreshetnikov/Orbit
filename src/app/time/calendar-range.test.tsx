@@ -471,13 +471,19 @@ it("pauses polling after a failed range read, resumes on retry, and refreshes pl
     void result.current.retry();
   });
   await waitFor(() => expect(result.current.status).toBe("pending"));
-  await act(async () => recovered.resolve(Response.json({ status: "ready", clipped: false })));
-  await waitFor(() => expect(result.current.status).toBe("ready"));
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+  await act(async () => {
+    recovered.resolve(Response.json({ status: "ready", clipped: false }));
+    await vi.waitFor(() =>
+      expect(cache.getQueryData(rangeKey)).toEqual({ status: "ready", clipped: false }),
+    );
+  });
   expect(cache.getQueryState(plans)?.isInvalidated).toBe(true);
   focusManager.setFocused(false);
   await act(async () => {
     await cache.invalidateQueries({ queryKey: rangeKey, exact: true, refetchType: "none" });
     focusManager.setFocused(true);
+    await vi.advanceTimersByTimeAsync(6_000);
   });
   expect(requests).toHaveLength(3);
 });

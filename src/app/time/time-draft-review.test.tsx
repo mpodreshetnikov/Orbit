@@ -1,8 +1,8 @@
 import React from "react";
-import { render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { NextIntlClientProvider } from "next-intl";
-import { beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
   TimeDraftError,
   type DraftPreviewOperation,
@@ -17,6 +17,7 @@ const hooks = vi.hoisted(() => ({
   drafts: vi.fn(),
   preview: vi.fn(),
   mutate: vi.fn(),
+  mutationState: vi.fn(),
   catalog: vi.fn(),
   tasks: vi.fn(),
 }));
@@ -24,7 +25,7 @@ vi.mock("@/hooks/use-time-drafts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/hooks/use-time-drafts")>()),
   useTimeDrafts: hooks.drafts,
   useTimeDraftPreview: hooks.preview,
-  useTimeDraftMutation: () => ({ mutateAsync: hooks.mutate }),
+  useTimeDraftMutation: () => ({ mutateAsync: hooks.mutate, ...hooks.mutationState() }),
 }));
 vi.mock("@/hooks/use-time-tasks", () => ({
   useTimeTasks: hooks.tasks,
@@ -218,11 +219,16 @@ beforeEach(() => {
   hooks.preview.mockReset();
   mockPreview(operations);
   hooks.mutate.mockReset().mockResolvedValue(undefined);
+  hooks.mutationState.mockReset().mockReturnValue({});
   hooks.tasks.mockReset().mockReturnValue({ data: { tasks: [], states: [] } });
   hooks.catalog.mockReset().mockReturnValue({ data: { projects: [], directions: [] } });
 });
 
+afterEach(() => vi.useRealTimers());
+
 it("counts active proposals and separates expired or decided drafts while navigating", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date("2020-01-01T00:00:00Z"));
   const past = {
     ...draft,
     id: "past",
@@ -259,21 +265,35 @@ it("counts active proposals and separates expired or decided drafts while naviga
   const { user } = show(<Inbox />);
   await user.click(screen.getByRole("button", { name: "Drafts · 2" }));
   const filter = within(screen.getByRole("group", { name: "Draft status filter" }));
-  expect(filter.getByRole("button", { name: "Awaiting me" })).toHaveAttribute(
-    "aria-pressed",
-    "true",
-  );
+  const awaiting = filter.getByRole("button", { name: "Awaiting me" });
+  const decidedFilter = filter.getByRole("button", { name: "Decided" });
+  expect(awaiting).toHaveAttribute("aria-pressed", "true");
+  expect(awaiting).toHaveClass("bg-secondary");
+  expect(decidedFilter).toHaveAttribute("aria-pressed", "false");
+  expect(decidedFilter).not.toHaveClass("bg-secondary");
   expect(
     screen.getByRole("button", { name: /Review changed plan.*Changed since proposal.*Until/ }),
   ).toBeVisible();
+  expect(
+    screen.getByRole("button", {
+      name: /Clean up agenda Orbit helper · 2 changes Awaiting review · Until/,
+    }),
+  ).toBeVisible();
   expect(screen.queryByRole("button", { name: /Expired proposal/ })).not.toBeInTheDocument();
+  expect(screen.queryByText("No proposals need your review.")).toBeNull();
 
-  await user.click(filter.getByRole("button", { name: "Decided" }));
+  await user.click(decidedFilter);
+  expect(decidedFilter).toHaveAttribute("aria-pressed", "true");
+  expect(decidedFilter).toHaveClass("bg-secondary");
+  expect(awaiting).toHaveAttribute("aria-pressed", "false");
+  expect(awaiting).not.toHaveClass("bg-secondary");
   expect(
     screen.getByRole("button", { name: "Expired proposal Assistant · 1 change Expired" }),
   ).toBeVisible();
   expect(screen.queryByRole("button", { name: /Clean up agenda/ })).not.toBeInTheDocument();
-  await user.click(screen.getByRole("button", { name: /Finished review/ }));
+  await user.click(
+    screen.getByRole("button", { name: "Finished review Orbit helper · 2 changes Confirmed" }),
+  );
   expect(screen.getByRole("heading", { name: "Finished review" })).toBeVisible();
   expect(screen.getByRole("status")).toHaveTextContent("Applied: 1 · Skipped: 1");
   expect(screen.queryByRole("button", { name: "Reject…" })).not.toBeInTheDocument();
@@ -298,6 +318,7 @@ it("recovers from a deep link to an unavailable draft and shows filter-specific 
   await user.click(screen.getByRole("button", { name: "Retry" }));
   refresh();
   expect(screen.getByRole("status")).toHaveTextContent("This draft is unavailable.");
+  expect(screen.queryByRole("button", { name: "Back to inbox" })).toBeNull();
   await user.click(screen.getByRole("button", { name: "Back to drafts" }));
   expect(screen.queryByRole("status")).not.toBeInTheDocument();
   expect(screen.getByText("No proposals need your review.")).toBeVisible();
@@ -312,6 +333,7 @@ it("keeps the inbox entry hidden without an active agent or draft history", () =
       member.kind === "agent" ? { ...member, status: "disabled" } : member,
     ),
   };
+  hooks.drafts.mockReturnValue({ isPending: true });
   const { refresh } = show(<DraftInboxEntry data={inactive} onOpen={vi.fn()} />);
   expect(screen.queryByRole("button", { name: "Drafts" })).not.toBeInTheDocument();
   refresh(<DraftInboxEntry data={data} onOpen={vi.fn()} />);
@@ -328,6 +350,7 @@ it.each([
 ] as const)(
   "limits decisions for a %s reviewing a %s draft expiring %s",
   async (role, status, expires_at, state, canReject) => {
+    vi.setSystemTime(new Date("2020-02-08T00:00:00Z"));
     const { user } = show(
       <DraftReview
         data={{ ...data, me: { ...data.me, role } }}
@@ -381,10 +404,16 @@ it("formats proposed changes as the relationships and values being reviewed", ()
       plan_date: "2026-03-08",
       time_mode: "date_only",
       kind: "task",
-      priority: 1,
-      note: "Before",
+      priority: -1,
+      priority_override: 0,
+      note: "timed",
+      team_id: "missing",
+      project_id: "missing",
+      direction_id: "missing",
+      state_id: "missing",
+      task_id: "missing",
     },
-    base_snapshot: { note: "Earlier" },
+    base_snapshot: { note: "Earlier", priority_override: 5, time_mode: "all_day" },
     args: {
       patch: {
         team_id: "garden",
@@ -398,9 +427,12 @@ it("formats proposed changes as the relationships and values being reviewed", ()
         time_mode: "timed",
         kind: "meeting",
         priority: 2,
+        priority_override: 4,
+        plan_date: "unrecognized date",
         due_date: "2026-03-09",
         start_at: "2026-03-08T07:15:00Z",
         end_at: "bad timestamp",
+        starts_at: "2026-03-08T07:45:00Z",
         estimate: 45,
         note: null,
         custom_metadata: { location: "Garden" },
@@ -408,7 +440,8 @@ it("formats proposed changes as the relationships and values being reviewed", ()
       },
     },
   };
-  mockPreview([create, plan]);
+  const anonymousTrash = { ...operations[1], current: {}, base_snapshot: {} };
+  mockPreview([create, plan, anonymousTrash]);
   show(
     <DraftReview
       data={{ ...data, settings: { ...data.settings, time_zone: "America/New_York" } }}
@@ -418,10 +451,16 @@ it("formats proposed changes as the relationships and values being reviewed", ()
   );
   expect(screen.getByText("Orbit helper · Sponsor: Ana")).toBeVisible();
   expect(screen.getByText("Keep both changes together.")).toBeVisible();
-  const [created, edited] = screen.getAllByRole("listitem").map((row) => within(row));
+  const [created, edited, removed] = screen.getAllByRole("listitem").map((row) => within(row));
   expect(created.getByText("Water seedlings")).toBeVisible();
-  expect(created.queryByText("Before")).not.toBeInTheDocument();
+  expect(created.getByText("1.")).toBeVisible();
+  expect(created.queryByText(/^Before$|^After$|^Requires:/)).toBeNull();
+  expect(created.queryByText("Review carefully")).toBeNull();
+  expect(edited.getByText("Walkthrough · 2026-03-08")).toBeVisible();
+  expect(edited.getByText("2.")).toBeVisible();
   expect(edited.getByText("Requires: 1. Create task")).toBeVisible();
+  expect(removed.getByText("Review carefully")).toBeVisible();
+  expect(removed.getByText("Existing record")).toBeVisible();
   const field = (name: string) => within(edited.getByText(name, { selector: "dt" }).parentElement!);
   for (const [label, expected] of [
     ["Team", "Garden"],
@@ -446,7 +485,21 @@ it("formats proposed changes as the relationships and values being reviewed", ()
   expect(field("Type").getByText("Meeting")).toBeVisible();
   expect(field("Time mode").getByText("No time")).toBeVisible();
   expect(field("Time mode").getByText("At a time")).toBeVisible();
+  expect(field("Time mode").getByText("Assistant saw: All day")).toBeVisible();
+  expect(field("Priority").getByText("-1")).toBeVisible();
+  expect(field("Slot priority").getByText("None")).toBeVisible();
+  expect(field("Slot priority").getByText("Low")).toBeVisible();
+  expect(field("Slot priority").getByText("Assistant saw: 5")).toBeVisible();
+  expect(field("Planned date").getByText("unrecognized date")).toBeVisible();
+  expect(field("Planned date").getByText("Mar 8, 2026")).toBeVisible();
+  expect(field("starts at").getByText("Mar 8, 2026, 3:45 AM")).toBeVisible();
+  for (const label of ["Team", "Project", "Direction", "Status", "Task"]) {
+    expect(field(label).getByText("Unavailable")).toBeVisible();
+  }
   expect(field("Note").getByText("Assistant saw: Earlier")).toBeVisible();
+  expect(field("Note").getByText("timed")).toBeVisible();
+  expect(field("Note").getByText("Empty")).toBeVisible();
+  expect(field("custom metadata").queryByText(/^Assistant saw:/)).toBeNull();
 });
 
 it("removes dependent operations when deselected and refreshes the exact decision preview", async () => {
@@ -525,9 +578,63 @@ it("blocks confirmation for outdated or failed previews and retries only the aff
   expect(screen.getByRole("button", { name: "Confirm selected (1)" })).toBeEnabled();
 });
 
+it("keeps draft fields readable through an independent catalog failure", () => {
+  const retryPreview = vi.fn();
+  const retryTasks = vi.fn();
+  const retryCatalog = vi.fn();
+  const op = {
+    ...operations[0],
+    current: { title: "Walkthrough" },
+    args: {
+      project_id: "missing-project",
+      direction_id: "missing-direction",
+      state_id: "missing-state",
+      task_id: "missing-task",
+    },
+  };
+  hooks.preview.mockReturnValue({
+    data: { operations: [op], op_keys: [op.op_key] },
+    refetch: retryPreview,
+  });
+  hooks.tasks.mockReturnValue({ isPending: true, refetch: retryTasks });
+  hooks.catalog.mockReturnValue({ isError: true, refetch: retryCatalog });
+  show(
+    <DraftReview data={data} draft={{ ...draft, agent_member_id: "removed" }} onBack={vi.fn()} />,
+  );
+
+  expect(screen.getByText("Assistant", { exact: true })).toBeVisible();
+  expect(screen.getByRole("status")).toHaveTextContent("Loading");
+  expect(screen.getAllByText("Unavailable", { exact: true })).toHaveLength(4);
+  expect(screen.queryByText("Assistant’s explanation")).toBeNull();
+  expect(screen.getByRole("button", { name: "Confirm selected (1)" })).toBeDisabled();
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  expect(retryCatalog).toHaveBeenCalledOnce();
+  expect(retryPreview).toHaveBeenCalledOnce();
+  expect(retryTasks).not.toHaveBeenCalled();
+});
+
+it("does not offer an approval or a rejection while a decision is already being saved", () => {
+  hooks.mutationState.mockReturnValue({ isPending: true });
+  const { refresh } = show(<DraftReview data={data} draft={draft} onBack={vi.fn()} />);
+  const confirm = screen.getByRole("button", { name: "Confirm selected (1)" });
+  const reject = screen.getByRole("button", { name: "Reject…" });
+  expect(confirm).toBeDisabled();
+  expect(reject).toBeDisabled();
+  hooks.mutationState.mockReturnValue({});
+  refresh();
+  expect(confirm).toBeEnabled();
+  fireEvent.click(reject);
+  hooks.mutationState.mockReturnValue({ isPending: true });
+  refresh();
+  expect(screen.getByRole("button", { name: "Cancel" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Reject draft" })).toBeDisabled();
+  expect(hooks.mutate).not.toHaveBeenCalled();
+});
+
 it("reports failures on the affected operation and reuses a decision ID for an unchanged preview", async () => {
   hooks.mutate
     .mockRejectedValueOnce(new TimeDraftError("stale_revision", "edit"))
+    .mockRejectedValueOnce(new TimeDraftError("PT409"))
     .mockRejectedValueOnce(new Error("network"));
   const { user, refresh } = show(<DraftReview data={data} draft={draft} onBack={vi.fn()} />);
   const confirm = (count: number) =>
@@ -541,6 +648,10 @@ it("reports failures on the affected operation and reuses a decision ID for an u
     screen.getByText("This draft changed. Look over the new preview before trying again."),
   ).toBeVisible();
   const first = hooks.mutate.mock.lastCall?.[0].requestId;
+  fireEvent.click(confirm(1));
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "This draft changed. Look over the new preview before trying again.",
+  );
   await user.click(confirm(1));
   expect(screen.getByRole("alert")).toHaveTextContent("The decision could not be saved.");
   expect(hooks.mutate.mock.lastCall?.[0].requestId).toBe(first);
@@ -563,7 +674,7 @@ it("reports failures on the affected operation and reuses a decision ID for an u
     />,
   );
   expect(screen.getByRole("status")).toHaveTextContent("Applied: 2 · Skipped: 0");
-  expect(screen.getByText("Applied after review.")).toBeVisible();
+  expect(screen.getByText("Applied after review.", { selector: "p" })).toBeVisible();
 });
 
 it("uses the member deadline zone in both the inbox and the review", async () => {
@@ -576,26 +687,91 @@ it("uses the member deadline zone in both the inbox and the review", async () =>
   expect(screen.getByText(/Feb 7, 2090, 10:30 PM/)).toBeVisible();
 });
 
-it.each(["different operation", "stale operation", "validation error", "fetching"] as const)(
-  "blocks a confirmation when the selected preview has a %s",
-  (problem) => {
-    const [edit] = operations;
-    const before = { op_keys: operations.map(({ op_key }) => op_key), operations };
-    const exact = {
-      op_keys: [problem === "different operation" ? "other" : edit.op_key],
-      operations: [
-        {
-          ...edit,
-          status: problem === "stale operation" ? "stale" : edit.status,
-          error_code: problem === "validation error" ? "conflict" : edit.error_code,
-        },
-      ],
-    };
-    hooks.preview.mockImplementation((_workspace, _id, _revision, selected) =>
-      selected ? { data: exact, isFetching: problem === "fetching" } : { data: before },
-    );
-    show(<DraftReview data={data} draft={draft} onBack={vi.fn()} />);
-    expect(screen.getByRole("button", { name: "Confirm selected (1)" })).toBeDisabled();
-    expect(hooks.mutate).not.toHaveBeenCalled();
-  },
-);
+it("obtains a fresh preview when equal-sized operation sets contain different keys", () => {
+  const [edit] = operations;
+  const added = { ...edit, op_key: "added" };
+  const before = {
+    draft_id: draft.id,
+    revision: draft.revision,
+    op_keys: [edit.op_key, "old"],
+    operations: [edit, added],
+    preview_hash: "old-preview",
+  };
+  const correct = {
+    ...before,
+    op_keys: [edit.op_key, added.op_key],
+    operations: [{ ...edit, current: { title: "Latest saved task title" } }, added],
+    preview_hash: "exact-preview",
+  };
+  hooks.preview.mockImplementation((_workspace, _id, _revision, selected, enabled) =>
+    selected ? { data: enabled ? correct : undefined } : { data: before },
+  );
+  show(<DraftReview data={data} draft={draft} onBack={vi.fn()} />);
+
+  const first = within(screen.getAllByRole("listitem")[0]);
+  const title = within(first.getByText("Title", { selector: "dt" }).parentElement!);
+  expect(title.getByText("Latest saved task title")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Confirm selected (2)" }));
+  expect(hooks.mutate.mock.lastCall?.[0]).toEqual({
+    type: "confirm",
+    preview: correct,
+    requestId: expect.any(String),
+  });
+});
+
+it.each([
+  "different operation",
+  "duplicate operation",
+  "omitted operation",
+  "different operation row",
+  "duplicate operation row",
+  "omitted operation row",
+  "extra operation row",
+  "stale operation",
+  "validation error",
+  "fetching",
+] as const)("blocks a confirmation when the selected preview has a %s", (problem) => {
+  const [edit, trash] = operations;
+  const added = { ...edit, op_key: "added" };
+  const before = {
+    op_keys: [edit.op_key, added.op_key, trash.op_key],
+    operations: [edit, added, trash],
+  };
+  const extraKeys = {
+    "different operation": ["other"],
+    "duplicate operation": [edit.op_key],
+    "omitted operation": [],
+  };
+  const extraRows = {
+    "different operation row": [{ ...added, op_key: "other" }],
+    "duplicate operation row": [edit],
+    "omitted operation row": [],
+    "extra operation row": [added, { ...added, op_key: "other" }],
+  };
+  const exact = {
+    op_keys: [
+      edit.op_key,
+      ...(problem in extraKeys ? extraKeys[problem as keyof typeof extraKeys] : [added.op_key]),
+    ],
+    operations: [
+      {
+        ...edit,
+        status: problem === "stale operation" ? "stale" : edit.status,
+        error_code: problem === "validation error" ? "conflict" : edit.error_code,
+      },
+      ...(problem in extraRows ? extraRows[problem as keyof typeof extraRows] : [added]),
+    ],
+  };
+  hooks.preview.mockImplementation((_workspace, _id, _revision, selected) =>
+    selected ? { data: exact, isFetching: problem === "fetching" } : { data: before },
+  );
+  show(<DraftReview data={data} draft={draft} onBack={vi.fn()} />);
+  expect(screen.getByRole("button", { name: "Confirm selected (2)" })).toBeDisabled();
+  const edited = within(screen.getAllByRole("listitem")[0]);
+  if (problem === "stale operation") expect(edited.getByText("Changed")).toBeVisible();
+  if (problem === "validation error") {
+    expect(edited.getByText("Pending")).toBeVisible();
+    expect(edited.getByText("This change could not be applied.")).not.toHaveAttribute("role");
+  }
+  expect(hooks.mutate).not.toHaveBeenCalled();
+});

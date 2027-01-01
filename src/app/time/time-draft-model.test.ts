@@ -72,6 +72,23 @@ it("merges direct and nested draft changes while preferring live values", () => 
   ]);
 });
 
+it.each([{ value: null }, { value: "text" }, { value: ["item"] }, { value: false }])(
+  "ignores non-object draft fields in %j",
+  ({ value }) => {
+    expect(
+      draftFieldChanges({ op_type: "task.update", args: value, current: {}, base_snapshot: {} }),
+    ).toEqual([]);
+    expect(
+      draftFieldChanges({
+        op_type: "task.update",
+        args: { title: "Ready", patch: value, fields: value },
+        current: value,
+        base_snapshot: value,
+      }),
+    ).toEqual([{ name: "title", after: "Ready", before: undefined, earlier: undefined }]);
+  },
+);
+
 it("shows live task identity alongside captured task details and omits invalid display fields", () => {
   expect(
     draftOperationSubject({

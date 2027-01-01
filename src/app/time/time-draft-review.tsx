@@ -49,10 +49,10 @@ export function DraftReview({ data, draft, onBack }: ReviewProps) {
   const expired = Date.parse(draft.expires_at) <= Date.now();
   const canDecide = data.me.role !== "guest";
   const available = canDecide && draft.status === "proposed" && !expired;
-  const defaults = operations.map((operation) =>
-    attentionDraftOperation(operation.op_type) ? { ...operation, status: "invalid" } : operation,
-  );
-  const candidates = manualSelection ? operations : defaults;
+  const canReject = canDecide && open && !expired;
+  const candidates = manualSelection
+    ? operations
+    : operations.filter((operation) => !attentionDraftOperation(operation.op_type));
   const selected = operations.reduce(
     (picked, operation) =>
       knownDraftOperation(operation.op_type) &&
@@ -62,9 +62,11 @@ export function DraftReview({ data, draft, onBack }: ReviewProps) {
     new Set<string>(),
   );
   const keys = operations.filter(({ op_key }) => selected.has(op_key)).map(({ op_key }) => op_key);
+  const originalKeys = before.data?.op_keys;
   const partial =
-    keys.length !== before.data?.op_keys.length ||
-    keys.some((key) => !before.data?.op_keys.includes(key));
+    !originalKeys ||
+    keys.length !== originalKeys.length ||
+    keys.some((key) => !originalKeys.includes(key));
   const exact = useTimeDraftPreview(
     workspaceId,
     draft.id,
@@ -75,6 +77,8 @@ export function DraftReview({ data, draft, onBack }: ReviewProps) {
   const preview = partial ? exact.data : before.data;
   const byKey = new Map(preview?.operations.map((operation) => [operation.op_key, operation]));
   const ready =
+    available &&
+    !mutation.isPending &&
     preview &&
     !tasks.isPending &&
     !catalog.isPending &&
@@ -83,11 +87,15 @@ export function DraftReview({ data, draft, onBack }: ReviewProps) {
     !before.isFetching &&
     !(partial && exact.isFetching) &&
     keys.length > 0 &&
+    keys.length === selected.size &&
     preview.op_keys.length === keys.length &&
-    preview.op_keys.every((key) => selected.has(key)) &&
+    preview.operations.length === keys.length &&
+    keys.every((key) => preview.op_keys.includes(key) && byKey.has(key)) &&
     preview.operations.every(
       (operation) => operation.status === "pending" && !operation.error_code,
     );
+  const approval = ready ? preview : undefined;
+  const rejection = canReject && !mutation.isPending ? reject : undefined;
   const zone = data.settings.time_zone ?? data.workspace.time_zone;
   const stamp = new Intl.DateTimeFormat(locale, {
     dateStyle: "medium",
@@ -102,8 +110,7 @@ export function DraftReview({ data, draft, onBack }: ReviewProps) {
   function fail(error: unknown) {
     setFailure(error instanceof TimeDraftError ? { code: error.code, operation: error.opKey } : {});
   }
-  function approve() {
-    if (!available || !ready || !preview || mutation.isPending) return;
+  function approve(preview: NonNullable<typeof before.data>) {
     if (request.current?.hash !== preview.preview_hash)
       request.current = { hash: preview.preview_hash, id: crypto.randomUUID() };
     setFailure(undefined);
@@ -112,7 +119,6 @@ export function DraftReview({ data, draft, onBack }: ReviewProps) {
       .catch(fail);
   }
   function reject() {
-    if (!canDecide || !open || expired || mutation.isPending) return;
     setFailure(undefined);
     void mutation
       .mutateAsync({ type: "reject", draft, note: note.trim() || undefined })
@@ -238,8 +244,9 @@ export function DraftReview({ data, draft, onBack }: ReviewProps) {
             const changes = draftFieldChanges(operation);
             const creating = operation.op_type.endsWith(".create");
             const subject = draftOperationSubject(operation);
+            const rowFailure = failure?.operation === operation.op_key ? failure : undefined;
+            const operationError = operation.error_code ?? rowFailure?.code;
             const editable =
-              available &&
               operation.status === "pending" &&
               !operation.error_code &&
               knownDraftOperation(operation.op_type);
@@ -337,13 +344,10 @@ export function DraftReview({ data, draft, onBack }: ReviewProps) {
                     </div>
                   </div>
                 )}
-                {(operation.error_code || failure?.operation === operation.op_key) && (
-                  <p
-                    role={failure?.operation === operation.op_key ? "alert" : undefined}
-                    className="text-sm text-destructive"
-                  >
-                    {t.has(`errors.${operation.error_code ?? failure?.code}`)
-                      ? t(`errors.${operation.error_code ?? failure?.code}`)
+                {(operation.error_code || rowFailure) && (
+                  <p role={rowFailure ? "alert" : undefined} className="text-sm text-destructive">
+                    {t.has(`errors.${operationError}`)
+                      ? t(`errors.${operationError}`)
                       : t("operationFailed")}
                   </p>
                 )}
@@ -367,7 +371,7 @@ export function DraftReview({ data, draft, onBack }: ReviewProps) {
           {t(failure.code === "PT409" || failure.code === "stale_revision" ? "stale" : "saveError")}
         </p>
       )}
-      {canDecide && open && !expired && (
+      {canReject && (
         <div className="sticky -bottom-4 z-10 -mb-4 grid min-w-0 gap-2 border-t bg-background pt-2 pb-4 sm:-bottom-6 sm:-mb-6 sm:pb-6">
           {rejecting && (
             <label className="grid gap-1.5 text-sm font-medium">
@@ -389,7 +393,7 @@ export function DraftReview({ data, draft, onBack }: ReviewProps) {
                 >
                   {common("cancel")}
                 </Button>
-                <Button variant="destructive" disabled={mutation.isPending} onClick={reject}>
+                <Button variant="destructive" disabled={!rejection} onClick={rejection}>
                   {t("reject")}
                 </Button>
               </>
@@ -402,7 +406,7 @@ export function DraftReview({ data, draft, onBack }: ReviewProps) {
                 >
                   {t("rejectOpen")}
                 </Button>
-                <Button disabled={!available || !ready || mutation.isPending} onClick={approve}>
+                <Button disabled={!approval} onClick={approval && (() => approve(approval))}>
                   {t("confirm", { count: keys.length })}
                 </Button>
               </>
