@@ -54,7 +54,7 @@ type EditorProps = {
 };
 
 export function WeekPlanEditor(props: EditorProps) {
-  const { data, target, onClose } = props;
+  const { data, target, onClose, calendarEnabled = false } = props;
   const [recurring, setRecurring] = useState(false);
   const t = useTranslations("time.planner");
   const common = useTranslations("common");
@@ -120,12 +120,15 @@ export function WeekPlanEditor(props: EditorProps) {
           <PlanForm
             {...props}
             target={{ ...target, plan: effective }}
-            onRepeat={
+            repeatAction={
               effective?.member_id === data.me.id &&
               effective.source !== "calendar" &&
               (!effective.completed_at || effective.series_id) &&
               !effective.canceled_at
-                ? () => setRecurring(true)
+                ? {
+                    label: effective.series_id ? "editFuture" : "repeat",
+                    open: () => setRecurring(true),
+                  }
                 : undefined
             }
             tasks={tasks.data}
@@ -135,10 +138,10 @@ export function WeekPlanEditor(props: EditorProps) {
         )}
         {effective &&
           effective.member_id === data.me.id &&
-          (props.calendarEnabled || effective.calendar || effective.source === "calendar") && (
+          (calendarEnabled || effective.calendar || effective.source === "calendar") && (
             <CalendarSlotControls
               plan={effective}
-              providerEnabled={props.calendarEnabled === true}
+              providerEnabled={calendarEnabled}
               onReview={props.onCalendarReview}
             />
           )}
@@ -157,7 +160,7 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
 }
 
 type FormProps = EditorProps & {
-  onRepeat?: () => void;
+  repeatAction?: { label: "editFuture" | "repeat"; open: () => void };
   tasks: NonNullable<ReturnType<typeof useTimeTasks>["data"]>;
   catalog: NonNullable<ReturnType<typeof useTimeCatalog>["data"]>;
   preferences: PlannerPreferences;
@@ -168,7 +171,7 @@ function PlanForm({
   target,
   onClose,
   onSaved,
-  onRepeat,
+  repeatAction,
   tasks,
   catalog,
   preferences,
@@ -222,13 +225,14 @@ function PlanForm({
   const [error, setError] = useState<"saveError" | "stale" | "invalidTime">();
   const request = useRef<{ payload: string; id: string }>(null);
 
-  const selected = tasks.tasks.find((task) => task.id === taskId);
+  const selected =
+    source === "existing" ? tasks.tasks.find((task) => task.id === taskId) : undefined;
   const canUseSelectedTask = Boolean(selected && canPlaceTask(selected));
   const unavailableTargetTask = !plan && Boolean(target.taskId) && !canUseSelectedTask;
   const taskEstimate =
-    source === "existing" &&
-    tasks.teams.some((team) => team.id === selected?.team_id && team.estimate_unit === "minutes")
-      ? selected?.estimate
+    selected &&
+    tasks.teams.some((team) => team.id === selected.team_id && team.estimate_unit === "minutes")
+      ? selected.estimate
       : null;
   const durationValue =
     duration ??
@@ -258,12 +262,12 @@ function PlanForm({
           !preferences.work_weekdays.includes(planWeekday(date)) && "dayOffWarning",
         ].filter((warning): warning is string => Boolean(warning))
       : [];
+  const trimmedTitle = title.trim();
   const canSave =
-    moving ||
     Boolean(plan) ||
     (source === "existing"
       ? canUseSelectedTask
-      : Boolean(activeTeamIds.has(teamId) && title.trim()));
+      : Boolean(activeTeamIds.has(teamId) && trimmedTitle));
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -287,7 +291,7 @@ function PlanForm({
       priority_override: priority ? Number(priority) : null,
       location: location.trim() || null,
       notes: notes.trim() || null,
-      title: title.trim() || null,
+      title: trimmedTitle || null,
     };
     let action: TimePlanAction;
     if (plan) {
@@ -306,13 +310,13 @@ function PlanForm({
         source === "existing"
           ? { ...placement, kind: "task" as const, task_id: taskId }
           : source === "meeting"
-            ? { ...placement, kind: "meeting" as const, team_id: teamId, title: title.trim() }
+            ? { ...placement, kind: "meeting" as const, team_id: teamId, title: trimmedTitle }
             : {
                 ...placement,
                 kind: "task" as const,
                 team_id: teamId,
                 title: null,
-                new_task: { title: title.trim(), fields: { project_id: projectId || null } },
+                new_task: { title: trimmedTitle, fields: { project_id: projectId || null } },
               };
       const payload = JSON.stringify(newFields);
       if (request.current?.payload !== payload)
@@ -590,15 +594,15 @@ function PlanForm({
         </p>
       )}
       <div className="flex flex-wrap justify-end gap-2">
-        {onRepeat && !moving && (
+        {repeatAction && !moving && (
           <Button
             type="button"
             variant="outline"
             className="mr-auto"
             disabled={mutation.isPending}
-            onClick={onRepeat}
+            onClick={repeatAction.open}
           >
-            {repeatText(plan?.series_id ? "editFuture" : "repeat")}
+            {repeatText(repeatAction.label)}
           </Button>
         )}
         <Button type="button" variant="outline" onClick={onClose}>

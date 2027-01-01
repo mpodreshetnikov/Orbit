@@ -154,6 +154,7 @@ function backend(overrides: Record<string, Override> = {}) {
 function show(
   target: PlanEditorTarget = { date: day },
   options: Partial<React.ComponentProps<typeof WeekPlanEditor>> = {},
+  cache = new QueryClient(),
 ) {
   function Host() {
     const [open, setOpen] = useState(true);
@@ -172,7 +173,7 @@ function show(
   }
   const user = userEvent.setup();
   render(
-    <QueryClientProvider client={new QueryClient()}>
+    <QueryClientProvider client={cache}>
       <NextIntlClientProvider locale="en" timeZone="UTC" messages={messages}>
         <Host />
       </NextIntlClientProvider>
@@ -192,42 +193,40 @@ afterEach(() => vi.useRealTimers());
 
 it("finds eligible tasks by current ID and carries their minute estimates into a timed slot", async () => {
   const writes = backend();
-  const user = show({ date: day, memberId: "peer", startTime: "14:00" });
+  show({ date: day, memberId: "peer", startTime: "14:00" });
   const search = await screen.findByRole("searchbox", { name: "Find a task by title or ID" });
   const tasks = screen.getByRole("combobox", { name: "Choose a task" });
+  const mode = screen.getByRole("combobox", { name: "Time" });
   expect(save()).toBeDisabled();
-  await user.type(search, "budget");
+  fireEvent.change(search, { target: { value: "budget" } });
   expect(
     within(tasks)
       .getAllByRole("option")
       .map((option) => option.textContent),
   ).toEqual(["Choose a task", "HOME-42 · Finish budget"]);
-  await user.clear(search);
-  await user.type(search, "LEGACY-42");
+  fireEvent.change(search, { target: { value: "LEGACY-42" } });
   expect(within(tasks).getByRole("option", { name: "No matching tasks" })).toBeVisible();
   expect(
     within(tasks).queryByRole("option", { name: "HOME-42 · Finish budget" }),
   ).not.toBeInTheDocument();
-  await user.clear(search);
-  await user.type(search, " HOME-42 ");
-  await user.selectOptions(tasks, "budget");
+  fireEvent.change(search, { target: { value: " HOME-42 " } });
+  fireEvent.change(tasks, { target: { value: "budget" } });
   expect(screen.getByLabelText("Start time")).toHaveValue("14:00");
   expect(screen.getByRole("spinbutton", { name: "Duration in minutes" })).toHaveValue(75);
-  await user.clear(search);
-  await user.type(search, "long review");
+  fireEvent.change(search, { target: { value: "long review" } });
   expect(tasks).toHaveValue("budget");
-  await user.selectOptions(tasks, "long");
+  fireEvent.change(tasks, { target: { value: "long" } });
   expect(screen.getByRole("spinbutton", { name: "Duration in minutes" })).toHaveValue(30);
-  await user.clear(search);
-  await user.selectOptions(tasks, "day-long");
+  fireEvent.change(search, { target: { value: "" } });
+  fireEvent.change(tasks, { target: { value: "day-long" } });
   expect(screen.getByRole("spinbutton", { name: "Duration in minutes" })).toHaveValue(1440);
-  await user.selectOptions(tasks, "points");
-  await user.selectOptions(screen.getByRole("combobox", { name: "Time" }), "date_only");
+  fireEvent.change(tasks, { target: { value: "points" } });
+  fireEvent.change(mode, { target: { value: "date_only" } });
   expect(screen.getByRole("spinbutton", { name: "Estimate in minutes" })).toHaveValue(null);
-  await user.selectOptions(tasks, "budget");
+  fireEvent.change(tasks, { target: { value: "budget" } });
   expect(screen.getByRole("spinbutton", { name: "Estimate in minutes" })).toHaveValue(75);
-  await user.selectOptions(screen.getByRole("combobox", { name: "Time" }), "timed");
-  await user.click(save());
+  fireEvent.change(mode, { target: { value: "timed" } });
+  fireEvent.click(save());
   expect(await screen.findByRole("status")).toHaveTextContent(`Plan saved on ${day}`);
   expect(writes).toEqual([
     {
@@ -285,6 +284,43 @@ it("requires fresh confirmation when the chosen date changes after a warning", a
       estimate_minutes: 75,
     }),
   ]);
+});
+
+it("keeps an existing task selected at its due-date boundary without carrying its deadline into a meeting", async () => {
+  const writes = backend();
+  show({ date: task.due_date });
+  const picker = await screen.findByRole("combobox", { name: "Choose a task" });
+  const dueWarning = messages.time.planner.dueWarning;
+  fireEvent.change(picker, { target: { value: task.id } });
+  expect(screen.getAllByText("HOME-42 · Finish budget")).toEqual([
+    within(picker).getByRole("option", { name: "HOME-42 · Finish budget" }),
+  ]);
+  expect(screen.queryByText(dueWarning)).not.toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText("Date", { exact: true }), {
+    target: { value: "2028-03-20" },
+  });
+  expect(screen.getByText(dueWarning)).toBeVisible();
+  fireEvent.change(screen.getByRole("combobox", { name: "Add" }), { target: { value: "meeting" } });
+  expect(screen.queryByText(dueWarning)).not.toBeInTheDocument();
+  expect(screen.queryByText("HOME-42 · Finish budget")).not.toBeInTheDocument();
+  expect(screen.getByRole("spinbutton", { name: "Estimate in minutes" })).toHaveValue(null);
+  fireEvent.submit(save().closest("form")!);
+  expect(writes).toEqual([]);
+  expect(screen.queryByRole("button", { name: "Save anyway" })).not.toBeInTheDocument();
+  fireEvent.change(screen.getByRole("textbox", { name: "Title" }), {
+    target: { value: "  Team review  " },
+  });
+  fireEvent.click(save());
+  expect(await screen.findByRole("status")).toHaveTextContent("Plan saved on 2028-03-20");
+  expect(writes.map(({ body }) => body.p_fields)).toEqual([
+    expect.objectContaining({
+      kind: "meeting",
+      title: "Team review",
+      estimate_minutes: null,
+      plan_date: "2028-03-20",
+    }),
+  ]);
+  expect(writes[0].body.p_fields).not.toHaveProperty("task_id");
 });
 
 it.each([
@@ -552,6 +588,80 @@ it("blocks a local time in the spring-forward gap before offering date confirmat
   ]);
 });
 
+it("ignores a previously invalid start time when the slot is changed to date-only", async () => {
+  const writes = backend();
+  show({ date: "2028-03-12", taskId: task.id, startTime: "02:30" });
+  expect(await screen.findByLabelText("Start time")).toHaveValue("02:30");
+  fireEvent.click(save());
+  expect(screen.getByRole("alert")).toHaveTextContent(messages.time.planner.invalidTime);
+  fireEvent.change(screen.getByLabelText("Time", { exact: true }), {
+    target: { value: "date_only" },
+  });
+  expect(screen.queryByLabelText("Start time")).not.toBeInTheDocument();
+  fireEvent.click(save());
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  expect(writes).toEqual([]);
+  fireEvent.click(screen.getByRole("button", { name: "Save anyway" }));
+  expect(await screen.findByRole("status")).toHaveTextContent("Plan saved on 2028-03-12");
+  expect(writes.map(({ body }) => body.p_fields)).toEqual([
+    expect.objectContaining({ task_id: task.id, time_mode: "date_only", duration_minutes: null }),
+  ]);
+  expect(writes[0].body.p_fields).not.toHaveProperty("start_time");
+});
+
+it("still saves slot priority when a refreshed Google event locks a previously edited time", async () => {
+  const writes = backend();
+  const date = "2028-03-12";
+  const plan: TimePlan = {
+    ...native,
+    source: "calendar",
+    plan_date: date,
+    starts_at: `${date}T13:30:00Z`,
+    calendar: {
+      link_id: "linked",
+      calendar_id: "personal",
+      state: "synced",
+      visible_in_view: true,
+      can_write: true,
+    },
+  };
+  const cache = new QueryClient();
+  const close = vi.fn();
+  const editor = (current: TimePlan) => (
+    <QueryClientProvider client={cache}>
+      <NextIntlClientProvider locale="en" timeZone="UTC" messages={messages}>
+        <WeekPlanEditor data={data} target={{ date, plan: current }} onClose={close} />
+      </NextIntlClientProvider>
+    </QueryClientProvider>
+  );
+  const { rerender } = render(editor(plan));
+  const start = await screen.findByLabelText("Start time");
+  fireEvent.change(start, { target: { value: "02:30" } });
+  fireEvent.click(save());
+  expect(screen.getByRole("alert")).toHaveTextContent(messages.time.planner.invalidTime);
+  expect(writes).toEqual([]);
+  rerender(
+    editor({
+      ...plan,
+      is_read_only: true,
+      revision: 7,
+      calendar: { ...plan.calendar!, state: "read_only", can_write: false },
+    }),
+  );
+  expect(start).toBeDisabled();
+  fireEvent.change(screen.getByLabelText("Slot priority"), { target: { value: "3" } });
+  fireEvent.click(save());
+  await waitFor(() => expect(close).toHaveBeenCalledOnce());
+  expect(writes.map(({ body }) => body)).toEqual([
+    {
+      p_workspace_id: "w",
+      p_plan_id: native.id,
+      p_expected_revision: 7,
+      p_action: { type: "update", priority_override: 3 },
+    },
+  ]);
+});
+
 it("can move a timed slot using day shortcuts without changing its duration or title", async () => {
   const writes = backend();
   const user = show({ date: day, plan: native, intent: "move" });
@@ -779,9 +889,92 @@ it("holds an open form while preferences load and prevents a duplicate save in f
   await user.dblClick(save());
   await waitFor(() => expect(writes).toHaveLength(1));
   expect(save()).toBeDisabled();
+  await act(async () => fireEvent.submit(save().closest("form")!));
+  expect(writes).toHaveLength(1);
   expect(screen.getByRole("dialog", { name: "Add slot" })).toBeVisible();
   await act(async () => mutation.resolve(Response.json({ id: "saved" })));
   expect(await screen.findByRole("status")).toHaveTextContent(`Plan saved on ${day}`);
+});
+
+it.each([
+  { query: "tasks", endpoint: "time_tasks", payload: [task] },
+  { query: "catalog", endpoint: "time_projects", payload: [] },
+  { query: "preferences", endpoint: "time_planner_preferences", payload: null },
+  { query: "occurrence", endpoint: "time_materialize_plan_task", payload: null },
+] as const)(
+  "shows loading while $query is the last required editor query",
+  async ({ query, endpoint, payload }) => {
+    const plan = {
+      ...native,
+      kind: "task",
+      task_id: null,
+      series_id: "series",
+      occurrence_date: day,
+    } satisfies TimePlan;
+    const pending = Promise.withResolvers<Response>();
+    const hold = vi.fn<Override>(() => pending.promise);
+    const writes = backend({ [endpoint]: hold });
+    const cache = new QueryClient();
+    show(query === "occurrence" ? { date: day, plan } : { date: day, taskId: task.id }, {}, cache);
+    const queryKeys = {
+      tasks: ["time-tasks", "user", "w", "list"],
+      catalog: ["time-catalog", "user", "w"],
+      preferences: ["time-plans", "user", "w", "preferences", me.id],
+    };
+    await waitFor(() => {
+      expect(hold).toHaveBeenCalledOnce();
+      for (const [kind, key] of Object.entries(queryKeys)) {
+        if (kind !== query) expect(cache.getQueryState(key)?.status).toBe("success");
+      }
+    });
+    expect(screen.getByRole("status")).toHaveTextContent(messages.common.loading);
+    expect(
+      screen.queryByRole("button", { name: messages.time.planner.save }),
+    ).not.toBeInTheDocument();
+    expect(writes).toEqual([]);
+    pending.resolve(
+      Response.json(query === "occurrence" ? { ...plan, task_id: task.id, revision: 7 } : payload),
+    );
+    expect(await screen.findByText("HOME-42 · Finish budget")).toBeVisible();
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+    expect(save()).toBeEnabled();
+  },
+);
+
+it("hides cached inputs on a failed refresh and retries ordinary editor queries without materializing a task", async () => {
+  let shouldFail = false;
+  const readTasks = vi.fn<Override>(() => Response.json([task]));
+  const readProjects = vi.fn<Override>(() => Response.json([]));
+  const readPreferences = vi.fn<Override>(() =>
+    shouldFail ? fail("503", 503) : Response.json(null),
+  );
+  const materialize = vi.fn<Override>(() => fail("42501", 403));
+  const writes = backend({
+    time_tasks: readTasks,
+    time_projects: readProjects,
+    time_planner_preferences: readPreferences,
+    time_materialize_plan_task: materialize,
+  });
+  const cache = new QueryClient();
+  const prefsKey = ["time-plans", "user", "w", "preferences", me.id];
+  show({ date: day, taskId: task.id }, {}, cache);
+  expect(await screen.findByText("HOME-42 · Finish budget")).toBeVisible();
+  shouldFail = true;
+  await act(() => cache.invalidateQueries({ queryKey: prefsKey }));
+  expect(cache.getQueryData(prefsKey)).toEqual(
+    expect.objectContaining({ default_slot_minutes: 30 }),
+  );
+  expect(await screen.findByRole("alert")).toHaveTextContent(messages.time.planner.loadError);
+  expect(screen.queryByLabelText("Date", { exact: true })).not.toBeInTheDocument();
+  shouldFail = false;
+  fireEvent.click(screen.getByRole("button", { name: messages.common.retry }));
+  expect(await screen.findByText("HOME-42 · Finish budget")).toBeVisible();
+  expect(save()).toBeEnabled();
+  expect(readTasks).toHaveBeenCalledTimes(2);
+  expect(readProjects).toHaveBeenCalledTimes(2);
+  expect(readPreferences).toHaveBeenCalledTimes(3);
+  expect(materialize).not.toHaveBeenCalled();
+  expect(writes).toEqual([]);
 });
 
 it.each([
@@ -923,6 +1116,37 @@ it("keeps a linked calendar on a peer slot out of the editor controls", async ()
   ).not.toBeInTheDocument();
   expect(accounts).not.toHaveBeenCalled();
 });
+
+it.each([false, undefined])(
+  "keeps the existing Google link visible while provider actions are disabled (%s)",
+  async (calendarEnabled) => {
+    const roster = googleCalendars();
+    const accounts = vi.fn<Override>(roster.time_calendar_list_accounts);
+    backend({ ...roster, time_calendar_list_accounts: accounts });
+    show(
+      {
+        date: day,
+        plan: {
+          ...native,
+          calendar: {
+            link_id: "linked",
+            calendar_id: "personal",
+            state: "conflict",
+            visible_in_view: true,
+            can_write: true,
+          },
+        },
+      },
+      { calendarEnabled, onCalendarReview: vi.fn() },
+    );
+    const calendar = within(
+      await screen.findByRole("group", { name: messages.time.googleCalendar.title }),
+    );
+    expect(calendar.getByText("Google Calendar · Changes need review")).toBeVisible();
+    expect(calendar.queryByRole("button")).not.toBeInTheDocument();
+    expect(accounts).not.toHaveBeenCalled();
+  },
+);
 
 it("exports timed Orbit slots only to calendars with a writable connection", async () => {
   const exported = vi
