@@ -61,7 +61,7 @@ export function projectTree(
   const children = directionsByParent(
     directions.filter((direction) => direction.projectId === projectId),
   );
-  const aliases = query ? aliasesByTask(data.identifiers) : undefined;
+  const aliases = aliasesByTask(data.identifiers);
   const assigned = new Map<string | null, TimeTask[]>();
   const closed: Branch[] = [];
 
@@ -78,7 +78,7 @@ export function projectTree(
     return tasks.filter(
       (task) =>
         task.title.toLowerCase().includes(query) ||
-        aliases?.get(task.id)?.some(({ identifier }) => identifier.toLowerCase().includes(query)),
+        aliases.get(task.id)?.some(({ identifier }) => identifier.toLowerCase().includes(query)),
     );
   }
 

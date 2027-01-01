@@ -151,13 +151,24 @@ describe("Project directions", () => {
     },
   );
 
-  it("keeps the query within the project and matches the No direction label", () => {
+  it("keeps the query within the project", () => {
     expect(tree("OLD-43", true)).toEqual({
       open: [],
       closed: [],
       unassigned: [],
       showUnassigned: false,
     });
-    expect(tree("no direction").unassigned.map(({ id }) => id)).toEqual(["Prepare estimate"]);
+  });
+
+  it.each(["no direction", "estimate"])("shows unassigned tasks matching %s", (query) => {
+    const { unassigned, showUnassigned } = tree(query);
+    expect(unassigned.map(({ id }) => id)).toEqual(["Prepare estimate"]);
+    expect(showUnassigned).toBe(true);
+  });
+
+  it("shows an empty group when the No direction label matches", () => {
+    expect(
+      projectTree([], { ...data, tasks: [] }, "studio", "no direction", false, "No direction"),
+    ).toMatchObject({ unassigned: [], showUnassigned: true });
   });
 });

@@ -35,7 +35,13 @@ export type TimeTaskAction =
       fields?: Omit<TaskFields, "title">;
       requireLinkedProjectTeam?: boolean;
     }
-  | { type: "update"; id: string; revision: number; patch: TaskFields };
+  | {
+      type: "update";
+      id: string;
+      revision: number;
+      patch: TaskFields;
+      requireLinkedProjectTeam?: never;
+    };
 
 export class TimeTaskError extends Error {
   constructor(public readonly code?: string) {
@@ -261,7 +267,7 @@ export function useTimeTaskMutation(workspaceId: string) {
         );
       } else if (error instanceof TimeTaskError && ["PT409", "42501"].includes(error.code ?? "")) {
         const features = [tasksKey];
-        if (error.code === "PT409" && action.type === "create" && action.requireLinkedProjectTeam) {
+        if (error.code === "PT409" && action.requireLinkedProjectTeam) {
           features.push(catalogKey);
         }
         await cache.invalidateQueries(timeWorkspaceQueries(userId, workspaceId, ...features));
