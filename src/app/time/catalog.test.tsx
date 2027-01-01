@@ -57,12 +57,23 @@ vi.mock("./project-task-dialog", () => ({
     directionId,
     taskId,
     onClose,
+    onCreated,
   }: React.ComponentProps<typeof import("./project-task-dialog").ProjectTaskDialog>) => (
     <div role="dialog" aria-label={taskId ? "Task details" : "Create task"}>
       <p>
         {projectId} / {directionId ?? "None"}
       </p>
       <button onClick={onClose}>Cancel</button>
+      {onCreated && !taskId && (
+        <button
+          onClick={() => {
+            onCreated(taskFixture.id, child.id);
+            onClose();
+          }}
+        >
+          Create in Repairs
+        </button>
+      )}
     </div>
   ),
 }));
@@ -993,6 +1004,37 @@ describe("Time catalog screen", () => {
     fireEvent.click(screen.getByRole("button", { name: "New task" }));
     expect(screen.getByRole("dialog", { name: "Create task" })).toHaveTextContent("p1 / None");
     expect(onShowTasks).toHaveBeenCalledExactlyOnceWith("p1", false);
+  });
+
+  it("opens the catalog card's nested direction and focuses the newly created task", async () => {
+    const saved = { ...root, id: "spare", name: "Spare" };
+    const storageKey = "time:projects:w1:m1:p1:branches";
+    localStorage.setItem(storageKey, JSON.stringify([saved.id]));
+    show({ expandDirections: false, catalog: { directions: [root, child, saved] } });
+
+    openActions("Atlas");
+    fireEvent.click(screen.getByRole("menuitem", { name: "New task" }));
+    const dialog = within(screen.getByRole("dialog", { name: "Create task" }));
+    expect(dialog.getByText("p1 / None")).toBeVisible();
+    hooks.useTimeTasks.mockReturnValue({ data: taskData, isError: false });
+    fireEvent.click(dialog.getByRole("button", { name: "Create in Repairs" }));
+
+    expect(screen.getByRole("button", { name: "Toggle Home" })).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    );
+    expect(screen.getByRole("button", { name: "Toggle Repairs" })).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    );
+    expect(screen.getByRole("button", { name: "Toggle Spare" })).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    );
+    expect(JSON.parse(localStorage.getItem(storageKey)!)).toEqual([saved.id, child.id, root.id]);
+    const created = screen.getByRole("button", { name: taskFixture.title });
+    await waitFor(() => expect(created).toHaveFocus());
+    expect(created).toBeVisible();
   });
 
   it("creates tasks through open directions and removes that action for descendants of closed directions", () => {
