@@ -607,6 +607,7 @@ describe("project task rows", () => {
 
   it.each([
     [new TimeTaskError("PT409"), null, labels.stale],
+    [null, new TimeTaskError("42501"), labels.saveError],
     [null, new Error("network"), labels.saveError],
     [Object.assign(new Error("transport error"), { code: "PT409" }), null, labels.saveError],
   ] as const)(

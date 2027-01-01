@@ -302,9 +302,11 @@ export function ProjectTaskRow({
             onEdit();
           }
         }}
-        className="flex min-w-0 flex-wrap items-baseline gap-x-2 rounded px-1 py-2 text-left hover:bg-muted/70 focus-visible:outline-2 focus-visible:outline-ring"
+        className="flex min-w-0 flex-wrap items-baseline gap-x-2 rounded px-1 py-1 sm:py-2 text-left hover:bg-muted/70 focus-visible:outline-2 focus-visible:outline-ring"
       >
-        <span className="break-all font-mono text-xs text-muted-foreground">{identifier}</span>
+        <span className="order-last break-all font-mono text-xs text-muted-foreground sm:order-none">
+          {identifier}
+        </span>
         <span className={cn("min-w-0 break-words text-sm font-medium", closed && "line-through")}>
           {task.title}
         </span>
@@ -315,7 +317,7 @@ export function ProjectTaskRow({
           </span>
         )}
       </button>
-      <div className="col-span-2 col-start-2 row-start-2 flex min-w-0 items-center gap-2 sm:contents">
+      <div className="col-span-full col-start-1 row-start-2 flex min-w-0 items-center gap-2 sm:contents">
         <div className="min-w-0 text-xs text-muted-foreground sm:col-start-3 sm:row-start-1 sm:text-right">
           <TaskRowSchedule task={task} compact />
           {task.due_date && (
@@ -340,7 +342,7 @@ export function ProjectTaskRow({
             type="button"
             size="icon"
             variant="ghost"
-            className="size-9"
+            className="hidden sm:inline-flex sm:size-9"
             disabled={row.busy}
             aria-label={`${t("edit")} ${task.title}`}
             title={t("edit")}
