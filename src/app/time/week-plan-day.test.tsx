@@ -163,6 +163,8 @@ it.each([
 
 it("records a past slot with its original duration and starts tracking only for its owner", () => {
   const { open } = showMenu();
+  const recordButtonName = "Record Budget task on 2028-03-01 for 45 minutes";
+  expect(screen.queryByRole("button", { name: recordButtonName })).not.toBeInTheDocument();
   open();
   fireEvent.click(screen.getByRole("menuitem", { name: tracking.start }));
   expect(hooks.start).toHaveBeenCalledWith({
@@ -172,9 +174,7 @@ it("records a past slot with its original duration and starts tracking only for 
   });
   open();
   fireEvent.click(screen.getByRole("menuitem", { name: tracking.recordAsTime }));
-  const record = screen.getByRole("button", {
-    name: "Record Budget task on 2028-03-01 for 45 minutes",
-  });
+  const record = screen.getByRole("button", { name: recordButtonName });
   expect(record).toBeVisible();
   fireEvent.click(record);
   expect(hooks.record).toHaveBeenCalledExactlyOnceWith({
@@ -502,6 +502,23 @@ it("keeps day-list details readable and routes only accessible rows to the edito
   expect(calendarDetails.queryByRole("button")).not.toBeInTheDocument();
 });
 
+it("keeps day-list text readable when a drag bubbles without an enabled slot mover", () => {
+  hooks.tracking.mockReturnValue(undefined);
+  const slot = { plan, title: "Budget task", editable: true };
+  render(frame(<PlanDayList slots={[slot]} />));
+  const title = screen.getByText("Budget task");
+  expect(screen.getByRole("listitem")).toHaveAttribute("draggable", "false");
+  const errors = vi.fn();
+  window.addEventListener("error", errors);
+  try {
+    fireEvent.dragStart(title);
+    expect(errors).not.toHaveBeenCalled();
+    expect(title).toBeVisible();
+  } finally {
+    window.removeEventListener("error", errors);
+  }
+});
+
 it("hides agenda calendar icons while retaining meeting and completion marks", () => {
   hooks.tracking.mockReturnValue(undefined);
   const untimed = { starts_at: null, duration_minutes: null, time_mode: "date_only" } as const;
@@ -539,6 +556,8 @@ it("hides agenda calendar icons while retaining meeting and completion marks", (
   expect(
     row("Unscheduled calendar task").querySelector("svg.lucide-calendar-days"),
   ).toHaveAttribute("aria-hidden", "true");
+  expect(row("Unscheduled calendar task").querySelector("svg.lucide-calendar-clock")).toBeNull();
+  expect(within(row("Unscheduled calendar task")).getByText("No time")).toBeVisible();
   rerender(frame(<PlanDayList slots={slots} hideCalendarIcons />));
   expect(row("Timed task").querySelector("svg")).toBeNull();
   expect(row("Unscheduled calendar task").querySelector("svg")).toBeNull();

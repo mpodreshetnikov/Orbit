@@ -320,6 +320,7 @@ export function PlanDayList({
   hideCalendarIcons?: boolean;
 }) {
   const t = useTranslations("time.planner");
+  const { onOpen } = controls;
   if (!slots.length)
     return empty === null ? null : (
       <p className="px-4 py-8 text-center text-sm text-muted-foreground">
@@ -361,13 +362,13 @@ export function PlanDayList({
             )}
             <div className="min-w-0 flex-1 self-center">
               <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
-                {(slot.editable || plan.calendar) && controls.onOpen ? (
+                {(slot.editable || plan.calendar) && onOpen ? (
                   <button
                     className={cn(
                       "max-w-full break-words text-left font-semibold hover:underline",
                       plan.canceled_at && "line-through",
                     )}
-                    onClick={() => controls.onOpen?.({ date: plan.plan_date, plan })}
+                    onClick={() => onOpen({ date: plan.plan_date, plan })}
                   >
                     {label}
                   </button>
