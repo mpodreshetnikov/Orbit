@@ -1611,7 +1611,7 @@ it("uses the stored weekend preference in month view and discards a canceled edi
   const month = within(await screen.findByRole("region", { name: "Month calendar" }));
   expect(month.getByRole("button", { name: "Friday, March 17, 2028" })).toBeVisible();
   expect(month.queryByRole("button", { name: "Saturday, March 18, 2028" })).not.toBeInTheDocument();
-  await user.click(button("Planner actions"));
+  fireEvent.keyDown(button("Planner actions"), { key: "Enter" });
   const menu = within(screen.getByRole("menu"));
   expect(menu.getAllByRole("menuitem").map((item) => item.textContent)).toEqual([
     "Recurrences",
@@ -1619,16 +1619,17 @@ it("uses the stored weekend preference in month view and discards a canceled edi
     "Google Calendar",
     "Planner trash",
   ]);
-  await user.click(menu.getByRole("menuitem", { name: "Planner settings" }));
+  fireEvent.click(menu.getByRole("menuitem", { name: "Planner settings" }));
   const settings = within(screen.getByRole("dialog", { name: "Planner settings" }));
+  expect(settings.queryByRole("alert")).not.toBeInTheDocument();
   const weekends = settings.getByRole("checkbox", { name: messages.time.planner.hideWeekends });
   expect(weekends).toBeChecked();
   const goal = settings.getByRole("spinbutton", { name: messages.time.planner.dayGoalMinutes });
   expect(goal).toHaveAttribute("min", "60");
   expect(goal).toHaveAttribute("max", "960");
   fireEvent.change(goal, { target: { value: "500" } });
-  await user.click(weekends);
-  await user.click(settings.getByRole("button", { name: messages.common.cancel }));
+  fireEvent.click(weekends);
+  fireEvent.click(settings.getByRole("button", { name: messages.common.cancel }));
   expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   expect(localStorage.getItem(key)).toBe("1");
   expect(request("time_save_planner_preferences")).toEqual([]);
@@ -2427,7 +2428,9 @@ describe("Planner source boundaries", () => {
     await waitFor(() => expect(requests("time_calendar_range")).toHaveLength(2));
     expect(title).toHaveValue("Unsaved review");
     expect(title).toBeEnabled();
-    request.resolve(Response.json([{ ...entry, is_read_only: true }]));
+    request.resolve(
+      Response.json([plan("standup", "Daily standup"), { ...entry, is_read_only: true }]),
+    );
     await act(() => reload);
     await waitFor(() => expect(title).toBeDisabled());
     expect(title).toHaveValue("Unsaved review");
