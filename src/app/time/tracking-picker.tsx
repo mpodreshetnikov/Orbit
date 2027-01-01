@@ -68,16 +68,15 @@ export function TrackingPicker({
   const [created, setCreated] = useState<string>();
   const [requestId, setRequestId] = useState<string>();
   const joined = new Map(teams.map((team) => [team.id, team.key]));
-  const tasks = (taskQuery.data?.tasks ?? []).filter(
-    (task) => joined.has(task.team_id) && !task.archived_at,
-  );
+  const tasks =
+    taskQuery.data?.tasks.filter((task) => joined.has(task.team_id) && !task.archived_at) ?? [];
   const tasksById = new Map(tasks.map((task) => [task.id, task]));
-  const availablePlans = (plans.data ?? []).filter((plan) => joined.has(plan.team_id));
+  const availablePlans = plans.data?.filter((plan) => joined.has(plan.team_id)) ?? [];
   const query = search.trim().toLocaleLowerCase();
   const closed = (task?: TimeTask) => Boolean(task?.completed_at || task?.canceled_at);
   const taskLabel = (task: TimeTask) =>
     `${taskIdentifier(task, joined.get(task.team_id))} · ${task.title}`;
-  const selectedTask = tasksById.get(selected.replace(/^task:/, ""));
+  const selectedTask = selected.startsWith("task:") ? tasksById.get(selected.slice(5)) : undefined;
   const selectedPlanId = selected.startsWith("plan:") ? selected.slice(5) : undefined;
   const selectedPlan = availablePlans.find((plan) => plan.id === selectedPlanId);
   const linkedPlans = selectedTask
@@ -85,13 +84,11 @@ export function TrackingPicker({
     : [];
   const selectedTargetTaskId =
     selectedPlan?.task_id ??
-    (selectedPlanId && selectedPlanId === target?.planId ? target?.taskId : undefined);
+    (selectedPlanId && selectedPlanId === target?.planId ? target.taskId : undefined);
   const selectedIsClosed = closed(selectedTask ?? tasksById.get(selectedTargetTaskId ?? ""));
   const requestBusy = pending || createTask.isPending;
   const chosenProjectIds = new Set(
-    (catalog.data?.teams ?? [])
-      .filter((team) => team.team_id === newTeamId)
-      .map((team) => team.project_id),
+    catalog.data?.teams.filter((team) => team.team_id === newTeamId).map((team) => team.project_id),
   );
   const planned = availablePlans.filter((plan) => {
     const task = tasksById.get(plan.task_id ?? "");

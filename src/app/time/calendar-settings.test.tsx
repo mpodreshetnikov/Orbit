@@ -577,3 +577,27 @@ it("explains how to retry a changed Google event and recover from other sync err
   expect(screen.getByText(/Событие изменилось.*подтвердите изменение ещё раз/)).toBeVisible();
   expect(screen.getByText(/Проверьте подключение.*Оставить только в Orbit/)).toBeVisible();
 });
+
+it("retries roster failure without issuing a calendar mutation", () => {
+  const refetch = vi.fn();
+  io.settings.mockReturnValue({ isError: true, refetch });
+  show();
+  expect(screen.getByRole("alert")).toHaveTextContent(labels.loadError);
+  fireEvent.click(screen.getByRole("button", { name: messages.common.retry }));
+  expect(refetch).toHaveBeenCalledOnce();
+  expect(io.mutate).not.toHaveBeenCalled();
+});
+
+it("resumes reading a disabled calendar without changing its other settings", () => {
+  io.settings.mockReturnValue({
+    data: { accounts: [account], calendars: [{ ...calendar, read_enabled: false }], attention: [] },
+  });
+  show();
+  fireEvent.click(screen.getByText("Personal calendar", { selector: "summary > span" }));
+  const read = screen.getByRole("checkbox", { name: labels.readEvents });
+  expect(read).not.toBeChecked();
+  fireEvent.click(read);
+  expect(io.mutate.mock.calls.map(([request]) => request)).toEqual([
+    { type: "calendar", id: calendar.id, patch: { read_enabled: true } },
+  ]);
+});

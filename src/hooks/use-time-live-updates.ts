@@ -74,9 +74,10 @@ export function useTimeLiveUpdates(workspaceId: string, memberId?: string) {
 
     // Supabase reuses topics until the previous leave completes. Strict Mode
     // can mount a new subscription before the previous channel has left.
+    // Stryker disable next-line UpdateOperator: counting up or down produces equally distinct channel names.
+    const channelId = ++nextChannelId;
     const channel = db
-      // Stryker disable next-line UpdateOperator: counting up or down produces equally distinct channel names.
-      .channel(`time-live-${++nextChannelId}`)
+      .channel(`time-live-${channelId}`)
       .on("postgres_changes", { ...change, event: "INSERT" }, refreshFeature)
       .on("postgres_changes", { ...change, event: "UPDATE" }, refreshFeature)
       .subscribe((status) => {

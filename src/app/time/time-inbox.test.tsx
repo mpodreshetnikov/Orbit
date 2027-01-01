@@ -160,18 +160,27 @@ it("deduplicates pages and scopes bulk actions to shown rows outside snooze", as
     },
   }));
   const { user, navigate } = show();
-  expect(screen.getByRole("button", { name: "Important" })).toHaveAttribute("aria-pressed", "true");
-  expect(screen.getByRole("button", { name: "All" })).toHaveAttribute("aria-pressed", "false");
+  const important = screen.getByRole("button", { name: "Important" });
+  const all = screen.getByRole("button", { name: "All" });
+  expect(important).toHaveAttribute("aria-pressed", "true");
+  expect(important).toHaveClass("bg-secondary");
+  expect(all).toHaveAttribute("aria-pressed", "false");
+  expect(all).not.toHaveClass("bg-secondary");
   expect(screen.queryByRole("heading", { name: "Earlier" })).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Delete shown read" })).not.toBeInTheDocument();
-  await user.click(screen.getByRole("button", { name: "All" }));
-  expect(screen.getByRole("button", { name: "All" })).toHaveAttribute("aria-pressed", "true");
+  await user.click(all);
+  expect(all).toHaveAttribute("aria-pressed", "true");
+  expect(all).toHaveClass("bg-secondary");
+  expect(important).not.toHaveClass("bg-secondary");
   await user.click(screen.getByRole("checkbox", { name: "Show snoozed" }));
   expect(screen.getAllByRole("link", { name: "Water the garden" })).toHaveLength(1);
-  expect(screen.getByText("Planned: 3 · Overdue: 1")).toBeVisible();
-  expect(screen.getByText("Time notifications are working in Orbit.")).toBeVisible();
-  expect(screen.getByText(/Snoozed until Feb 29.*10:54 AM/)).toBeVisible();
-  expect(screen.getByRole("heading", { name: "Earlier" })).toBeVisible();
+  const now = within(screen.getByRole("heading", { name: "Now" }).closest("section")!);
+  const earlier = within(screen.getByRole("heading", { name: "Earlier" }).closest("section")!);
+  expect(now.getByRole("link", { name: "Water the garden" })).toBeVisible();
+  expect(now.getAllByRole("listitem")).toHaveLength(1);
+  expect(earlier.getByText("Planned: 3 · Overdue: 1")).toBeVisible();
+  expect(earlier.getByText("Time notifications are working in Orbit.")).toBeVisible();
+  expect(earlier.getByText(/Snoozed until Feb 29.*10:54 AM/)).toBeVisible();
   await user.click(screen.getByRole("button", { name: "Mark shown as read" }));
   expect(hooks.mutate).toHaveBeenLastCalledWith({ type: "read", ids: ["notice", "test"] });
   await user.click(screen.getByRole("button", { name: "Delete shown read" }));
@@ -231,7 +240,7 @@ it("keeps app badges unchanged until preferences load, then sets or clears them 
 it("keeps draft review separate from notifications and allows direct links without a decision", () => {
   const draftId = "selected-draft";
   show(true, {
-    data: { ...data, members: [{ ...data.me, id: "agent-1", kind: "agent" }] },
+    data: { ...data, members: [data.me, { ...data.me, id: "agent-1", kind: "agent" }] },
     initialDrafts: true,
     initialDraftId: draftId,
   });
@@ -258,7 +267,7 @@ it("keeps completed transient notices in Earlier and restores the important filt
       ],
     },
   });
-  show();
+  show(true, { data: { ...data, members: [data.me] } });
   expect(screen.queryByRole("heading", { name: "Now" })).toBeNull();
   expect(screen.getByRole("heading", { name: "Earlier" })).toBeVisible();
   expect(screen.queryByRole("button", { name: "Mark shown as read" })).toBeNull();
@@ -442,34 +451,43 @@ it("displays only usable reminder fields and preserves the workspace time zone",
   const malformed = {
     ...reminder,
     id: "malformed",
-    payload: { title: 23, project: 42, starts_at: 1709200800000 },
+    payload: { title: 23, project: 42, starts_at: 2028 },
   };
   const projectOnly = {
     ...reminder,
     id: "project-only",
     payload: { title: "Plant roses", project: "Backyard", starts_at: "someday" },
   };
-  const timer = { ...reminder, id: "timer", type: "timer.midnight", payload: { title: false } };
+  const timer = { ...reminder, id: "timer", type: "timer.midnight", payload: { title: 42 } };
   const test = {
     ...reminder,
     id: "test",
     type: "system.test_notification",
     payload: { title: "Internal test" },
   };
-  hooks.list.mockReturnValue({ data: { pages: [[valid, malformed, projectOnly, timer, test]] } });
+  const generic = { ...reminder, id: "generic", type: "system.unrecognized", payload: {} };
+  hooks.list.mockReturnValue({
+    data: { pages: [[valid, malformed, projectOnly, timer, test, generic]] },
+  });
   show();
   const rows = screen.getAllByRole("listitem");
-  expect(within(rows[0]).getByText("Orchard · Feb 29, 11:00 AM", { exact: true })).toBeVisible();
+  expect(
+    within(rows[0]).getByText("Orchard · Feb 29, 11:00 AM", { exact: true, selector: "p" }),
+  ).toBeVisible();
   expect(within(rows[1]).getByText("Plan reminder", { exact: true })).toBeVisible();
-  expect(rows[1]).not.toHaveTextContent(/23|42|Invalid Date/);
+  expect(rows[1]).not.toHaveTextContent(/23|42|Invalid Date|Jan 1/);
   expect(within(rows[2]).getByText("Backyard", { exact: true })).toBeVisible();
   expect(
     within(rows[3]).getByRole("link", { name: messages.time.inbox.midnightTimer }),
   ).toBeVisible();
-  expect(rows[3]).not.toHaveTextContent("false");
+  expect(rows[3]).not.toHaveTextContent("42");
   expect(within(rows[4]).getByText(messages.time.inbox.testTitle, { exact: true })).toBeVisible();
   expect(within(rows[4]).getByText(messages.time.inbox.testHint, { exact: true })).toBeVisible();
   expect(rows[4]).not.toHaveTextContent("Internal test");
+  expect(within(rows[5]).getByText(messages.time.inbox.notice, { exact: true })).toBeVisible();
+  expect(
+    within(rows[5]).queryByText(messages.time.inbox.testHint, { exact: true }),
+  ).not.toBeInTheDocument();
 });
 
 it("leaves modified reminder links to the browser and handles plain clicks in the inbox", () => {

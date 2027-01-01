@@ -307,6 +307,18 @@ describe("Timer work choices", () => {
   });
 });
 
+it("offers unassigned time without a spurious load failure while choices are pending", () => {
+  mock.tasks.mockReturnValue({ isPending: true });
+  mock.plans.mockReturnValue({ isPending: true });
+  mock.catalog.mockReturnValue({ isPending: true });
+  show();
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.getAllByRole("radio")).toHaveLength(2);
+  expect(radio("Without a task")).toBeChecked();
+  expect(radio("Create a task")).not.toBeChecked();
+  expect(screen.getByRole("button", { name: "Start timer" })).toBeEnabled();
+});
+
 it("keeps a missing task disabled and hides empty groups when no teams are available", () => {
   mock.tasks.mockReturnValue({ isError: true });
   mock.plans.mockReturnValue({});

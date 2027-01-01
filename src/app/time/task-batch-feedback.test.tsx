@@ -190,7 +190,7 @@ describe("task batch actions", () => {
     expect(screen.queryByRole("list")).not.toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: labels("undo") }));
-    expect(await screen.findByRole("alert")).toHaveTextContent(labels("errors.undoStale"));
+    expect((await screen.findByRole("alert")).textContent).toBe(labels("errors.undoStale"));
     expect(screen.getByRole("button", { name: labels("undo") })).toBeEnabled();
 
     await user.click(screen.getByRole("button", { name: labels("undo") }));
@@ -211,7 +211,7 @@ describe("task batch actions", () => {
     const undo = screen.getByRole("button", { name: labels("undo") });
     await act(async () => fireEvent.click(undo));
 
-    expect(screen.getByRole("alert")).toHaveTextContent(labels("errors.undoFailed"));
+    expect(screen.getByRole("alert").textContent).toBe(labels("errors.undoFailed"));
     expect(screen.getByRole("status")).toHaveTextContent(
       labels("report", { applied: 2, skipped: 0, failed: 0 }),
     );
