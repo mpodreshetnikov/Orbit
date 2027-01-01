@@ -5747,3 +5747,150 @@ describe("Task dialog save contracts", () => {
     }
   });
 });
+
+describe("Task drag targets", () => {
+  it("keeps the source unmarked when the pointer returns to its own lower edge", async () => {
+    const apply = vi.fn();
+    const { mutateAsync } = show({ mutateAsync: apply, isPending: false } as never);
+    const row = screen.getByText(task.title, { exact: true }).closest("li")!;
+
+    await pointerDrop(task.title, task.title, 36, () => {
+      expect(screen.getAllByText(task.title, { exact: true })).toHaveLength(2);
+      expect(row.style.boxShadow).toBe("");
+      expect(row).not.toHaveClass("ring-primary");
+    });
+
+    expect(apply).not.toHaveBeenCalled();
+    expect(mutateAsync).not.toHaveBeenCalled();
+  });
+
+  it("reparents a subtask onto the center of another top-level task", async () => {
+    const target = { ...task, id: "other-family", number: 2, title: "Other family" };
+    const source = {
+      ...task,
+      id: "subtask",
+      number: 3,
+      title: "Gather seeds",
+      parent_task_id: task.id,
+      revision: 6,
+    };
+    const apply = vi.fn();
+    const { mutateAsync } = show(
+      { mutateAsync: apply, isPending: false } as never,
+      [task, target, source],
+      {
+        features: {
+          query: featureQuery({ labels: [], assignments: [], relations: [] }),
+          mutation: featureMutation(),
+        },
+      },
+    );
+    const targetRow = screen.getByText(target.title, { exact: true }).closest("li")!;
+
+    await pointerDrop(source.title, target.title, 20, () => {
+      expect(targetRow).toHaveClass("ring-primary");
+      expect(targetRow.style.boxShadow).toBe("");
+    });
+
+    expect(mutateAsync).toHaveBeenCalledExactlyOnceWith({
+      type: "update",
+      id: source.id,
+      revision: source.revision,
+      patch: { parent_task_id: target.id },
+    });
+    expect(apply).not.toHaveBeenCalled();
+  });
+
+  it("confirms a move between projects even when neither task has a direction", async () => {
+    const source = { ...task, direction_id: null };
+    const target = {
+      ...source,
+      id: "berries-task",
+      number: 2,
+      title: "Check berries",
+      project_id: "berries",
+    };
+    const apply = vi.fn().mockResolvedValue({
+      group_id: "move-project",
+      results: [{ index: 0, status: "applied" }],
+    });
+    const { refresh, mutateAsync } = show({ mutateAsync: apply, isPending: false } as never, [
+      source,
+      target,
+    ]);
+    const catalog = hooks.useTimeCatalog();
+    hooks.useTimeCatalog.mockReturnValue({
+      ...catalog,
+      data: {
+        ...catalog.data,
+        projects: [
+          ...catalog.data.projects,
+          { ...catalog.data.projects[0], id: target.project_id, number: 2, name: "Berries" },
+        ],
+        teams: [...catalog.data.teams, { project_id: target.project_id, team_id: task.team_id }],
+      },
+    });
+    refresh();
+
+    await pointerDrop(source.title, target.title, 36);
+    const confirmation = within(screen.getByRole("dialog", { name: "Move to Berries" }));
+    expect(confirmation.getByText(source.title)).toBeVisible();
+    expect(apply).not.toHaveBeenCalled();
+    expect(mutateAsync).not.toHaveBeenCalled();
+
+    await act(async () => fireEvent.click(confirmation.getByRole("button", { name: "Apply" })));
+    expect(apply).toHaveBeenCalledExactlyOnceWith({
+      items: [{ task_id: source.id, revision: source.revision }],
+      action: { type: "move", project_id: target.project_id, direction_id: null },
+    });
+  });
+});
+
+describe("Task dialog offline feature edits", () => {
+  it("reports an offline label save as unsuccessful and passes no labels for an unassigned task", async () => {
+    const labels = await import("./task-labels");
+    const assignment = vi.spyOn(labels, "TaskLabels");
+    const manager = vi.spyOn(labels, "TaskLabelManager");
+    const network = vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+    try {
+      const mutation = featureMutation();
+      show(undefined, [task], {
+        features: { query: featureQuery({ assignments: [], labels: [], relations: [] }), mutation },
+      });
+      fireEvent.click(screen.getByText(task.title, { exact: true }));
+      expect(assignment.mock.calls.at(-1)![0].assigned).toEqual([]);
+      fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Close" }));
+      fireEvent.click(screen.getByRole("button", { name: "Manage labels" }));
+      const { save } = manager.mock.calls.at(-1)![0];
+      network.mockReturnValue(false);
+      await expect(
+        save({
+          type: "createLabel",
+          name: "Planning",
+          color: "#238475",
+          group: false,
+        }),
+      ).resolves.toBe(false);
+      expect(mutation.mutateAsync).not.toHaveBeenCalled();
+      expect(screen.getByRole("dialog", { name: "Labels" })).toBeVisible();
+    } finally {
+      network.mockRestore();
+      manager.mockRestore();
+      assignment.mockRestore();
+    }
+  });
+});
+
+it("retains a save error without mutation metadata on the open card", () => {
+  const { refresh } = show();
+  fireEvent.click(screen.getByText(task.title, { exact: true }));
+  hooks.useTimeTaskMutation.mockReturnValue({
+    ...hooks.useTimeTaskMutation(),
+    isError: true,
+    error: new TimeTaskError("PT409"),
+  });
+  refresh();
+  const card = within(screen.getByRole("dialog", { name: task.title }));
+  expect(card.getByRole("alert")).toHaveTextContent(messages.time.task.stale);
+  expect(card.getByRole("button", { name: messages.time.task.edit })).toBeEnabled();
+});

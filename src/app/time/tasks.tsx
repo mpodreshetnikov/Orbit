@@ -323,8 +323,16 @@ export function TimeTasks({
         ? t("saveError")
         : null;
   const action = mutation.variables;
-  const taskError = (id: string) =>
-    !action || (action.type === "update" && action.id === id) ? error : null;
+  function taskError(id: string) {
+    switch (action?.type) {
+      case "update":
+        return action.id === id ? error : null;
+      case "create":
+        return null;
+      default:
+        return error;
+    }
+  }
   const featureError =
     features?.mutation.error instanceof TimeTaskError && features.mutation.error.code === "PT409"
       ? t("featureStale")
