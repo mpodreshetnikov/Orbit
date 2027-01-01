@@ -33,8 +33,15 @@ export type TimeTaskAction =
       title: string;
       requestId: string;
       fields?: Omit<TaskFields, "title">;
+      requireLinkedProjectTeam?: boolean;
     }
-  | { type: "update"; id: string; revision: number; patch: TaskFields };
+  | {
+      type: "update";
+      id: string;
+      revision: number;
+      patch: TaskFields;
+      requireLinkedProjectTeam?: never;
+    };
 
 export class TimeTaskError extends Error {
   constructor(public readonly code?: string) {
@@ -234,7 +241,9 @@ export function useTimeTaskMutation(workspaceId: string) {
             p_team_id: action.teamId,
             p_title: action.title,
             p_request_id: action.requestId,
-            p_fields: action.fields ?? {},
+            p_fields: action.requireLinkedProjectTeam
+              ? { ...action.fields, require_linked_project_team: true }
+              : (action.fields ?? {}),
           })
           .setHeader("Authorization", auth);
         if (error) throw new TimeTaskError(error.code);
@@ -251,13 +260,17 @@ export function useTimeTaskMutation(workspaceId: string) {
       if (error) throw new TimeTaskError(error.code);
       return action.id;
     },
-    onSettled: async (_data, error) => {
+    onSettled: async (_data, error, action) => {
       if (!error) {
         await cache.invalidateQueries(
           timeWorkspaceQueries(userId, workspaceId, tasksKey, catalogKey, goalsKey, plansKey),
         );
       } else if (error instanceof TimeTaskError && ["PT409", "42501"].includes(error.code ?? "")) {
-        await cache.invalidateQueries(timeWorkspaceQueries(userId, workspaceId, tasksKey));
+        const features = [tasksKey];
+        if (error.code === "PT409" && action.requireLinkedProjectTeam) {
+          features.push(catalogKey);
+        }
+        await cache.invalidateQueries(timeWorkspaceQueries(userId, workspaceId, ...features));
       }
     },
   });

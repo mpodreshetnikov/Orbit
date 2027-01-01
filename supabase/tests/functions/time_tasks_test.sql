@@ -174,6 +174,48 @@ SELECT throws_ok(format('SELECT public.time_update_task(%L,%L,2,%L::jsonb)',
 SELECT throws_ok(format('SELECT public.time_update_task(%L,%L,1,%L::jsonb)',
   pg_temp.tt('ws'),(SELECT root FROM task_ids),'{"title":"denied"}'),
   '42501',NULL,'a task write requires membership in its current team');
+
+-- Project quick creation keeps project visibility changes explicit.
+SELECT pg_temp.tt_sign_in('owner');
+CREATE TEMP TABLE quick_ids(project uuid, branch uuid, leaf uuid, task uuid) ON COMMIT DROP;
+INSERT INTO quick_ids(project) VALUES (public.time_create_project(pg_temp.tt('ws'),'Shared project',pg_temp.tt('team-b')));
+SELECT public.time_change_project_team(pg_temp.tt('ws'),project,1,pg_temp.tt('team-a'),'add') FROM quick_ids;
+SELECT pg_temp.tt_sign_in('member-b');
+SELECT throws_ok(format('SELECT public.time_create_task(%L,%L,%L,%L,%L::jsonb)',
+  pg_temp.tt('ws'),pg_temp.tt('team-a'),'Quick task',pg_temp.tt('quick-request'),
+  jsonb_build_object('project_id',project,'require_linked_project_team',true)),
+  'PT409','project_team_unavailable','quick creation requires membership in the selected linked team') FROM quick_ids;
+SELECT pg_temp.tt_sign_in('owner');
+SELECT public.time_change_project_team(pg_temp.tt('ws'),project,2,pg_temp.tt('team-a'),'remove') FROM quick_ids;
+SELECT throws_ok(format('SELECT public.time_create_task(%L,%L,%L,%L,%L::jsonb)',
+  pg_temp.tt('ws'),pg_temp.tt('team-a'),'Quick task',pg_temp.tt('quick-request'),
+  jsonb_build_object('project_id',project,'require_linked_project_team',true)),
+  'PT409','project_team_unavailable','quick creation rejects a team unlinked after opening the form') FROM quick_ids;
+SELECT is((SELECT count(*) FROM public.time_tasks WHERE project_id = quick_ids.project),0::bigint,
+  'a rejected quick create leaves the project without a task') FROM quick_ids;
+SELECT is((SELECT count(*) FROM public.time_project_teams WHERE project_id = quick_ids.project
+  AND team_id = pg_temp.tt('team-a')),0::bigint,'a rejected quick create leaves the team unlinked') FROM quick_ids;
+UPDATE quick_ids SET task = public.time_create_task(pg_temp.tt('ws'),pg_temp.tt('team-b'),'Quick task',
+  pg_temp.tt('quick-request'),jsonb_build_object('project_id',project,'require_linked_project_team',true));
+SELECT is((SELECT team_id FROM public.time_tasks WHERE id = quick_ids.task),pg_temp.tt('team-b'),
+  'quick creation saves with an eligible team after a failed attempt') FROM quick_ids;
+
+UPDATE quick_ids SET branch = public.time_create_direction(pg_temp.tt('ws'),project,'Closed branch');
+UPDATE quick_ids SET leaf = public.time_create_direction(pg_temp.tt('ws'),project,'Descendant',branch);
+SELECT public.time_update_direction(pg_temp.tt('ws'),branch,1,'{"closed":true}') FROM quick_ids;
+SELECT throws_ok(format('SELECT public.time_create_task(%L,%L,%L,%L,%L::jsonb)',
+  pg_temp.tt('ws'),pg_temp.tt('team-b'),'Closed branch task',pg_temp.tt('closed-request'),
+  jsonb_build_object('project_id',project,'direction_id',leaf,'require_linked_project_team',true)),
+  '23514','Parent direction is closed or in the trash','quick creation rejects a descendant of a closed direction') FROM quick_ids;
+SELECT throws_ok(format('SELECT public.time_update_task(%L,%L,1,%L::jsonb)',pg_temp.tt('ws'),task,
+  jsonb_build_object('direction_id',leaf)),
+  '23514','Parent direction is closed or in the trash','task movement rejects a descendant of a closed direction') FROM quick_ids;
+SELECT public.time_update_project(pg_temp.tt('ws'),project,p.revision,'{"closed":true}')
+FROM quick_ids JOIN public.time_projects p ON p.id=quick_ids.project;
+SELECT throws_ok(format('SELECT public.time_create_task(%L,%L,%L,%L,%L::jsonb)',
+  pg_temp.tt('ws'),pg_temp.tt('team-b'),'Closed project task',pg_temp.tt('closed-request'),
+  jsonb_build_object('project_id',project,'require_linked_project_team',true)),
+  '23514','Project is closed or in the trash','quick creation rejects a closed project') FROM quick_ids;
 RESET ROLE;
 
 SELECT * FROM finish();
