@@ -693,6 +693,33 @@ it("keeps editing on an IME Enter or keyboard repeat and advances after one comm
   expect(screen.queryByRole("textbox", { name: labels.title })).not.toBeInTheDocument();
 });
 
+it("validates the estimate before saving with the title shortcut", async () => {
+  const newSibling = vi.fn();
+  const { save } = taskCard({ newSibling, unit: "minutes", placement: undefined });
+  fireEvent.click(screen.getByRole("button", { name: labels.edit }));
+  const title = screen.getByRole("textbox", { name: labels.title });
+  const estimate = screen.getByRole("spinbutton", { name: labels.estimate });
+  fireEvent.change(estimate, { target: { value: "0" } });
+  fireEvent.keyDown(title, { key: "Enter" });
+  expect(estimate).toBeInvalid();
+  expect(save).not.toHaveBeenCalled();
+  expect(newSibling).not.toHaveBeenCalled();
+
+  fireEvent.change(estimate, { target: { value: "15" } });
+  await act(async () => fireEvent.keyDown(title, { key: "Enter" }));
+  expect(save).toHaveBeenCalledExactlyOnceWith({
+    type: "update",
+    id: task.id,
+    revision: 1,
+    patch: { estimate: 15 },
+  });
+  expect(newSibling).toHaveBeenCalledExactlyOnceWith({
+    teamId: task.team_id,
+    projectId: task.project_id,
+    directionId: task.direction_id,
+  });
+});
+
 it.each([false, true])(
   "saves with Enter (Shift: %s) when creation shortcuts are unavailable",
   async (shiftKey) => {
@@ -837,6 +864,7 @@ it("opens blockers by ID and counts subtasks closed by workflow status alone", (
         task: { ...task, id: "closed-child", title: "Gather seeds", state_id: closed.id },
         identifier: "HOME-3",
       },
+      { task: { ...task, id: "another-child", title: "Water seedlings" }, identifier: "HOME-4" },
     ],
     blockers: [
       { id: "material", label: "HOME-15 · Order soil" },
@@ -844,7 +872,7 @@ it("opens blockers by ID and counts subtasks closed by workflow status alone", (
     ],
     selectTask,
   });
-  expect(screen.getByText("1/2 closed", { exact: true })).toBeVisible();
+  expect(screen.getByText("1/3 closed", { exact: true })).toBeVisible();
   expect(screen.getByText(labels.relation.blockedBy, { exact: true })).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: "HOME-18 · Wait for dry weather" }));
   expect(selectTask).toHaveBeenCalledExactlyOnceWith("weather");
@@ -863,6 +891,7 @@ it("pauses an unsuccessful description autosave until the user explicitly retrie
     expect(screen.getByRole("status")).toHaveTextContent(editor.descriptionAutosave);
     const description = screen.getByRole("textbox", { name: labels.description });
     fireEvent.change(description, { target: { value: "Prepare beds first" } });
+    expect(screen.getByRole("status")).toHaveTextContent(editor.descriptionAutosave);
     await act(async () => vi.advanceTimersByTimeAsync(700));
     expect(screen.getByRole("status")).toHaveTextContent(editor.descriptionNeedsSave);
     expect(description).toHaveValue("Prepare beds first");
@@ -877,6 +906,88 @@ it("pauses an unsuccessful description autosave until the user explicitly retrie
       [{ type: "update", id: task.id, revision: 1, patch: { description: "Prepare beds first" } }],
     ]);
     expect(screen.getByRole("button", { name: labels.edit })).toBeVisible();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("waits for the description autosave before submitting updated task fields", async () => {
+  vi.useFakeTimers();
+  try {
+    const pending = Promise.withResolvers<boolean>();
+    const { save } = taskCard();
+    save.mockReturnValueOnce(pending.promise);
+    fireEvent.click(screen.getByRole("button", { name: labels.edit }));
+    fireEvent.change(screen.getByRole("textbox", { name: labels.description }), {
+      target: { value: "Prepare the beds" },
+    });
+    await act(async () => vi.advanceTimersByTimeAsync(700));
+
+    const submit = screen.getByRole("button", { name: messages.common.save });
+    const title = screen.getByRole("textbox", { name: labels.title });
+    expect(screen.getByRole("status")).toHaveTextContent(
+      messages.time.taskEditor.savingDescription,
+    );
+    expect(submit).toBeDisabled();
+    expect(title).toBeEnabled();
+    fireEvent.change(title, { target: { value: "Prepare the orchard" } });
+    fireEvent.keyDown(title, { key: "Enter" });
+    expect(save).toHaveBeenCalledExactlyOnceWith({
+      type: "update",
+      id: task.id,
+      revision: 1,
+      patch: { description: "Prepare the beds" },
+    });
+
+    await act(async () => pending.resolve(true));
+    expect(submit).toBeEnabled();
+    await act(async () => fireEvent.click(submit));
+    expect(save).toHaveBeenLastCalledWith({
+      type: "update",
+      id: task.id,
+      revision: 2,
+      patch: { title: "Prepare the orchard" },
+    });
+    expect(screen.getByRole("button", { name: labels.edit })).toBeVisible();
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it("offers to save a retained description only after the user rebases the draft", async () => {
+  vi.useFakeTimers();
+  try {
+    const { save, update } = taskCard();
+    save.mockResolvedValueOnce(false);
+    fireEvent.click(screen.getByRole("button", { name: labels.edit }));
+    const description = screen.getByRole("textbox", { name: labels.description });
+    fireEvent.change(description, { target: { value: "Plant in April" } });
+    await act(async () => vi.advanceTimersByTimeAsync(700));
+    expect(screen.getByRole("status")).toHaveTextContent(
+      messages.time.taskEditor.descriptionNeedsSave,
+    );
+
+    const newer = { ...task, revision: 2 };
+    update({ task: newer, detail: { ...detail, revision: 2 } });
+    expect(screen.getByRole("alert")).toHaveTextContent(labels.stale);
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: messages.common.save })).toBeDisabled();
+    expect(description).toHaveValue("Plant in April");
+
+    fireEvent.click(screen.getByRole("button", { name: labels.keepDraft }));
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent(
+      messages.time.taskEditor.descriptionNeedsSave,
+    );
+    await act(async () =>
+      fireEvent.click(screen.getByRole("button", { name: messages.common.save })),
+    );
+    expect(save).toHaveBeenLastCalledWith({
+      type: "update",
+      id: task.id,
+      revision: 2,
+      patch: { description: "Plant in April" },
+    });
   } finally {
     vi.useRealTimers();
   }
@@ -905,6 +1016,9 @@ it("keeps edits paused until the updated task detail arrives and then rebases on
   expect(keepDraft).toBeEnabled();
   fireEvent.click(keepDraft);
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  expect(screen.getByRole("status")).toHaveTextContent(
+    messages.time.taskEditor.descriptionAutosave,
+  );
   expect(screen.getByRole("textbox", { name: labels.title })).toHaveValue("Prepare the garden");
   await act(async () => fireEvent.click(submit));
   expect(save).toHaveBeenCalledExactlyOnceWith({

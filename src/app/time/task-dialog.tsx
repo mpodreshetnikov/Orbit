@@ -35,7 +35,7 @@ import type {
 } from "@/hooks/use-time-tasks";
 import { TaskDate } from "./task-date";
 import { TaskDescription, type TaskDescriptionDraft } from "./task-description";
-import { isClosedTask, localizedState, taskEstimates } from "./task-views";
+import { isClosedTask, localizedState, taskEstimates, type EditableFields } from "./task-views";
 import { useTaskCardEditor } from "./use-task-card-editor";
 
 export type TaskChoice = { id: string; name: string };
@@ -47,6 +47,7 @@ export type TaskCreateContext = {
   parent?: TimeTask;
 };
 type SaveAction = (action: TimeTaskAction) => Promise<boolean>;
+const noTaskChoices: readonly TaskChoice[] = [];
 
 type TaskCardPlacement = {
   teams: TaskChoice[];
@@ -327,19 +328,18 @@ export function TaskCard({
   const selectedProject = editor?.placement.project_id ?? projectId ?? "";
   const selectedDirection = editor?.placement.direction_id ?? directionId ?? "";
   const selectedDelegate = editor?.placement.delegate_member_id ?? delegateId ?? "";
-  const availableDirections = placement?.directions.filter(
-    (direction) => direction.projectId === selectedProject,
-  );
   const projectAvailable = placement?.projects.some((project) => project.id === selectedProject);
-  const directionAvailable = availableDirections?.some(
-    (direction) => direction.id === selectedDirection,
+  const belongsToProject = (direction: TaskDirection) => direction.projectId === selectedProject;
+  const directionAvailable = placement?.directions.some(
+    (direction) => direction.id === selectedDirection && belongsToProject(direction),
   );
   function teamRoster(id: string) {
     const settings = placement?.teamMembers?.find((team) => team.teamId === id);
     const currentTeam = id === teamId;
     return {
-      assignees: settings?.people ?? (currentTeam ? people : []),
-      delegates: settings?.delegates ?? (currentTeam ? (placement?.delegates ?? []) : []),
+      assignees: settings?.people ?? (currentTeam ? people : noTaskChoices),
+      delegates:
+        settings?.delegates ?? (currentTeam && placement ? placement.delegates : noTaskChoices),
       estimateUnit: settings?.estimateUnit ?? unit,
     };
   }
@@ -382,10 +382,9 @@ export function TaskCard({
       isClosedTask(states.find((s) => s.id === task.state_id)),
   ).length;
 
-  function changeTeam(id: string) {
-    if (!editor) return;
+  function changeTeam(id: string, fields: EditableFields) {
     const destination = teamRoster(id);
-    const assignee = editor.fields.assignee_member_id;
+    const assignee = fields.assignee_member_id;
     changePlacement(
       {
         team_id: id,
@@ -397,7 +396,7 @@ export function TaskCard({
         assignee_member_id: destination.assignees.some((person) => person.id === assignee)
           ? assignee
           : "",
-        estimate: destination.estimateUnit === editUnit ? editor.fields.estimate : "",
+        estimate: destination.estimateUnit === editUnit ? fields.estimate : "",
       },
     );
   }
@@ -419,12 +418,10 @@ export function TaskCard({
   return (
     <Sheet
       open
-      onOpenChange={(open) => {
-        if (!open) {
-          closed.current = true;
-          control.flush();
-          close();
-        }
+      onOpenChange={() => {
+        closed.current = true;
+        control.flush();
+        close();
       }}
     >
       <SheetContent
@@ -563,7 +560,7 @@ export function TaskCard({
                   onKeyDown={(event) => {
                     if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
                     event.preventDefault();
-                    if (!event.repeat && event.currentTarget.form?.reportValidity()) {
+                    if (!event.repeat && event.currentTarget.form!.reportValidity()) {
                       saveEdit(event.shiftKey ? "subtask" : "sibling");
                     }
                   }}
@@ -578,15 +575,17 @@ export function TaskCard({
                   onChange={(event) => changeField("description", event.target.value)}
                 />
               </Label>
-              <p className="text-xs text-muted-foreground" role="status">
-                {editorText(
-                  saving === "description"
-                    ? "savingDescription"
-                    : editor.paused && control.dirtyDescription && !stale
-                      ? "descriptionNeedsSave"
-                      : "descriptionAutosave",
-                )}
-              </p>
+              {!stale && (
+                <p className="text-xs text-muted-foreground" role="status">
+                  {editorText(
+                    saving === "description"
+                      ? "savingDescription"
+                      : editor.paused && control.dirtyDescription
+                        ? "descriptionNeedsSave"
+                        : "descriptionAutosave",
+                  )}
+                </p>
+              )}
               <div className="grid gap-3 sm:grid-cols-2">
                 <Label className="grid gap-1.5">
                   {t("dueDate")}
@@ -678,7 +677,7 @@ export function TaskCard({
                     <TaskSelect
                       label={t("team")}
                       value={selectedTeam}
-                      onChange={(event) => changeTeam(event.target.value)}
+                      onChange={(event) => changeTeam(event.target.value, editor.fields)}
                     >
                       {placement.teams.map((choice) => (
                         <option value={choice.id} key={choice.id}>
@@ -717,7 +716,7 @@ export function TaskCard({
                           {t("unavailableDirection")}
                         </option>
                       )}
-                      {availableDirections?.map((choice) => (
+                      {placement.directions.filter(belongsToProject).map((choice) => (
                         <option value={choice.id} key={choice.id}>
                           {choice.name}
                         </option>
