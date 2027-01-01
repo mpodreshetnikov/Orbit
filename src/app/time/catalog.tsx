@@ -158,6 +158,7 @@ export function TimeCatalog({
       if (action.type === "createGoal") setWeek(action.weekStart);
       if (
         action.type === "edit" &&
+        // Stryker disable next-line ConditionalExpression: only goal edits from the catalog carry week_start.
         action.kind === "goal" &&
         typeof action.patch.week_start === "string"
       ) {
@@ -246,12 +247,16 @@ export function TimeCatalog({
   }
 
   function canReorder(item: CatalogItem) {
-    return (
-      canEdit(item) &&
-      !busy &&
-      (item.kind === "project" || Boolean(current && !isClosed(current))) &&
-      (item.kind !== "direction" || !hasClosedAncestor(item, true))
-    );
+    if (!canEdit(item) || busy) return false;
+    const openProject = Boolean(current && !isClosed(current));
+    switch (item.kind) {
+      case "project":
+        return true;
+      case "direction":
+        return openProject && !hasClosedAncestor(item, true);
+      case "goal":
+        return openProject;
+    }
   }
 
   function hasClosedAncestor(direction: Direction, includeSelf: boolean) {
@@ -294,15 +299,15 @@ export function TimeCatalog({
     }
   }
 
-  function menu(item: CatalogItem, siblings: CatalogItem[] = []): MenuAction[] {
+  function menu(item: CatalogItem, siblings?: CatalogItem[]): MenuAction[] {
     if (!canEdit(item)) return [];
-    const actions: MenuAction[] =
-      item.kind === "goal" && item.periodClosed
-        ? []
-        : [{ label: t("edit"), run: () => open({ type: "edit", item }) }];
-    if (item.kind !== "goal") {
+    const edit = { label: t("edit"), run: () => open({ type: "edit", item }) };
+    const actions: MenuAction[] = [];
+    if (item.kind === "goal") {
+      if (!item.periodClosed) actions.push(edit);
+    } else {
       const closed = item.kind === "project" ? isClosed(item) : item.closed;
-      actions.push({
+      actions.push(edit, {
         label: t(closed ? "reopen" : "close"),
         run: () => void save({ type: "edit", ...item, patch: { closed: !closed } }),
       });
@@ -316,15 +321,17 @@ export function TimeCatalog({
         });
       }
     }
-    const lane = siblings.filter(canEdit);
-    const index = lane.findIndex((sibling) => sibling.id === item.id);
-    if (index > 0) {
-      actions.push({ label: t("up"), run: () => reorder(item, lane[index - 1].id) });
-      if (index > 1) actions.push({ label: t("top"), run: () => reorder(item, lane[0].id) });
-    }
-    if (index >= 0 && index < lane.length - 1) {
-      actions.push({ label: t("down"), run: () => reorder(item, lane[index + 2]?.id) });
-      if (index < lane.length - 2) actions.push({ label: t("bottom"), run: () => reorder(item) });
+    if (siblings) {
+      const lane = siblings.filter(canEdit);
+      const index = lane.findIndex((sibling) => sibling.id === item.id);
+      if (index > 0) {
+        actions.push({ label: t("up"), run: () => reorder(item, lane[index - 1].id) });
+        if (index > 1) actions.push({ label: t("top"), run: () => reorder(item, lane[0].id) });
+      }
+      if (lane[index] && lane[index + 1]) {
+        actions.push({ label: t("down"), run: () => reorder(item, lane[index + 2]?.id) });
+        if (index < lane.length - 2) actions.push({ label: t("bottom"), run: () => reorder(item) });
+      }
     }
     actions.push({ label: t("trashAction"), run: () => open({ type: "trash", item }) });
     return actions;
@@ -369,7 +376,12 @@ export function TimeCatalog({
           event.preventDefault();
           setDrop(undefined);
           setDrag(undefined);
-          if (zone === "inside" && item.kind === "direction") reorder(drag, undefined, item);
+          if (
+            zone === "inside" &&
+            // Stryker disable next-line ConditionalExpression: dragZone only returns inside for directions.
+            item.kind === "direction"
+          )
+            reorder(drag, undefined, item);
           else {
             const lane = siblings.filter((sibling) => sibling.id !== drag.id && canEdit(sibling));
             const target = lane.findIndex((sibling) => sibling.id === item.id);
@@ -411,7 +423,11 @@ export function TimeCatalog({
           </span>
         )}
         {content}
-        <RowMenu name={item.name} actions={menu(item, movable ? siblings : [])} busy={busy} />
+        <RowMenu
+          name={item.name}
+          actions={menu(item, movable ? siblings : undefined)}
+          busy={busy}
+        />
       </div>
     );
   }

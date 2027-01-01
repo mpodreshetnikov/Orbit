@@ -442,6 +442,23 @@ describe("Time catalog screen", () => {
     expect(mutateAsync).not.toHaveBeenCalled();
   });
 
+  it("ignores a project dropped on its own row", () => {
+    const { mutateAsync } = show();
+    const row = screen
+      .getByRole("button", { name: /AtlasPRJ-1/ })
+      .closest("li")!
+      .querySelector(":scope > div")!;
+    const handle = row.querySelector('[draggable="true"]')!;
+    vi.spyOn(row, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 100, 100, 100));
+    const dataTransfer = { setData: vi.fn(), effectAllowed: "none", dropEffect: "none" };
+
+    fireEvent.dragStart(handle, { dataTransfer });
+    expect(fireEvent.dragOver(row, { dataTransfer, clientY: 125 })).toBe(true);
+    expect(fireEvent.drop(row, { dataTransfer, clientY: 125 })).toBe(true);
+    expect(dataTransfer.dropEffect).toBe("none");
+    expect(mutateAsync).not.toHaveBeenCalled();
+  });
+
   it("refuses a non-Monday week before sending a create request", async () => {
     const { user, mutateAsync } = show();
     await user.click(screen.getByRole("button", { name: /AtlasPRJ-1/ }));
