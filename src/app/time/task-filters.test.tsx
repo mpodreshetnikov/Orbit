@@ -6,7 +6,7 @@ import { SelectItem } from "@/components/ui/select";
 import messages from "@/messages/en.json";
 import { TaskFilterSelect, TaskFilters } from "./task-filters";
 
-function Example({ count }: { count: number }) {
+function Example({ count, onReset }: { count: number; onReset: () => void }) {
   const [search, setSearch] = useState("");
   return (
     <NextIntlClientProvider locale="en" messages={messages} timeZone="UTC">
@@ -14,6 +14,7 @@ function Example({ count }: { count: number }) {
         search={search}
         setSearch={setSearch}
         count={count}
+        onReset={onReset}
         primary={
           <label>
             Project
@@ -32,51 +33,36 @@ function Example({ count }: { count: number }) {
   );
 }
 
-it("keeps search and the mobile and desktop filters independently accessible", () => {
-  const { rerender } = render(<Example count={0} />);
-  const compact = screen.getByRole("button", { name: "Filters" });
-  const advanced = screen.getByRole("button", { name: "More filters" });
-  const compactPanel = document.getElementById(compact.getAttribute("aria-controls")!);
-  const advancedPanel = document.getElementById(advanced.getAttribute("aria-controls")!);
-  const search = screen.getByRole("searchbox");
+it("keeps search, quick controls and the filter panel independently accessible", () => {
+  const onReset = vi.fn();
+  const { rerender } = render(<Example count={0} onReset={onReset} />);
+  const filters = screen.getByRole("button", { name: "Filters" });
+  const panel = document.getElementById(filters.getAttribute("aria-controls")!);
+  const search = screen.getByRole("searchbox", { name: "Search tasks and projects" });
 
-  expect(compact).toHaveAttribute("aria-expanded", "false");
-  expect(compact).toHaveClass("border-input");
-  expect(advanced).toHaveAttribute("aria-expanded", "false");
-  expect(compactPanel).toHaveClass("hidden", "sm:block");
-  expect(advancedPanel).toHaveClass("sm:hidden");
+  expect(filters).toHaveAttribute("aria-expanded", "false");
+  expect(panel).not.toBeVisible();
+  expect(screen.getByLabelText("Project")).toBeVisible();
   expect(screen.queryByLabelText("Priority")).not.toBeInTheDocument();
-  expect(advanced.querySelector("svg")).not.toHaveClass("rotate-180");
-  for (const icon of document.querySelectorAll("svg")) {
-    expect(icon).toHaveAttribute("aria-hidden", "true");
-  }
 
   fireEvent.change(search, { target: { value: "Prepare" } });
   expect(screen.getByText("Prepare", { selector: "output" })).toBeVisible();
-  fireEvent.click(compact);
-  expect(compact).toHaveAttribute("aria-expanded", "true");
-  expect(compactPanel).not.toHaveClass("hidden");
-  expect(compactPanel).toContainElement(screen.getByLabelText("Project"));
-  expect(advancedPanel).toContainElement(screen.getByLabelText("Priority"));
-  fireEvent.click(compact);
-  expect(screen.queryByLabelText("Priority")).not.toBeInTheDocument();
-  fireEvent.click(advanced);
-  expect(advanced).toHaveAttribute("aria-expanded", "true");
-  expect(advancedPanel).not.toHaveClass("sm:hidden");
-  expect(advancedPanel).toContainElement(screen.getByLabelText("Priority"));
-  expect(advanced.querySelector("svg")).toHaveClass("rotate-180");
+  fireEvent.click(screen.getByRole("button", { name: "Clear search" }));
+  expect(search).toHaveValue("");
+  fireEvent.click(filters);
+  expect(filters).toHaveAttribute("aria-expanded", "true");
+  expect(panel).toContainElement(screen.getByLabelText("Priority"));
+  const reset = screen.getByRole("button", { name: "Reset" });
+  expect(reset).toBeDisabled();
 
-  rerender(<Example count={2} />);
-  expect(compact).toHaveAccessibleName("Filters · 2");
-  expect(compact).toHaveClass("bg-secondary");
-  expect(advanced).toHaveAccessibleName("More filters · 2");
-  fireEvent.click(advanced);
-  expect(advanced).toHaveAttribute("aria-expanded", "false");
-  expect(compact).toHaveAttribute("aria-expanded", "false");
-  expect(advancedPanel).toHaveClass("sm:hidden");
-  expect(compactPanel).toHaveClass("hidden");
+  rerender(<Example count={2} onReset={onReset} />);
+  expect(filters).toHaveAccessibleName("Filters · 2");
+  expect(reset).toBeEnabled();
+  fireEvent.click(reset);
+  expect(onReset).toHaveBeenCalledOnce();
+  fireEvent.click(filters);
+  expect(panel).not.toBeVisible();
 });
-
 it("selects and resets a task filter by keyboard without leaking the reset value", () => {
   const change = vi.fn();
   const field = (value: string) => (

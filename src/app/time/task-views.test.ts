@@ -17,6 +17,7 @@ import {
   localizedState,
   matchesTaskView,
   sortTaskRows,
+  taskByReference,
   taskChildren,
   taskDepth,
   taskDescendants,
@@ -197,20 +198,24 @@ describe("Time task view helpers", () => {
     expect(all[0].tasks).toEqual([closed]);
   });
 
-  it("searches the current and retired identifiers and prioritizes exact resolution", () => {
+  it("searches current and retired identifiers without adding exact references to filtered results", () => {
     const first = task();
     const second = task({ id: "task-b", number: 3, title: "Another task" });
     const search = (value: string, referenceId: string | null = null) =>
       buildTaskSections(
         [first, second],
-        { ...criteria, view: "mine", search: value, referenceId },
+        { ...criteria, view: "all", search: value, referenceId },
         display,
       ).flatMap((section) => section.tasks.map((item) => item.id));
     expect(search("old-4")).toEqual(["task-a"]);
     expect(search("  NEW-1  ")).toEqual(["task-a"]);
     expect(search("new-3")).toEqual(["task-b"]);
     expect(search("not in my view", "task-b")).toEqual(["task-b"]);
-    expect(search("", "task-b")).toEqual([]);
+    expect(search("", "task-b")).toEqual(["task-a", "task-b"]);
+    expect(taskByReference([first, second], "  OLD-4 ", "en", display)).toBe(first);
+    expect(taskByReference([first, second], "not in my view", "en", display, second.id)).toBe(
+      second,
+    );
     expect(taskIdentifier(first, "TEAM")).toBe("TEAM-1");
     expect(taskIdentifier(first)).toBe("task-a");
   });
@@ -225,10 +230,32 @@ describe("Time task view helpers", () => {
     const visible = (criteria: TaskCriteria) =>
       buildTaskSections(tasks, criteria, display).flatMap(({ tasks }) => tasks);
 
-    expect(visible({ ...options, search: "OLD-4" })).toEqual([outside]);
+    expect(visible({ ...options, search: "OLD-4" })).toEqual([]);
     expect(visible({ ...scoped, search: "OLD-4" })).toEqual([]);
     expect(visible({ ...scoped, search: "WRK-7", referenceId: wrongTeam.id })).toEqual([]);
     expect(visible({ ...scoped, search: "WRK-8", referenceId: inScope.id })).toEqual([inScope]);
+  });
+
+  it("combines the Done view with project, direction path, and inclusive due date search", () => {
+    const first = task({ id: "first", state_id: "done", due_date: "2027-01-03" });
+    const second = task({ id: "second", state_id: "done", due_date: "2027-01-05" });
+    const tooLate = task({ id: "late", state_id: "done", due_date: "2027-01-06" });
+    const open = task({ id: "open", due_date: "2027-01-04" });
+    const noDate = task({ id: "undated", state_id: "done", due_date: null });
+    const results = (search: string, due: TaskCriteria["due"]) =>
+      buildTaskSections(
+        [first, second, tooLate, open, noDate],
+        { ...criteria, view: "done", search, due },
+        {
+          ...display,
+          projectName: () => "Workshop",
+          directionPath: () => "Production / Publishing",
+        },
+      ).flatMap(({ tasks }) => tasks);
+    expect(
+      results("  publishing  ", { mode: "range", from: "2027-01-03", to: "2027-01-05" }),
+    ).toEqual([first, second]);
+    expect(results("workshop", { mode: "none" })).toEqual([noDate]);
   });
 
   it("requires open tasks without a project even when an exact reference is found", () => {
@@ -582,8 +609,8 @@ describe("Time task view helpers", () => {
 
     expect(grouped("none")).toEqual([{ id: "", heading: "", tasks: [first, second] }]);
     expect(grouped("project").map(({ id, heading }) => [id, heading])).toEqual([
-      ["", "No project"],
       ["project-a", "project-a"],
+      ["", "No project"],
     ]);
     expect(grouped("direction").map(({ id, heading }) => [id, heading])).toEqual([
       ["direction-a", "direction-a"],
@@ -594,8 +621,8 @@ describe("Time task view helpers", () => {
       ["", "Unassigned"],
     ]);
     expect(grouped("state").map(({ id, heading }) => [id, heading])).toEqual([
-      ["Done", "Done"],
-      ["Unknown status", "Unknown status"],
+      ["done", "Done"],
+      ["missing", "Unknown status"],
     ]);
   });
 

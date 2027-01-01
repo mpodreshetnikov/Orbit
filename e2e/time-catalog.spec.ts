@@ -197,17 +197,20 @@ test("Time tasks support editing, subtasks, status, filters, reload, and a 390px
   const editedTitle = `E2E task edited ${nonce}`;
   const childTitle = `E2E subtask ${nonce}`;
   const dialog = page.getByRole("dialog");
-  const search = page.getByRole("searchbox", { name: "Search by title or identifier" });
+  const search = page.getByRole("searchbox", { name: "Search tasks and projects" });
   const button = (name: string) => page.getByRole("button", { name, exact: true });
   async function selectMobileView(label: string) {
-    const filters = page.getByRole("button", { name: /^Filters( · \d+)?$/ });
-    await expect(filters).toBeVisible();
-    if ((await filters.getAttribute("aria-expanded")) !== "true") await filters.click();
-    const view = page.getByRole("combobox", { name: "View", exact: true });
-    await view.click();
+    const controls = page.getByRole("group", { name: "View" });
+    const quick = controls.getByRole("button", { name: label, exact: true });
+    if (await quick.count()) {
+      await quick.click();
+      if (label !== "Deleted") await expect(quick).toHaveAttribute("aria-pressed", "true");
+      return;
+    }
+    const more = controls.getByRole("combobox", { name: "More", exact: true });
+    await more.click();
     await page.getByRole("option", { name: label, exact: true }).click();
-    if (label !== "Deleted") await expect(view).toHaveText(label);
-    if (label !== "Deleted") await filters.click();
+    await expect(more).toHaveText(label);
   }
   const taskIds: string[] = [];
   let taskWorkspaceId = "";
