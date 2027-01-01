@@ -154,6 +154,8 @@ test("Time keeps a project, its nested directions, and its weekly goal through r
     await trashRow.getByRole("button", { name: "Restore", exact: true }).click();
     await expect(trashRow).toHaveCount(0);
     await button("Back to projects").click();
+    await expect(catalogSearch).toHaveValue(query);
+    await expect(button("Trash")).toBeFocused();
     await projectButton.click();
     await expect(parentRow.getByText(child, { exact: true })).toBeVisible();
     await expect(goal).toBeChecked();

@@ -296,7 +296,7 @@ export function TimeCatalog({
 
   useEffect(() => {
     if (projectId && currentProjectVisible) openedProject.current = projectId;
-    else if (projectId && openedProject.current === projectId && catalog.data) {
+    else if (openedProject.current === projectId && catalog.data) {
       restorePosition.current = catalogPosition.current;
       setProjectId(undefined);
       setTaskDialog(undefined);
@@ -1400,8 +1400,7 @@ export function TimeCatalog({
               <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden />
             </button>
           )}
-          {catalogQuery &&
-            !showNoProject &&
+          {!showNoProject &&
             !visibleOpenProjects.length &&
             !visibleClosedProjects.length &&
             noResults(() => setCatalogSearch(""))}

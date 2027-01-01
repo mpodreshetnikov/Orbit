@@ -261,18 +261,27 @@ function show(
     ...options.mutationState,
   });
   const user = userEvent.setup();
-  const rendered = render(
+  const view = (active: boolean) => (
     <NextIntlClientProvider locale="en" messages={messages} timeZone="UTC">
       <TimeCatalog
         data={data as never}
+        active={active}
         initialWeek={options.initialWeek}
         onOpenGoal={options.onOpenGoal}
         onShowTasks={options.onShowTasks}
         onOpenTrash={onOpenTrash}
       />
-    </NextIntlClientProvider>,
+    </NextIntlClientProvider>
   );
-  return { user, mutateAsync, reset, onOpenTrash, ...rendered };
+  const rendered = render(view(true));
+  return {
+    user,
+    mutateAsync,
+    reset,
+    onOpenTrash,
+    setActive: (active: boolean) => rendered.rerender(view(active)),
+    ...rendered,
+  };
 }
 
 beforeEach(() => {
@@ -467,6 +476,8 @@ describe("Time catalog screen", () => {
     expect(screen.getByRole("heading", { name: "Projects 2" })).toBeVisible();
     expect(screen.queryByRole("button", { name: /Atlas.*PRJ-1/ })).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: /Studio.*PRJ-2/ }));
+    const heading = screen.getByRole("heading", { name: "Studio" });
+    await waitFor(() => expect(heading).toHaveFocus());
     await user.click(screen.getByRole("button", { name: "Back to projects" }));
     expect(screen.getByRole("textbox", { name: "Find a project" })).toHaveValue("  PRJ-2 ");
     await waitFor(() =>
@@ -1697,6 +1708,9 @@ describe("catalog project and list states", () => {
     const onShowTasks = vi.fn();
     show({ catalog: { projects: [], directions: [] }, onShowTasks });
     expect(screen.getByRole("heading", { name: "Projects 0" })).toBeVisible();
+    expect(screen.queryByRole("list")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: copy.closedProjects })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: copy.newProject })).toBeEnabled();
     const card = screen.getByRole("button", { name: "No project 0 open tasks" });
     fireEvent.change(screen.getByRole("textbox", { name: copy.findProject }), {
       target: { value: "  NO PROJ " },
@@ -1752,11 +1766,14 @@ describe("catalog project and list states", () => {
     "distinguishes unconfirmed counts and an unconfirmed task tree, failed = %s",
     (isError) => {
       const refetch = vi.fn();
-      show({ taskQuery: { data: undefined, isError, refetch } });
-      expect(screen.getByRole("button", { name: /Atlas.*PRJ-1/ })).toHaveTextContent(
-        isError ? copy.countError : copy.countLoading,
-      );
-      expect(screen.queryByRole("button", { name: /Atlas.*0 open tasks/ })).not.toBeInTheDocument();
+      show({ taskQuery: { data: isError ? taskData : undefined, isError, refetch } });
+      for (const card of [
+        screen.getByRole("button", { name: /Atlas.*PRJ-1/ }),
+        screen.getByRole("button", { name: /^No project/ }),
+      ]) {
+        expect(card).toHaveTextContent(isError ? copy.countError : copy.countLoading);
+        expect(card).not.toHaveTextContent(/open (task|direction)/);
+      }
       if (isError) {
         expect(screen.getByRole("alert")).toHaveTextContent(copy.countError);
         fireEvent.click(screen.getByRole("button", { name: "Retry" }));
@@ -1891,4 +1908,166 @@ describe("catalog project and list states", () => {
       expect(screen.getByRole("button", { name: task.title })).toBeVisible();
     },
   );
+
+  it("keeps card counts and order consistent with deleted projects and closed directions", () => {
+    const deletedAt = "2026-01-01T10:00:00Z";
+    const closed = { ...project, id: "p2", number: 2, name: "Studio", status: "canceled" };
+    const deleted = { ...project, id: "p3", number: 3, name: "Workshop", deleted_at: deletedAt };
+    show({
+      catalog: {
+        projects: [closed, deleted, project],
+        directions: [{ ...root, closed_at: deletedAt }, child],
+      },
+      taskQuery: { data: { ...taskData, tasks: [...taskData.tasks, taskFixture] } },
+    });
+
+    expect(screen.getByRole("heading", { name: "Projects 2" })).toBeVisible();
+    const card = screen.getByRole("button", { name: /Atlas.*PRJ-1/ });
+    expect(card).toHaveTextContent("0 open directions · 1 open task");
+    const toggle = screen.getByRole("button", { name: copy.closedProjects });
+    fireEvent.click(toggle);
+    const studio = screen.getByRole("button", { name: /Studio.*PRJ-2/ });
+    const noProject = screen.getByRole("button", { name: "No project 1 open task" });
+    const summaries = /^Atlas PRJ|^Studio PRJ|^No project/;
+    expect(screen.getAllByRole("button", { name: summaries })).toEqual([card, studio, noProject]);
+    expect(screen.queryByRole("button", { name: /Workshop.*PRJ-3/ })).not.toBeInTheDocument();
+  });
+
+  it("returns to the next catalog card when the project disappears while open", async () => {
+    const studio = { ...project, id: "p2", number: 2, name: "Studio" };
+    const { setActive } = show({ catalog: { projects: [project, studio] } });
+    fireEvent.click(screen.getByRole("button", { name: /Atlas.*PRJ-1/ }));
+    expect(screen.getByRole("heading", { name: project.name })).toBeVisible();
+    setActive(false);
+    const query = hooks.useTimeCatalog.mock.results.at(-1)!.value;
+    hooks.useTimeCatalog.mockReturnValue({
+      ...query,
+      data: {
+        ...query.data,
+        projects: [{ ...project, deleted_at: "2026-01-01T10:00:00Z" }, studio],
+      },
+    });
+
+    setActive(true);
+    expect(screen.queryByRole("heading", { name: project.name })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Atlas.*PRJ-1/ })).not.toBeInTheDocument();
+    const nextCard = screen.getByRole("button", { name: /Studio.*PRJ-2/ });
+    await waitFor(() => expect(nextCard).toHaveFocus());
+  });
+
+  it("disables ordering during catalog search without losing project actions", () => {
+    const studio = { ...project, id: "p2", number: 2, name: "Studio" };
+    const { mutateAsync } = show({
+      catalog: {
+        projects: [studio, project],
+        teams: [
+          { project_id: studio.id, team_id: "t1" },
+          { project_id: project.id, team_id: "t1" },
+        ],
+      },
+    });
+    const input = screen.getByRole("textbox", { name: copy.findProject });
+    expect(
+      screen.getAllByRole("listitem").map((row) => row.querySelector("button")?.textContent),
+    ).toEqual([expect.stringContaining(studio.name), expect.stringContaining(project.name)]);
+    fireEvent.change(input, { target: { value: " PRJ- " } });
+    expect(
+      screen
+        .getByRole("button", { name: /Atlas.*PRJ-1/ })
+        .closest("li")
+        ?.querySelector("[draggable]"),
+    ).toBeNull();
+    openActions("Atlas");
+    expect(screen.getByRole("menuitem", { name: "Edit" })).toBeVisible();
+    expect(screen.queryByRole("menuitem", { name: "Move up" })).not.toBeInTheDocument();
+    fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+
+    fireEvent.click(screen.getByRole("button", { name: copy.clearSearch }));
+    openActions("Atlas");
+    fireEvent.click(screen.getByRole("menuitem", { name: "Move up" }));
+    expect(mutateAsync).toHaveBeenCalledExactlyOnceWith({
+      type: "reorder",
+      kind: "project",
+      id: project.id,
+      beforeId: studio.id,
+      revision: project.revision,
+    });
+  });
+
+  it("keeps search and restores the creation button after canceling a new project", async () => {
+    const { user, mutateAsync } = show();
+    const input = screen.getByRole("textbox", { name: copy.findProject });
+    const button = screen.getByRole("button", { name: copy.newProject });
+    fireEvent.change(input, { target: { value: "ATLAS" } });
+    await user.click(button);
+    const dialog = within(screen.getByRole("dialog"));
+    await user.type(dialog.getByLabelText("Project name"), "Canceled draft");
+    await user.click(dialog.getByRole("button", { name: "Cancel" }));
+    expect(input).toHaveValue("ATLAS");
+    expect(mutateAsync).not.toHaveBeenCalled();
+    await waitFor(() => expect(button).toHaveFocus());
+  });
+
+  it("opens the project and focuses the created task from a catalog card menu", async () => {
+    const onShowTasks = vi.fn();
+    show({
+      onShowTasks,
+      expandDirections: false,
+      taskQuery: { data: taskData },
+    });
+    fireEvent.change(screen.getByRole("textbox", { name: copy.findProject }), {
+      target: { value: "ATLAS" },
+    });
+    openActions("Atlas");
+    fireEvent.click(screen.getByRole("menuitem", { name: messages.time.task.newTask }));
+    const create = within(screen.getByRole("dialog", { name: "Create task" }));
+    expect(create.getByText("p1 / None")).toBeVisible();
+    fireEvent.click(create.getByRole("button", { name: "Create in Repairs" }));
+
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: project.name })).toBeVisible();
+    expect(screen.getByRole("button", { name: "Toggle Home" })).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    );
+    expect(screen.getByRole("button", { name: "Toggle Repairs" })).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    );
+    const task = screen.getByRole("button", { name: taskFixture.title });
+    await waitFor(() => expect(task).toHaveFocus());
+    expect(onShowTasks).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: copy.back }));
+    expect(screen.getByRole("textbox", { name: copy.findProject })).toHaveValue("ATLAS");
+    const card = screen.getByRole("button", { name: /Atlas.*PRJ-1/ });
+    await waitFor(() => expect(card).toHaveFocus());
+  });
+
+  it("returns to the No project card and its previous scroll position after leaving the catalog", async () => {
+    const original = Object.getOwnPropertyDescriptor(document, "scrollingElement");
+    const viewport = { scrollTop: 437 };
+    Object.defineProperty(document, "scrollingElement", { configurable: true, value: viewport });
+    try {
+      const onShowTasks = vi.fn();
+      const { setActive } = show({ onShowTasks });
+      fireEvent.change(screen.getByRole("textbox", { name: copy.findProject }), {
+        target: { value: "no pr" },
+      });
+      fireEvent.click(screen.getByRole("button", { name: "No project 0 open tasks" }));
+      expect(onShowTasks).toHaveBeenCalledExactlyOnceWith("", false);
+      setActive(false);
+      expect(screen.queryByRole("heading", { name: "Projects 1" })).not.toBeInTheDocument();
+
+      viewport.scrollTop = 0;
+      setActive(true);
+      expect(screen.getByRole("textbox", { name: copy.findProject })).toHaveValue("no pr");
+      const card = screen.getByRole("button", { name: "No project 0 open tasks" });
+      await waitFor(() => expect(card).toHaveFocus());
+      expect(viewport.scrollTop).toBe(437);
+    } finally {
+      if (original) Object.defineProperty(document, "scrollingElement", original);
+      else Reflect.deleteProperty(document, "scrollingElement");
+    }
+  });
 });
