@@ -298,6 +298,10 @@ it("keeps permanent deletion open during a write, reports failure and allows can
   openActions("Send report");
   fireEvent.click(screen.getByRole("menuitem", { name: catalog.purge }));
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: common.cancel }));
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  expect(requests("time_purge_trash_item")).toHaveLength(1);
+  expect(screen.getByText("Send report")).toBeVisible();
 });
 
 it("keeps a catalog restore inline when tasks were left out of the trash", async () => {
