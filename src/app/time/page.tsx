@@ -27,7 +27,7 @@ import { TimeTasksWithFeatures } from "./tasks";
 import { TeamProcessEntry } from "./team-process";
 import { TimeTrash } from "./trash";
 import { TimeInbox } from "./time-inbox";
-import { parseTimeRoute } from "./time-notice-model";
+import { parseTimeRoute, type TimeRoute } from "./time-notice-model";
 import { TimeNavigation, type TimeSection } from "./time-navigation";
 import { TimeReports } from "./time-reports";
 import { TimeToday } from "./today";
@@ -73,6 +73,12 @@ export default function TimePage() {
   return <WorkspaceTabs key={data.me.id} data={data} />;
 }
 
+function opensInbox(
+  route: TimeRoute | undefined,
+): route is Extract<TimeRoute, { section: "inbox" | "drafts" }> {
+  return route?.section === "inbox" || route?.section === "drafts";
+}
+
 function WorkspaceTabs({ data }: Context) {
   const t = useTranslations("time");
   useTimeLiveUpdates(data.workspace.id, data.me.kind === "human" ? data.me.id : undefined);
@@ -88,21 +94,15 @@ function WorkspaceTabs({ data }: Context) {
     typeof window === "undefined" ? undefined : parseTimeRoute(window.location.search),
   );
   const [tab, setTab] = useState<TimeSection>(
-    route && route.section !== "inbox" && route.section !== "drafts" ? route.section : defaultTab,
+    route && !opensInbox(route) ? route.section : defaultTab,
   );
-  const [inboxOpen, setInboxOpen] = useState(
-    route?.section === "inbox" || route?.section === "drafts",
-  );
+  const [inboxOpen, setInboxOpen] = useState(() => opensInbox(route));
   useEffect(() => {
     function restoreRoute() {
       const restored = parseTimeRoute(window.location.search);
       setRoute(restored);
-      setTab(
-        restored && restored.section !== "inbox" && restored.section !== "drafts"
-          ? restored.section
-          : defaultTab,
-      );
-      setInboxOpen(restored?.section === "inbox" || restored?.section === "drafts");
+      setTab(restored && !opensInbox(restored) ? restored.section : defaultTab);
+      setInboxOpen(opensInbox(restored));
     }
     window.addEventListener("popstate", restoreRoute);
     return () => window.removeEventListener("popstate", restoreRoute);
@@ -128,18 +128,20 @@ function WorkspaceTabs({ data }: Context) {
     create: boolean;
     directionId?: string;
   }>();
-  const sections: TimeSection[] = [
-    "today",
-    "planner",
-    "goals",
-    "tasks",
-    "projects",
-    ...(data.settings.show_time_tracking ? ["reports" as const] : []),
-    "teams",
-    "members",
-    "trash",
-    "profile",
-  ];
+  const sections = (
+    [
+      "today",
+      "planner",
+      "goals",
+      "tasks",
+      "projects",
+      "reports",
+      "teams",
+      "members",
+      "trash",
+      "profile",
+    ] as TimeSection[]
+  ).filter((section) => section !== "reports" || data.settings.show_time_tracking);
   function clearRoute() {
     const url = new URL(window.location.href);
     if (!route && !parseTimeRoute(url.search)) return;
@@ -151,7 +153,7 @@ function WorkspaceTabs({ data }: Context) {
     const next = parseTimeRoute(new URL(href, window.location.origin).search);
     if (!next) return;
     window.history.pushState(null, "", href);
-    if (next.section === "inbox" || next.section === "drafts") setInboxOpen(true);
+    if (opensInbox(next)) setInboxOpen(true);
     else setTab(next.section);
     setRoute(next);
   }
@@ -186,8 +188,7 @@ function WorkspaceTabs({ data }: Context) {
               initialDraftId={route?.section === "drafts" ? route.id : undefined}
               open={inboxOpen}
               onOpenChange={(open) => {
-                if (!open && (route?.section === "inbox" || route?.section === "drafts"))
-                  clearRoute();
+                if (!open && opensInbox(route)) clearRoute();
                 setInboxOpen(open);
               }}
               onNavigate={openNoticeRoute}
@@ -202,7 +203,7 @@ function WorkspaceTabs({ data }: Context) {
         <TabsContent value="goals">
           <WeekGoals
             data={data}
-            key={goalEntry?.id ?? "goals"}
+            key={goalEntry?.id}
             initialWeek={trashEntry?.origin === "goals" ? trashEntry.week : goalEntry?.week}
             initialGoalId={goalEntry?.id}
             initialProjectId={goalEntry?.projectId}
@@ -236,11 +237,7 @@ function WorkspaceTabs({ data }: Context) {
         <TabsContent value="planner">
           <WeekPlanner
             data={data}
-            key={
-              route?.section === "planner"
-                ? `${route.date ?? "current"}:${route.id ?? "week"}`
-                : "planner"
-            }
+            key={route?.section === "planner" ? `${route.date}:${route.id}` : "planner"}
             initialDate={route?.section === "planner" ? route.date : undefined}
             initialPlanId={route?.section === "planner" ? route.id : undefined}
           />
@@ -251,7 +248,7 @@ function WorkspaceTabs({ data }: Context) {
         <TabsContent value="trash">
           <TimeTrash
             data={data}
-            key={trashEntry?.kind ?? "all"}
+            key={trashEntry?.kind}
             initialKind={trashEntry?.kind}
             onBack={trashEntry && (() => setTab(trashEntry.origin))}
             backLabel={

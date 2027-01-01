@@ -170,7 +170,7 @@ export function useTimeNoticeSettings({ workspaceId, memberId }: NoticeScope) {
 }
 
 export type NoticeAction =
-  | { type: "read" | "unread" | "delete"; ids: string[] }
+  | { type: "read" | "unread" | "delete"; ids: string[]; until?: never }
   | { type: "snooze"; ids: string[]; until: string }
   | { type: "settings"; settings: NoticeSettings }
   | { type: "test" };
@@ -199,21 +199,16 @@ export function useTimeNoticeMutation(workspaceId: string) {
                 ...scope,
                 p_notification_ids: action.ids,
                 p_action: action.type,
-                p_snoozed_until: action.type === "snooze" ? action.until : undefined,
+                p_snoozed_until: action.until,
               });
       const { data, error } = await request.setHeader("Authorization", auth);
       if (error) throw new Error("Could not update Time notifications");
       return action.type === "test" && typeof data === "string" ? data : undefined;
     },
     onSettled: async (_data, _error, action) => {
-      await cache.invalidateQueries(
-        timeWorkspaceQueries(
-          userId,
-          workspaceId,
-          noticeKey,
-          ...(action.type === "settings" ? [plansKey] : []),
-        ),
-      );
+      const features = [noticeKey];
+      if (action.type === "settings") features.push(plansKey);
+      await cache.invalidateQueries(timeWorkspaceQueries(userId, workspaceId, ...features));
     },
   });
 }

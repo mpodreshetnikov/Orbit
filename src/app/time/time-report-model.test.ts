@@ -49,6 +49,8 @@ it.each([
 
 it("accepts just under the report bound and rejects malformed, missing, or overlong ranges", () => {
   const offset = (days: number) => new Date(Date.UTC(2026, 0, 1 + days)).toISOString().slice(0, 10);
+  expect(readReportPeriod("?from=%2B010000-01-01&to=%2B010000-01-01")).toBeUndefined();
+  expect(readReportPeriod("?from=2028-02-30&to=2028-03-01")).toBeUndefined();
   expect(validReportPeriod({ from: "2026-01-01", to: offset(3659) })).toBe(true);
   expect(validReportPeriod({ from: "2026-01-01", to: offset(3660) })).toBe(false);
   expect(readReportPeriod("?from=2028-02-29&to=2028-02-29")).toEqual({

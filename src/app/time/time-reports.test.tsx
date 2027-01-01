@@ -279,7 +279,9 @@ describe("Time reports", () => {
     vi.spyOn(navigator.clipboard, "writeText").mockRejectedValue(new Error("denied"));
     await user.click(button("Copy report link"));
     const link = await screen.findByRole("textbox", { name: "Copy report link" });
-    await user.click(link);
+    fireEvent.focus(link);
+    const input = link as HTMLInputElement;
+    expect([input.selectionStart, input.selectionEnd]).toEqual([0, input.value.length]);
     expect(link).toHaveValue(
       window.location.origin +
         "/time?section=reports&from=2026-03-03&to=2026-03-09&group=task&sort=desc&scope=me",
@@ -425,6 +427,7 @@ describe("Time reports", () => {
     fireEvent.change(screen.getByLabelText("Day"), { target: { value: "" } });
     expect(screen.getByLabelText("Day")).toHaveValue("2026-03-15");
     fireEvent.change(screen.getByLabelText("Day"), { target: { value: "2026-02-02" } });
+    expect(screen.getByLabelText("Day")).toHaveValue("2026-02-02");
     fireEvent.click(button("Today"));
     expect(screen.getByLabelText("Day")).toHaveValue("2026-03-09");
     records = screen.getByRole("region", { name: "Time records" });
@@ -446,21 +449,24 @@ describe("Time reports", () => {
         duration_seconds: index === 0 ? 20 : 60,
       }),
     );
+    let pending = true;
     const retry = vi.fn(() => hooks.slices.mockImplementation(pageOfRecords));
     function pageOfRecords(_input: unknown, page: number) {
       return page === 0
         ? { data: rows }
-        : {
-            data: [
-              {
-                ...slice,
-                session_id: "final",
-                title: "Final record",
-                task_title_snapshot: null,
-                is_running: true,
-              },
-            ],
-          };
+        : pending
+          ? { isPending: true, isFetching: true }
+          : {
+              data: [
+                {
+                  ...slice,
+                  session_id: "final",
+                  title: "Final record",
+                  task_title_snapshot: null,
+                  is_running: true,
+                },
+              ],
+            };
     }
     hooks.slices.mockReturnValue({ isError: true, refetch: retry });
     const data = { ...workspace, me: { ...me, role: "guest" as const } };
@@ -469,6 +475,7 @@ describe("Time reports", () => {
     fireEvent.click(button("History"));
     let records = within(screen.getByRole("region", { name: "Time records" }));
     expect(records.getByRole("alert")).toHaveTextContent("Could not load time records.");
+    expect(records.queryByRole("button", { name: "Next page" })).not.toBeInTheDocument();
     expect(records.queryByRole("button", { name: "Add time" })).not.toBeInTheDocument();
     await user.click(records.getByRole("button", { name: "Retry" }));
     rerender(
@@ -480,9 +487,20 @@ describe("Time reports", () => {
     expect(records.getByRole("button", { name: "Previous page" })).toBeDisabled();
     await user.click(records.getByText("No task"));
     expect(records.getByText("<1 min")).toBeVisible();
+    expect(records.getByText("<1 min").closest("li")?.querySelector("p:empty")).toBeNull();
     expect(records.queryByRole("button", { name: "Time record actions" })).not.toBeInTheDocument();
     await user.click(records.getByRole("button", { name: "Next page" }));
     expect(records.getByText("Page 2")).toBeVisible();
+    expect(records.getByRole("status")).toBeVisible();
+    expect(records.getByRole("button", { name: "Previous page" })).toBeDisabled();
+    expect(records.getByRole("button", { name: "Next page" })).toBeDisabled();
+    pending = false;
+    rerender(
+      <NextIntlClientProvider locale="en" messages={messages} timeZone="UTC">
+        <TimeReports data={data} />
+      </NextIntlClientProvider>,
+    );
+    expect(records.queryByRole("status")).toBeNull();
     expect(records.getByRole("button", { name: "Next page" })).toBeDisabled();
     await user.click(records.getByText("Final record"));
     expect(records.getByText(/Timer running/)).toBeVisible();
@@ -542,6 +560,7 @@ describe("Time report export", () => {
     });
     const [, first, ...body] = csv.trimEnd().split("\r\n");
     expect(first).toContain(record);
+    expect(first).toContain('"Ana"');
     expect(body.at(-1)).toContain('"Total worked time (overlaps counted once)";"";"";"1:30"');
     await waitFor(() => expect(revokeUrl).toHaveBeenCalledWith("blob:report"), { timeout: 2_000 });
   });
@@ -560,13 +579,18 @@ describe("Time report export", () => {
     const print = vi.spyOn(window, "print").mockImplementation(() => {});
     const { user } = show(
       workspace,
-      reportUrl + "&scope=team&team=house&member=ana&direction=spring&exclude=z",
+      reportUrl +
+        "&scope=team&team=house&member=ana&direction=spring&exclude=z&source=manual&unplanned=1&review=1&without_empty=1",
     );
     await chooseExport(user, "Print or save as PDF");
     await waitFor(() => expect(print).toHaveBeenCalledOnce());
     const article = within(screen.getByRole("article", { hidden: true }));
     expect(article.getByText("House · Ana · America/New_York")).toBeInTheDocument();
-    expect(article.getByText("Spring · Excluded: Zinnias")).toBeInTheDocument();
+    expect(
+      article.getByText(
+        "Manual · Only unplanned · Only needs review · Exclude time without a project · Spring · Excluded: Zinnias",
+      ),
+    ).toBeInTheDocument();
     expect(article.getByText("No task")).toBeInTheDocument();
     expect(article.getAllByText(/1:30 AM–3:15 AM/)).toHaveLength(2);
     expect(hooks.audit).toHaveBeenLastCalledWith({
@@ -647,6 +671,26 @@ describe("Time report export boundaries", () => {
     expect(screen.queryByRole("article", { hidden: true })).not.toBeInTheDocument();
   });
 
+  it("cancels the queued print and unregisters its callback if the report is closed", async () => {
+    hooks.exportSlices.mockResolvedValue([]);
+    const { unmount } = showExport();
+    const listen = vi.spyOn(window, "addEventListener");
+    const release = vi.spyOn(window, "removeEventListener");
+    const frame = vi.spyOn(window, "requestAnimationFrame").mockReturnValue(128);
+    const cancel = vi.spyOn(window, "cancelAnimationFrame");
+    selectFormat("Print or save as PDF");
+    await waitFor(() =>
+      expect(listen).toHaveBeenCalledWith("afterprint", expect.any(Function), { once: true }),
+    );
+    const callback = listen.mock.calls.find(([event]) => event === "afterprint")?.[1];
+    expect(frame).toHaveBeenCalled();
+    const article = screen.getByRole("article", { hidden: true });
+    unmount();
+    expect(article).not.toBeInTheDocument();
+    expect(release).toHaveBeenCalledWith("afterprint", callback);
+    expect(cancel).toHaveBeenCalledWith(128);
+  });
+
   it("prevents a CSV download if its audit is rejected and releases the export control", async () => {
     const audit = Promise.withResolvers<void>();
     hooks.audit.mockReturnValueOnce(audit.promise);
@@ -680,6 +724,10 @@ describe("Time report export boundaries", () => {
     const article = within(screen.getByRole("article", { hidden: true }));
     expect(article.getByText("Ana · America/New_York")).toBeInTheDocument();
     expect(article.getByText("Manual breakfast")).toBeInTheDocument();
+    expect(article.getByText("Mar 8, 2026", { selector: "td time" })).toBeInTheDocument();
+    expect(article.getByText("Ana", { selector: "td" })).toBeInTheDocument();
+    const header = article.getByText("Ana · America/New_York").closest("header");
+    expect(header?.querySelectorAll("p")).toHaveLength(2);
     expect(article.getByText("Before school")).toBeInTheDocument();
     expect(article.getByText("6:30 AM–7:15 AM")).toBeInTheDocument();
     fireEvent(window, new Event("afterprint"));
@@ -724,6 +772,9 @@ describe("Report views", () => {
         <ReportSummary report={{ ...report, total_seconds: 5401 }} />
       </NextIntlClientProvider>,
     );
+    expect(screen.getByText("Manual ·")).toHaveTextContent("45 min");
+    expect(screen.getByText("Timer ·")).toHaveTextContent("1:14");
+    expect(screen.getByText("From plan ·")).toHaveTextContent("1 min");
     const average = screen.getByText("Per active day").nextElementSibling;
     expect(average?.querySelector("[title]")).toHaveAttribute("title", "2701 sec");
     expect(screen.getByText("Timer running")).toBeVisible();
@@ -755,4 +806,52 @@ describe("Report views", () => {
     expect(second).toHaveTextContent("Manual");
     expect(screen.getAllByRole("cell").filter((cell) => cell.textContent === "0%")).toHaveLength(2);
   });
+});
+
+it("scales daily bars to the maximum and marks only the selected day", () => {
+  const days = [
+    { day: "2026-03-08", seconds: 900 },
+    { day: "2026-03-09", seconds: 3600 },
+  ];
+  const open = vi.fn();
+  render(
+    <NextIntlClientProvider locale="en" messages={messages} timeZone="UTC">
+      <ReportChart
+        period={{ from: days[0].day, to: days[1].day }}
+        report={{ ...report, days }}
+        active={days[0].day}
+        onOpen={open}
+      />
+    </NextIntlClientProvider>,
+  );
+  const first = button("Mar 8 · 900 sec");
+  const second = button("Mar 9 · 3600 sec");
+  expect(first).toHaveAttribute("aria-current", "date");
+  expect(second).not.toHaveAttribute("aria-current");
+  expect(first.querySelector("span > span")).toHaveStyle({ height: "25%" });
+  expect(second.querySelector("span > span")).toHaveStyle({ height: "100%" });
+  fireEvent.click(first);
+  expect(open).toHaveBeenCalledExactlyOnceWith({ from: days[0].day, to: days[0].day, seconds: 900 });
+});
+
+it("breaks descending ties by name and disambiguates equal names by group ID", () => {
+  const rows = [
+    { group_id: "z", title: "Garden", seconds: 900, source_seconds: { ...zero, timer: 900 } },
+    { group_id: "a", title: "Garden", seconds: 900, source_seconds: { ...zero, manual: 900 } },
+    { group_id: null, title: "Garden", seconds: 900, source_seconds: { ...zero, from_plan: 900 } },
+    { group_id: "third", title: "Apple", seconds: 900, source_seconds: { ...zero, timer: 900 } },
+  ];
+  render(
+    <NextIntlClientProvider locale="en" messages={messages} timeZone="UTC">
+      <ReportTable
+        report={{ ...report, rows }}
+        options={readReportOptions(new URLSearchParams())}
+      />
+    </NextIntlClientProvider>,
+  );
+  const headers = screen.getAllByRole("rowheader");
+  expect(headers[0]).toHaveTextContent("Apple");
+  expect(headers[1]).toHaveTextContent("From plan");
+  expect(headers[2]).toHaveTextContent("Manual");
+  expect(headers[3]).toHaveTextContent("Timer");
 });

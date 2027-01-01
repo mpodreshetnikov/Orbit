@@ -68,7 +68,7 @@ export function useTimeWorkReport(input?: ReportInput) {
     enabled: Boolean(userId && input),
     retry: false,
     gcTime: 0,
-    refetchInterval: ({ state }) => (state.data?.has_running ? 15_000 : false),
+    refetchInterval: ({ state }) => (state.data?.has_running ? 15_000 : undefined),
     queryFn: async ({ signal }): Promise<WorkReport> => {
       const db = createClient();
       const auth = await authorization(db, userId);

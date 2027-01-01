@@ -144,6 +144,9 @@ it("replaces the member on a member drilldown and preserves filters on a non-pro
     new URLSearchParams("scope=workspace&group=member&source=timer"),
   );
   const memberInput = reportQuery(data, period, "UTC", options)!;
+  const missing = drilldown(memberInput, { ...row, group_id: null }, "Missing member");
+  const extraFields = { ...({ member_id: "m1" } as WorkSlice), member_id_snapshot: null };
+  expect(missing.include?.(extraFields)).toBe(false);
   expect(drilldown(memberInput, { ...row, group_id: "m2" }, "Member name")).toEqual({
     input: { ...memberInput, members: ["m2"] },
     label: "Member name",

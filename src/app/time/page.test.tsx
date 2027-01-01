@@ -32,6 +32,7 @@ vi.mock("./time-inbox", () => ({
     return (
       <>
         <button onClick={() => onOpenChange(true)}>Open test inbox</button>
+        <button onClick={() => onNavigate("/time?section=inbox")}>Open inbox notice</button>
         <button onClick={() => onNavigate("/time?section=drafts")}>Open draft notice</button>
         {open && (
           <section aria-label="Test inbox">
@@ -195,12 +196,25 @@ function show(role = "owner", overrides = {}, state = {}) {
   const reset = vi.fn();
   hooks.useTimeWorkspace.mockReturnValue({ data: { ...data, ...overrides }, ...state });
   hooks.useTimeMutation.mockReturnValue({ mutate, reset });
-  const { unmount } = render(
+  const { unmount, rerender } = render(
     <NextIntlClientProvider locale="en" messages={messages} timeZone="UTC">
       <TimePage />
     </NextIntlClientProvider>,
   );
-  return { user: userEvent.setup(), mutate, reset, unmount };
+  return {
+    user: userEvent.setup(),
+    mutate,
+    reset,
+    unmount,
+    refreshTeamAccess() {
+      hooks.useTimeWorkspace.mockReturnValue({ data });
+      rerender(
+        <NextIntlClientProvider locale="en" messages={messages} timeZone="UTC">
+          <TimePage />
+        </NextIntlClientProvider>,
+      );
+    },
+  };
 }
 
 afterEach(() => {
@@ -246,6 +260,54 @@ describe("Time workspace", () => {
     show("member", { me: { ...ana, role: "member", kind: "agent" } });
     expect(screen.queryByRole("button", { name: "Open test inbox" })).not.toBeInTheDocument();
     expect(hooks.useTimeLiveUpdates).toHaveBeenLastCalledWith("w", undefined);
+  });
+
+  it("treats an initial inbox link as an overlay and restores the current default after joining", () => {
+    window.history.replaceState(null, "", "/time?section=inbox&source=mail");
+    const { refreshTeamAccess } = show("member", { links: [] });
+    expect(screen.getByRole("tabpanel", { name: "Teams" })).toBeVisible();
+    expect(screen.getByRole("region", { name: "Test inbox" })).toBeVisible();
+    refreshTeamAccess();
+    popTo("?section=reports");
+    expect(screen.queryByRole("region", { name: "Test inbox" })).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("tab", { name: messages.time.reports.heading, selected: true }),
+    ).toBeVisible();
+    popTo("?section=inbox");
+    expect(screen.getByRole("tabpanel", { name: "Today" })).toBeVisible();
+    expect(screen.getByRole("heading", { name: "Inbox opened" })).toBeVisible();
+  });
+
+  it("clears notification links on close without discarding the underlying page or unrelated parameters", () => {
+    window.history.replaceState(null, "", "/time?section=reports&source=mail");
+    show();
+    const inbox = () => screen.queryByRole("region", { name: "Test inbox" });
+    const close = () => fireEvent.click(screen.getByRole("button", { name: "Close test inbox" }));
+    expect(inbox()).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Open test inbox" }));
+    close();
+    expect(window.location.search).toBe("?section=reports&source=mail");
+    fireEvent.click(screen.getByRole("button", { name: "Open inbox notice" }));
+    expect(inbox()).toBeVisible();
+    close();
+    expect(window.location.search).toBe("");
+    expect(screen.getByRole("heading", { name: "Time reports" })).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: "Open test inbox" }));
+    close();
+    expect(inbox()).not.toBeInTheDocument();
+    popTo("?section=drafts&source=mail");
+    fireEvent.click(screen.getByRole("button", { name: "Open test inbox" }));
+    expect(window.location.search).toBe("?section=drafts&source=mail");
+    close();
+    expect(window.location.search).toBe("?source=mail");
+  });
+
+  it("clears an address-bar deep link even when it arrived after mount without popstate", async () => {
+    const { user } = show();
+    window.history.replaceState(null, "", "/time?section=planner&date=2027-01-18&source=mail");
+    await user.click(screen.getByRole("tab", { name: "Teams" }));
+    expect(screen.getByRole("tabpanel", { name: "Teams" })).toBeVisible();
+    expect(window.location.search).toBe("?source=mail");
   });
 
   it("restores dated planner links and resets the view when leaving the link", async () => {

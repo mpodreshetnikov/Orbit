@@ -188,10 +188,15 @@ describe("Time report export requests", () => {
     io.received
       .mockReturnValueOnce({ data: first, error: null })
       .mockReturnValueOnce({ data: last, error: null });
-    const { result } = renderHook(() => useTimeExportSlices("home"), setup());
+    const exportQuery = setup();
+    const { result } = renderHook(() => useTimeExportSlices("home"), exportQuery);
+    const exportFilter = { mutationKey: ["time-reports", "user-a", "home", "export"], exact: true };
     await act(async () => {
-      await expect(result.current.mutateAsync(input)).resolves.toEqual([...first, ...last]);
+      const reading = result.current.mutateAsync(input);
+      expect(exportQuery.cache.isMutating(exportFilter)).toBe(1);
+      await expect(reading).resolves.toEqual([...first, ...last]);
     });
+    expect(exportQuery.cache.isMutating(exportFilter)).toBe(0);
     expect(io.received.mock.calls.flat()).toEqual([
       {
         name: "time_interval_slices",

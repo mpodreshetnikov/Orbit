@@ -1,3 +1,4 @@
+import { isCalendarDay } from "./time-day";
 import { localDayStartUtc } from "@/lib/mcp/local-day";
 import { planWeekday, shiftPlanDate } from "./week-plan-model";
 
@@ -39,16 +40,10 @@ export function reportPeriod(preset: Exclude<ReportPreset, "custom">, today: str
   return { from: monday, to: shiftPlanDate(monday, 6) };
 }
 
-function validDate(date: string | null): date is string {
-  if (!date || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return false;
-  const instant = Date.parse(`${date}T00:00:00Z`);
-  return Number.isFinite(instant) && new Date(instant).toISOString().slice(0, 10) === date;
-}
-
 export function validReportPeriod(period: ReportPeriod) {
   return (
-    validDate(period.from) &&
-    validDate(period.to) &&
+    isCalendarDay(period.from) &&
+    isCalendarDay(period.to) &&
     period.from <= period.to &&
     Date.parse(period.to) - Date.parse(period.from) < 3660 * dayMillis
   );
@@ -76,6 +71,7 @@ export function reportBuckets(period: ReportPeriod, totals: { day: string; secon
     const next =
       days > 180 ? monthStart(from, 1) : shiftPlanDate(from, days > 31 ? 8 - planWeekday(from) : 1);
     const end = shiftPlanDate(next, -1);
+    // Stryker disable next-line EqualityOperator: either branch returns the same calendar day on equality.
     const to = end < period.to ? end : period.to;
     let seconds = 0;
     for (let day = from; day <= to; day = shiftPlanDate(day, 1)) seconds += byDay.get(day) ?? 0;

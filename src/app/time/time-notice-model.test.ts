@@ -70,8 +70,12 @@ it("preserves safe route fallbacks when a planner or draft target is invalid", (
     "2028-2-29",
     "2028-02-29x",
     "2028-13-02",
+    "+010000-01-01",
+    "2028-02-30",
   ]) {
-    expect(parseTimeRoute(`?section=planner&date=${date}`)).toEqual({ section: "planner" });
+    expect(parseTimeRoute(`?section=planner&date=${encodeURIComponent(date)}`)).toEqual({
+      section: "planner",
+    });
   }
 });
 
@@ -80,6 +84,9 @@ it("allows only an actual reminder with both a valid plan and date to target the
   expect(notificationHref({ ...notice, entity_id: "broken" })).toBeUndefined();
   expect(notificationHref({ ...notice, type: "system.unrelated" })).toBeUndefined();
   expect(notificationHref({ ...notice, payload: { plan_date: 20280229 } })).toBeUndefined();
+  expect(
+    notificationHref({ ...notice, payload: { plan_date: { toString: "2028-02-29" } } }),
+  ).toBeUndefined();
   expect(notificationHref({ ...notice, payload: ["2028-02-29"] })).toBeUndefined();
   expect(
     notificationHref({ ...notice, type: "draft.awaiting", entity_id: "broken" }),

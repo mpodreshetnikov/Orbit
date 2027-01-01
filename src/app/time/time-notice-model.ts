@@ -1,16 +1,12 @@
+import { isCalendarDay } from "./time-day";
 import type { TimeNotice } from "@/hooks/use-time-notices";
 
 export type TimeRoute =
   | { section: "planner"; id?: string; date?: string }
   | { section: "drafts"; id?: string }
-  | { section: "today" | "inbox" | "reports" };
+  | { section: "inbox" }
+  | { section: "today" | "reports" };
 const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
-
-function isDate(value: unknown): value is string {
-  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
-  const instant = Date.parse(`${value}T00:00:00Z`);
-  return Number.isFinite(instant) && new Date(instant).toISOString().slice(0, 10) === value;
-}
 
 export function parseTimeRoute(search: string): TimeRoute | undefined {
   const params = new URLSearchParams(search);
@@ -23,7 +19,7 @@ export function parseTimeRoute(search: string): TimeRoute | undefined {
   if (section !== "planner") return undefined;
   const date = params.get("date");
   const id = params.get("plan");
-  if (!isDate(date)) return { section };
+  if (!isCalendarDay(date)) return { section };
   return { section, date, ...(id && uuid.test(id) ? { id } : {}) };
 }
 
@@ -40,7 +36,7 @@ export function notificationHref({
   if (type.startsWith("draft.") && uuid.test(entity_id))
     return `/time?section=drafts&draft=${entity_id}`;
   const { plan_date } = noticePayload(payload);
-  if (type === "plan.reminder" && uuid.test(entity_id) && isDate(plan_date)) {
+  if (type === "plan.reminder" && uuid.test(entity_id) && isCalendarDay(plan_date)) {
     return `/time?${new URLSearchParams({ section: "planner", plan: entity_id, date: plan_date })}`;
   }
   return undefined;
@@ -69,7 +65,6 @@ export function timerNoticeTitle(type: string) {
       return "midnightTimer";
     case "timer.auto_stopped":
       return "stoppedTimer";
-    default:
-      return undefined;
   }
+  return undefined;
 }

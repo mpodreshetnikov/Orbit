@@ -1,5 +1,5 @@
 import React from "react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { onlineManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { NextIntlClientProvider } from "next-intl";
@@ -104,7 +104,7 @@ const review: TimeWorkflowState = {
 
 type Request = { path: string; url: URL; body?: Record<string, unknown>; auth: string | null };
 
-function server() {
+function server(respond?: (path: string) => Response | Promise<Response> | undefined) {
   const requests: Request[] = [];
   const data = { joined: true, settings: { ...startingSettings }, states: [started, review] };
 
@@ -114,6 +114,8 @@ function server() {
     const body = init?.body ? JSON.parse(String(init.body)) : undefined;
     const auth = new Headers(init?.headers).get("Authorization");
     requests.push({ path, url, body, auth });
+    const response = respond?.(path);
+    if (response) return response;
     switch (path) {
       case "rpc/time_current_member":
         return Response.json(auth === "Bearer session-user" ? actor.id : "different-member");
@@ -191,12 +193,14 @@ describe("Team process settings", () => {
     const { open, update, user } = show();
     const dialog = await open();
     expect(await dialog.findByRole("button", { name: "Add state" })).toBeVisible();
+    expect(dialog.queryByText(messages.time.process.readOnly)).toBeNull();
     await user.click(dialog.getByRole("button", { name: "Edit Review" }));
     update({ ...workspace, links: [{ ...workspace.links[0], team_role: "member" }] });
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
 
     const readOnly = await open();
     expect(await readOnly.findByText("Review")).toBeVisible();
+    expect(readOnly.getByText(messages.time.process.readOnly)).toBeVisible();
     expect(readOnly.queryByRole("button", { name: "Edit Review" })).not.toBeInTheDocument();
     await user.click(readOnly.getByRole("tab", { name: "Task rules" }));
     expect(readOnly.getByRole("combobox", { name: "Estimate unit" })).toBeDisabled();
@@ -207,6 +211,14 @@ describe("Team process settings", () => {
     expect(
       requests.find(({ path }) => path === "time_workflow_states")?.url.searchParams.get("team_id"),
     ).toBe("eq.team");
+    update({
+      ...workspace,
+      links: [
+        { ...workspace.links[0], member_id: "another" },
+        { ...workspace.links[0], team_id: "other" },
+      ],
+    });
+    expect(screen.queryByRole("button", { name: "Task settings for Home" })).toBeNull();
     update({ ...workspace, links: [] });
     expect(
       screen.queryByRole("button", { name: "Task settings for Home" }),
@@ -419,4 +431,73 @@ describe("Team process settings", () => {
     expect(await labels.findByRole("combobox", { name: "Label scope" })).toHaveValue("team");
     expect(labels.getAllByRole("option").map((option) => option.textContent)).toEqual(["Home"]);
   });
+});
+
+it("never grants an editing role to a guest via a stale team admin link", async () => {
+  server();
+  const { open } = show({ ...workspace, me: { ...workspace.me, role: "guest" } });
+  const dialog = await open();
+  expect(await dialog.findByText(messages.time.process.readOnly)).toBeVisible();
+  expect(dialog.queryByRole("button", { name: "Manage labels" })).toBeNull();
+  expect(dialog.queryByRole("button", { name: "Add state" })).toBeNull();
+});
+
+it("recovers from temporary process errors and gates label management while offline or saving", async () => {
+  let failed = true;
+  const save = Promise.withResolvers<Response>();
+  server((path) => {
+    if (path === "time_teams" && failed) return Response.json({ code: "PT500" }, { status: 500 });
+    if (path === "rpc/time_update_team") return save.promise;
+  });
+  const { open, user } = show();
+  const dialog = await open();
+  expect(await dialog.findByRole("alert")).toHaveTextContent(messages.time.process.loadError);
+  failed = false;
+  await user.click(dialog.getByRole("button", { name: "Retry" }));
+  const labels = await dialog.findByRole("button", { name: "Manage labels" });
+  expect(labels).toBeEnabled();
+  expect(dialog.queryByText(messages.time.task.offline)).toBeNull();
+  try {
+    act(() => onlineManager.setOnline(false));
+    expect(dialog.getByText(messages.time.task.offline)).toBeVisible();
+    expect(labels).toBeDisabled();
+  } finally {
+    act(() => onlineManager.setOnline(true));
+  }
+  expect(labels).toBeEnabled();
+  await user.click(dialog.getByRole("tab", { name: "Task rules" }));
+  await user.click(dialog.getByRole("switch", { name: "Complete parent tasks automatically" }));
+  await user.click(dialog.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(labels).toBeDisabled());
+  await act(async () => save.resolve(new Response(null, { status: 204 })));
+  await waitFor(() => expect(labels).toBeEnabled());
+});
+
+it("shows label retry only after failure and distinguishes stale writes from other errors", async () => {
+  const read = Promise.withResolvers<Response>();
+  let labelsAvailable = false;
+  let code = "PT409";
+  server((path) => {
+    if (path === "time_labels" && !labelsAvailable) return read.promise;
+    if (path === "rpc/time_create_label") return Response.json({ code }, { status: 409 });
+  });
+  const { open, user } = show();
+  const dialog = await open();
+  const trigger = await dialog.findByRole("button", { name: "Manage labels" });
+  await user.click(trigger);
+  expect(trigger).toBeDisabled();
+  expect(await dialog.findByRole("status")).toHaveTextContent("Loading");
+  expect(dialog.queryByRole("button", { name: "Retry" })).toBeNull();
+  await act(async () => read.resolve(Response.json({ code: "PT500" }, { status: 500 })));
+  expect(await dialog.findByRole("alert")).toHaveTextContent(messages.time.task.featureLoadError);
+  labelsAvailable = true;
+  await user.click(dialog.getByRole("button", { name: "Retry" }));
+  const labels = within(await screen.findByRole("dialog", { name: "Labels" }));
+  await user.click(labels.getByRole("button", { name: "New label" }));
+  fireEvent.change(labels.getByLabelText("Label name"), { target: { value: "New category" } });
+  await user.click(labels.getByRole("button", { name: messages.time.task.create }));
+  expect(await labels.findByText(messages.time.task.featureStale)).toBeVisible();
+  code = "PT422";
+  await user.click(labels.getByRole("button", { name: messages.time.task.create }));
+  expect(await labels.findByText(messages.time.task.featureSaveError)).toBeVisible();
 });

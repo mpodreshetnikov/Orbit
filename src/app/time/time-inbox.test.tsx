@@ -160,7 +160,12 @@ it("deduplicates pages and scopes bulk actions to shown rows outside snooze", as
     },
   }));
   const { user, navigate } = show();
+  expect(screen.getByRole("button", { name: "Important" })).toHaveAttribute("aria-pressed", "true");
+  expect(screen.getByRole("button", { name: "All" })).toHaveAttribute("aria-pressed", "false");
+  expect(screen.queryByRole("heading", { name: "Earlier" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Delete shown read" })).not.toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: "All" }));
+  expect(screen.getByRole("button", { name: "All" })).toHaveAttribute("aria-pressed", "true");
   await user.click(screen.getByRole("checkbox", { name: "Show snoozed" }));
   expect(screen.getAllByRole("link", { name: "Water the garden" })).toHaveLength(1);
   expect(screen.getByText("Planned: 3 · Overdue: 1")).toBeVisible();
@@ -283,13 +288,19 @@ it("limits snooze choices to before expiry and applies keyboard actions to the f
   const { user } = show();
   const link = screen.getByRole("link", { name: "Water the garden" });
   link.focus();
+  await user.keyboard("{ArrowDown}");
+  expect(hooks.mutate).not.toHaveBeenCalled();
   await user.keyboard("u");
   expect(hooks.mutate).toHaveBeenLastCalledWith({ type: "read", ids: ["notice"] });
   screen.getByRole("link", { name: "Read reminder" }).focus();
   await user.keyboard("U");
   expect(hooks.mutate).toHaveBeenLastCalledWith({ type: "unread", ids: ["read"] });
   await user.keyboard("{Backspace}");
-  expect(hooks.mutate).toHaveBeenLastCalledWith({ type: "delete", ids: ["read"] });
+  expect(hooks.mutate.mock.calls).toEqual([
+    [{ type: "read", ids: ["notice"] }],
+    [{ type: "unread", ids: ["read"] }],
+    [{ type: "delete", ids: ["read"] }],
+  ]);
   await user.click(screen.getByRole("button", { name: "Actions for Water the garden" }));
   expect(screen.getByRole("menuitem", { name: "Snooze for 10 minutes" })).toBeEnabled();
   expect(screen.queryByRole("menuitem", { name: "Snooze for an hour" })).not.toBeInTheDocument();
@@ -344,9 +355,11 @@ it("handles paging and keeps settings failures separate from notice-list failure
   hooks.list.mockReturnValue({ isPending: true });
   const { user, refresh } = show();
   expect(screen.getByRole("status")).toHaveTextContent("Loading");
+  expect(screen.queryByText("You’re all caught up.")).not.toBeInTheDocument();
   hooks.list.mockReturnValue({ isError: true, refetch: retry });
   refresh();
   expect(screen.getByRole("alert")).toHaveTextContent("Could not load notifications.");
+  expect(screen.queryByText("You’re all caught up.")).not.toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: "Retry" }));
   refresh();
   expect(screen.getByText("You’re all caught up.")).toBeVisible();
@@ -354,11 +367,14 @@ it("handles paging and keeps settings failures separate from notice-list failure
   refresh();
   expect(screen.queryByRole("button", { name: "Load more" })).not.toBeInTheDocument();
   expect(screen.getByRole("link", { name: "Water the garden" })).toBeVisible();
+  expect(screen.queryByText("You’re all caught up.")).not.toBeInTheDocument();
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 
   hooks.mutation.mockReturnValue({ isPending: true, isError: true, mutate: hooks.mutate });
   refresh();
   expect(screen.getByRole("alert")).toHaveTextContent("Could not save this notification change.");
   expect(screen.getByRole("button", { name: "Mark shown as read" })).toBeDisabled();
+  expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
   fireEvent.keyDown(screen.getByRole("link", { name: "Water the garden" }), { key: "Backspace" });
   expect(hooks.mutate).not.toHaveBeenCalled();
   const retrySettings = vi.fn(() => hooks.preferences.mockReturnValue({ isPending: true }));
@@ -380,4 +396,124 @@ it("shows a capped count in the Inbox button and hides the badge when turned off
   hooks.preferences.mockReturnValue({ data: { badge: "off" } });
   refresh();
   expect(screen.getByRole("button", { name: "Inbox" })).toHaveTextContent(/^Inbox$/);
+});
+
+it("keeps snoozed reminders in Earlier and labels only unread notices as unread", () => {
+  const snoozedUntil = "2028-02-29T09:54:00Z";
+  const unread = { ...reminder, snoozed_until: snoozedUntil };
+  const read = {
+    ...unread,
+    id: "read",
+    read_at: reminder.created_at,
+    payload: { ...(unread.payload as object), title: "Prune roses" },
+  };
+  hooks.list.mockImplementation((_scope, options) => ({
+    data: { pages: [options.showSnoozed ? [unread, read] : []] },
+  }));
+  show();
+  expect(screen.getByText("You’re all caught up.")).toBeVisible();
+  fireEvent.click(screen.getByRole("checkbox", { name: "Show snoozed" }));
+
+  expect(screen.queryByRole("heading", { name: "Now" })).not.toBeInTheDocument();
+  expect(screen.getByRole("heading", { name: "Earlier" })).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Mark shown as read" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Delete shown read" })).not.toBeInTheDocument();
+  const [unreadRow, readRow] = screen.getAllByRole("listitem");
+  expect(within(unreadRow).getByRole("link", { name: "Water the garden" })).toBeVisible();
+  expect(unreadRow).toHaveTextContent(/Snoozed until Feb 29, 10:54 AM · Unread$/);
+  expect(within(readRow).getByRole("link", { name: "Prune roses" })).toBeVisible();
+  expect(readRow).toHaveTextContent(/Snoozed until Feb 29, 10:54 AM$/);
+  expect(unreadRow).toHaveClass("bg-teal-50/60");
+  expect(readRow).not.toHaveClass("bg-teal-50/60");
+
+  fireEvent.keyDown(screen.getByRole("button", { name: "Actions for Prune roses" }), {
+    key: "Enter",
+  });
+  fireEvent.click(screen.getByRole("menuitem", { name: "Delete notification" }));
+  expect(hooks.mutate).toHaveBeenCalledExactlyOnceWith({ type: "delete", ids: [read.id] });
+  expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+});
+
+it("displays only usable reminder fields and preserves the workspace time zone", () => {
+  const valid = {
+    ...reminder,
+    payload: { title: "Water the garden", project: "Orchard", starts_at: "2028-02-29T10:00:00Z" },
+  };
+  const malformed = {
+    ...reminder,
+    id: "malformed",
+    payload: { title: 23, project: 42, starts_at: 1709200800000 },
+  };
+  const projectOnly = {
+    ...reminder,
+    id: "project-only",
+    payload: { title: "Plant roses", project: "Backyard", starts_at: "someday" },
+  };
+  const timer = { ...reminder, id: "timer", type: "timer.midnight", payload: { title: false } };
+  const test = {
+    ...reminder,
+    id: "test",
+    type: "system.test_notification",
+    payload: { title: "Internal test" },
+  };
+  hooks.list.mockReturnValue({ data: { pages: [[valid, malformed, projectOnly, timer, test]] } });
+  show();
+  const rows = screen.getAllByRole("listitem");
+  expect(within(rows[0]).getByText("Orchard · Feb 29, 11:00 AM", { exact: true })).toBeVisible();
+  expect(within(rows[1]).getByText("Plan reminder", { exact: true })).toBeVisible();
+  expect(rows[1]).not.toHaveTextContent(/23|42|Invalid Date/);
+  expect(within(rows[2]).getByText("Backyard", { exact: true })).toBeVisible();
+  expect(
+    within(rows[3]).getByRole("link", { name: messages.time.inbox.midnightTimer }),
+  ).toBeVisible();
+  expect(rows[3]).not.toHaveTextContent("false");
+  expect(within(rows[4]).getByText(messages.time.inbox.testTitle, { exact: true })).toBeVisible();
+  expect(within(rows[4]).getByText(messages.time.inbox.testHint, { exact: true })).toBeVisible();
+  expect(rows[4]).not.toHaveTextContent("Internal test");
+});
+
+it("leaves modified reminder links to the browser and handles plain clicks in the inbox", () => {
+  hooks.list.mockReturnValue({ data: { pages: [[reminder]] } });
+  const { navigate } = show();
+  const link = screen.getByRole("link", { name: "Water the garden" });
+  const prevented: boolean[] = [];
+  const suppressNavigation = (event: MouseEvent) => {
+    prevented.push(event.defaultPrevented);
+    event.preventDefault();
+  };
+  document.addEventListener("click", suppressNavigation);
+  try {
+    for (const modifier of ["metaKey", "ctrlKey", "altKey", "shiftKey"]) {
+      fireEvent.click(link, { [modifier]: true });
+    }
+    expect(prevented).toEqual([false, false, false, false]);
+    expect(hooks.mutate).not.toHaveBeenCalled();
+    expect(navigate).not.toHaveBeenCalled();
+    expect(screen.getByRole("dialog", { name: "Inbox" })).toBeVisible();
+
+    fireEvent.click(link);
+    expect(prevented).toEqual([false, false, false, false, true]);
+    expect(hooks.mutate).toHaveBeenCalledExactlyOnceWith({ type: "read", ids: [reminder.id] });
+    expect(navigate).toHaveBeenCalledExactlyOnceWith(
+      `/time?section=planner&plan=${plan}&date=2028-02-29`,
+    );
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  } finally {
+    document.removeEventListener("click", suppressNavigation);
+  }
+});
+
+it("rechecks the expiry when the user selects a snooze option", () => {
+  hooks.list.mockReturnValue({ data: { pages: [[reminder]] } });
+  const { refresh } = show();
+  const menu = screen.getByRole("button", { name: "Actions for Water the garden" });
+  fireEvent.keyDown(menu, { key: "Enter" });
+  const fiveMinutes = screen.getByRole("menuitem", { name: "Snooze for 5 minutes" });
+  vi.setSystemTime(new Date("2028-02-29T09:56:00Z"));
+  fireEvent.click(fiveMinutes);
+  expect(hooks.mutate).not.toHaveBeenCalled();
+  expect(screen.queryByRole("menu")).not.toBeInTheDocument();
+  refresh();
+  fireEvent.keyDown(menu, { key: "Enter" });
+  expect(screen.queryByRole("menuitem", { name: "Snooze for 5 minutes" })).not.toBeInTheDocument();
 });

@@ -185,7 +185,7 @@ it("shows only the signed-in user's browser subscriptions", async () => {
 });
 
 it("routes reminder changes, snoozes, and test notifications to separate actions", async () => {
-  const { result } = setup(() => useTimeNoticeMutation(scope.workspaceId));
+  const { result, cache } = setup(() => useTimeNoticeMutation(scope.workspaceId));
   for (const action of [
     { type: "unread", ids: ["notice-1"] },
     { type: "snooze", ids: ["notice-1"], until: "2028-03-01T10:00:00Z" },
@@ -213,6 +213,13 @@ it("routes reminder changes, snoozes, and test notifications to separate actions
     ],
     ["time_send_test_notification", { p_workspace_id: scope.workspaceId }],
   ]);
+  expect(
+    cache.getMutationCache().find({
+      mutationKey: ["time-notifications", "user-1", scope.workspaceId],
+      exact: true,
+      predicate: (mutation) => mutation.state.data === "notice-1",
+    })?.state.status,
+  ).toBe("success");
 });
 
 it("invalidates the planner when notification preferences change but not for a read action", async () => {
