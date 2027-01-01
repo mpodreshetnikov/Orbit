@@ -277,7 +277,30 @@ describe("project task rows", () => {
     refresh();
     expect(dialog.getByRole("button", { name: labels.completeAll })).toBeDisabled();
     expect(dialog.getByRole("alert")).toHaveTextContent(labels.stale);
-    expect(screen.getAllByRole("alert")).toHaveLength(1);
+    expect(screen.getAllByRole("alert", { hidden: true })).toHaveLength(1);
+  });
+
+  it("uses the task team's own completion policy when another team asks about subtasks", async () => {
+    hooks.tasks.mockReturnValue({
+      data: {
+        ...fixture,
+        teams: [
+          { id: "other", subtask_close_policy: "ask" },
+          { id: parent.team_id, subtask_close_policy: "none" },
+        ],
+      },
+    });
+    show();
+    fireEvent.click(statusButton());
+    expect(await screen.findByText(labels.completionSaved)).toBeVisible();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(hooks.complete).toHaveBeenCalledExactlyOnceWith({
+      type: "complete",
+      taskId: parent.id,
+      revision: parent.revision,
+      stateId: doneState.id,
+      mode: undefined,
+    });
   });
 
   it("routes the row menu to the matching action and leaves editing out when no callback was provided", () => {
@@ -302,19 +325,51 @@ describe("project task rows", () => {
       { key: "Enter" },
     );
     fireEvent.click(screen.getByRole("menuitem", { name: labels.edit }));
+    expect(screen.queryByRole("menu")).not.toBeInTheDocument();
     expect(onEdit).toHaveBeenCalledOnce();
     expect(onOpen).not.toHaveBeenCalled();
   });
 
-  it("leaves the standalone row readable without exposing workspace actions", () => {
-    const { onOpen } = show({ provider: false, tasks: [parent] });
+  it.each([
+    [[{ ...data.teams[0], id: "other", key: "OTHER" }, ...data.teams], "HOME-1"],
+    [[], parent.id],
+  ] as const)("keeps standalone rows readable with available teams %j", (teams, identifier) => {
+    timer();
+    const { onOpen } = show({
+      workspace: { ...data, teams: [...teams] },
+      provider: false,
+      tasks: [parent],
+    });
     expect(statusButton()).toBeDisabled();
     expect(statusButton()).toHaveAttribute("title", labels.unknownStatus);
+    expect(timerButton()).toBeDisabled();
+    expect(row().getByText("—")).toBeVisible();
+    expect(row().getByText(messages.common.loading)).toBeVisible();
+    expect(row().queryByText(trackingText.recordUnavailable)).not.toBeInTheDocument();
+    expect(
+      row().getByRole("button", { name: labels.taskActions.replace("{title}", parent.title) }),
+    ).toBeEnabled();
     expect(
       row().queryByRole("button", { name: `${labels.edit} ${parent.title}` }),
     ).not.toBeInTheDocument();
-    fireEvent.click(row().getByRole("button", { name: "HOME-1 Gather props" }));
+    fireEvent.click(row().getByRole("button", { name: `${identifier} ${parent.title}` }));
     expect(onOpen).toHaveBeenCalledOnce();
+  });
+
+  it("shows an existing row while its workflow and schedule are still loading", () => {
+    hooks.tasks.mockReturnValue({ isPending: true });
+    hooks.plan.mockReturnValue({ isPending: true });
+    const { refresh } = show({ tasks: [parent] });
+    expect(statusButton()).toBeDisabled();
+    expect(statusButton()).toHaveAttribute("title", labels.unknownStatus);
+    expect(row().getByText(messages.common.loading)).toBeVisible();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+
+    hooks.tasks.mockReturnValue({ data: fixture });
+    hooks.plan.mockReturnValue({ data: [] });
+    refresh();
+    expect(statusButton()).toBeEnabled();
+    expect(row().getByText("—")).toBeVisible();
   });
 
   it.each([
@@ -396,8 +451,8 @@ describe("project task rows", () => {
       data: {
         ...fixture,
         identifiers: [
-          { task_id: parent.id, identifier: "OLD-1", is_current: false },
           { task_id: parent.id, identifier: "NEW-7", is_current: true },
+          { task_id: parent.id, identifier: "OLD-1", is_current: false },
         ],
       },
     });
@@ -439,9 +494,14 @@ describe("project task rows", () => {
 
   it("shows a blocked transition, ignores invisible or closed blockers and waits for confirmation", async () => {
     const blocking = { ...child, id: "blocking", parent_task_id: null };
-    const hidden = { ...blocking, id: "archived", archived_at: today };
-    const closed = { ...blocking, id: "complete", state_id: doneState.id };
-    const related = { ...blocking, id: "related" };
+    const hidden = { ...blocking, id: "archived", title: "Archived blocker", archived_at: today };
+    const closed = {
+      ...blocking,
+      id: "complete",
+      title: "Resolved blocker",
+      state_id: doneState.id,
+    };
+    const related = { ...blocking, id: "related", title: "Related reference" };
     const blockers = [blocking.id, hidden.id, closed.id, "missing"];
     hooks.features.mockReturnValue({
       data: {
@@ -506,9 +566,18 @@ describe("project task rows", () => {
 
   it("keeps a failed undo available and dismisses it only after the retry succeeds", async () => {
     hooks.complete.mockResolvedValueOnce("receipt").mockRejectedValueOnce(new Error("unavailable"));
-    show();
+    const { refresh } = show();
     fireEvent.click(statusButton(labels.completeTask, child));
     const undo = await screen.findByRole("button", { name: labels.undoCompletion });
+    hooks.offline.mockReturnValue(true);
+    refresh();
+    expect(undo).toBeDisabled();
+    hooks.offline.mockReturnValue(false);
+    hooks.taskMutation.mockReturnValue({ ...hooks.taskMutation(), isPending: true });
+    refresh();
+    expect(undo).toBeDisabled();
+    hooks.taskMutation.mockReturnValue({ ...hooks.taskMutation(), isPending: false });
+    refresh();
     await act(async () => fireEvent.click(undo));
     expect(undo).toBeVisible();
     await act(async () => fireEvent.click(undo));
@@ -539,6 +608,7 @@ describe("project task rows", () => {
   it.each([
     [new TimeTaskError("PT409"), null, labels.stale],
     [null, new Error("network"), labels.saveError],
+    [Object.assign(new Error("transport error"), { code: "PT409" }), null, labels.saveError],
   ] as const)(
     "uses the matching error message for a failed task write",
     (updateError, featureError, message) => {
@@ -607,6 +677,9 @@ describe("project task rows", () => {
       hooks.plan.mockReturnValue({ isError: true });
       show();
       expect(timerButton(label)).toBeEnabled();
+      expect(timerButton(label).querySelector("svg")).toHaveClass(
+        action === "pause" ? "lucide-pause" : "lucide-play",
+      );
       fireEvent.click(timerButton(label));
       expect(run).toHaveBeenCalledExactlyOnceWith({ type: action });
       expect(open).not.toHaveBeenCalled();
@@ -681,6 +754,15 @@ describe("project task rows", () => {
     ).not.toBeInTheDocument();
     expect(row().queryByTitle(trackingText.today)).not.toBeInTheDocument();
     expect(hooks.work).toHaveBeenCalledWith(undefined, data.me.id, today);
+  });
+
+  it("shows a single slot with a known start and no end without a more-slots action", () => {
+    hooks.plan.mockReturnValue({ data: [slot("start-only", { duration_minutes: null })] });
+    show({ tasks: [parent] });
+    expect(row().getByText(/· 10:00$/)).toBeVisible();
+    expect(
+      row().queryByRole("button", { name: `${labels.openTask} · ${parent.title}` }),
+    ).not.toBeInTheDocument();
   });
 
   it("uses the next local midnight for an untimed slot and keeps the due date separate", () => {
