@@ -445,7 +445,7 @@ export function PlanWeekGrid({
                           if ((edge === "start" && continuation) || (edge === "end" && continues))
                             return null;
                           const base = edge === "start" ? start : end;
-                          const min = edge === "start" ? 0 : start + 1;
+                          const min = edge === "start" || continuation ? 0 : start + 1;
                           const max = edge === "start" ? end - 1 : 1440;
                           const constrain = (minute: number) =>
                             Math.min(max, Math.max(min, minute));

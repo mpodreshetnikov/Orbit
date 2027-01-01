@@ -645,8 +645,8 @@ BEGIN
         AND (p_member_id IS NULL OR p.member_id = p_member_id)
         AND p.plan_date <= p_to AND (p.plan_date >= p_from OR
           p.span_days > 1 AND p.plan_date + p.span_days > p_from OR
-          p.source = 'calendar' AND p.time_mode = 'timed'
-            AND ((p.starts_at + make_interval(mins => p.duration_minutes)) AT TIME ZONE p.time_zone)::date >= p_from)
+          p.time_mode = 'timed'
+            AND (p.starts_at + make_interval(mins => p.duration_minutes)) AT TIME ZONE p.time_zone > p_from::timestamp)
         AND (p.task_id IS NULL OR EXISTS (SELECT FROM public.time_tasks t
           WHERE t.id = p.task_id AND t.deleted_at IS NULL AND t.archived_at IS NULL))
     )

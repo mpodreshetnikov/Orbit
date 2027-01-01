@@ -2,6 +2,7 @@
 
 import React, {
   useEffect,
+  useRef,
   useState,
   useSyncExternalStore,
   type DragEvent,
@@ -169,6 +170,8 @@ export function WeekPlanner({
   const [pickedMember, setMemberId] = useState(data.me.id);
   const { teammates, memberId } = plannerMembers(data, pickedMember);
   const [editor, setEditor] = useState<PlanEditorTarget>();
+  const dirtyEditor = useRef<string>(undefined);
+  const [pendingNavigation, setPendingNavigation] = useState<() => void>();
   const [dismissedLink, setDismissedLink] = useState(false);
   const [settings, setSettings] = useState(false);
   const [calendarResult, setCalendarResult] = useState(() =>
@@ -303,6 +306,9 @@ export function WeekPlanner({
       };
     }
   }
+  const editorKey = editorTarget
+    ? `${editorTarget.plan?.id}:${editorTarget.taskId}:${editorTarget.date}:${editorTarget.intent}`
+    : undefined;
   const slots = sorted.filter(
     ({ plan, task }) =>
       (source === "all" || plan.source === source) &&
@@ -466,16 +472,35 @@ export function WeekPlanner({
     window.history.replaceState(null, "", url);
   }
 
-  function navigateDate(date: string) {
-    if (!isCalendarDay(date)) return;
+  function closeEditor() {
+    dirtyEditor.current = undefined;
+    setPendingNavigation(undefined);
+    setEditor(undefined);
+    setDismissedLink(true);
+  }
+
+  function navigateAfterDraft(navigate: () => void) {
+    if (editorKey && dirtyEditor.current === editorKey) {
+      setPendingNavigation(() => navigate);
+      return;
+    }
+    if (editorTarget) closeEditor();
+    navigate();
+  }
+
+  function selectDate(date: string) {
     if (weekDates(date)[0] !== weekDates(selected)[0]) setExtended({ earlier: 0, later: 0 });
     setSelected(date);
     setDismissedLink(true);
     updateAddress(date, agenda);
   }
 
-  function changeView(next: CalendarView, date = selected) {
-    if (mutation.isPending) return;
+  function navigateDate(date: string) {
+    if (isCalendarDay(date) && (!editorTarget || date !== selected))
+      navigateAfterDraft(() => selectDate(date));
+  }
+
+  function selectView(next: CalendarView, date: string) {
     setView(next);
     if (weekDates(date)[0] !== weekDates(selected)[0]) setExtended({ earlier: 0, later: 0 });
     setSelected(date);
@@ -492,15 +517,22 @@ export function WeekPlanner({
       void save({ type: "preferences", patch: { planner_agenda: plannerAgenda } });
   }
 
+  function changeView(next: CalendarView, date = selected) {
+    if (mutation.isPending || (editorTarget && next === agenda && date === selected)) return;
+    navigateAfterDraft(() => selectView(next, date));
+  }
+
   function keyboard(event: KeyboardEvent) {
+    const target = event.target as HTMLElement;
     if (
       event.altKey ||
       event.ctrlKey ||
       event.metaKey ||
       event.defaultPrevented ||
-      (event.target as HTMLElement).closest(
-        "input,select,textarea,[contenteditable=true],[role=dialog],[role=menu],[role=combobox],[role=listbox]",
-      )
+      target.closest(
+        "input,select,textarea,[contenteditable=true],[role=menu],[role=combobox],[role=listbox]",
+      ) ||
+      (target.closest("[role=dialog]") && !target.closest("[data-planner-slot-editor]"))
     )
       return;
     const view = calendarViews[Number(event.key) - 1];
@@ -1006,22 +1038,31 @@ export function WeekPlanner({
       )}
       {editorTarget && (
         <WeekPlanEditor
-          key={`${editorTarget.plan?.id}:${editorTarget.taskId}:${editorTarget.date}:${editorTarget.intent}`}
+          key={editorKey}
           data={data}
           target={editorTarget}
-          onClose={() => {
-            setEditor(undefined);
-            setDismissedLink(true);
+          onClose={closeEditor}
+          onDraftChange={() => {
+            dirtyEditor.current = editorKey;
           }}
+          navigation={
+            pendingNavigation && {
+              stay: () => setPendingNavigation(undefined),
+              discard: () => {
+                closeEditor();
+                pendingNavigation();
+              },
+            }
+          }
           onSaved={(date, planId) => {
-            navigateDate(date);
             setExpandedDays((previous) => ({ ...previous, [date]: true }));
             setHighlightId(planId);
+            if (pendingNavigation) pendingNavigation();
+            else selectDate(date);
           }}
           calendarEnabled={calendarEnabled}
           onCalendarReview={() => {
-            setEditor(undefined);
-            setDismissedLink(true);
+            closeEditor();
             setCalendarOpen(true);
           }}
         />

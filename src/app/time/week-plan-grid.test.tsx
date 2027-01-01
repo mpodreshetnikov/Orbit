@@ -38,7 +38,7 @@ const imported = {
 it("continues a timed slot across midnight with keyboard handles at its real endpoints", async () => {
   const following = "2028-02-29";
   const slot = {
-    plan: { ...timed, starts_at: `${date}T23:45:00Z`, duration_minutes: 60 },
+    plan: { ...timed, starts_at: `${date}T23:45:00Z`, duration_minutes: 30 },
     title: "Overnight work",
     editable: true,
   };
@@ -72,10 +72,11 @@ it("continues a timed slot across midnight with keyboard handles at its real end
   expect(resize).not.toHaveBeenCalled();
   await user.keyboard("{ArrowUp}");
   end.focus();
-  await user.keyboard("{ArrowDown}");
+  await user.keyboard("{ArrowDown}{ArrowUp}");
   expect(resize.mock.calls).toEqual([
     [slot, date, "start", 1410],
-    [slot, following, "end", 60],
+    [slot, following, "end", 30],
+    [slot, following, "end", 0],
   ]);
 });
 
