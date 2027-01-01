@@ -35,6 +35,38 @@ const imported = {
   },
 } satisfies TimePlan;
 
+it("continues a timed slot across midnight with handles at its real endpoints", () => {
+  const following = "2028-02-29";
+  const slot = {
+    plan: { ...timed, starts_at: `${date}T23:45:00Z`, duration_minutes: 60 },
+    title: "Overnight work",
+    editable: true,
+  };
+  const resize = vi.fn();
+  render(
+    <NextIntlClientProvider locale="en" timeZone="UTC" messages={messages}>
+      <PlanWeekGrid
+        days={[date, following]}
+        selected={date}
+        today={date}
+        slots={[slot]}
+        canAdd={false}
+        onOpen={vi.fn()}
+        onAction={vi.fn()}
+        onDrop={vi.fn()}
+        onDragStart={vi.fn()}
+        onResize={resize}
+        pending={false}
+      />
+    </NextIntlClientProvider>,
+  );
+  const start = screen.getByRole("button", { name: "Adjust start of Overnight work" });
+  const end = screen.getByRole("button", { name: "Adjust end of Overnight work" });
+  expect(start.closest("[data-plan-id]")).not.toBe(end.closest("[data-plan-id]"));
+  fireEvent.keyDown(end, { key: "ArrowDown" });
+  expect(resize).toHaveBeenCalledWith(slot, following, "end", 60);
+});
+
 it.each([
   { view: "Day calendar", days: [date] },
   { view: "Week calendar", days: [date, "2028-02-29", "2028-03-01", "2028-03-02", "2028-03-03"] },

@@ -118,10 +118,11 @@ function backend({ plans = [], respond }: Options = {}) {
         due_date: "2028-03-17",
         number: 42,
         priority: 2,
+        state_id: "todo",
       },
     ],
     time_task_identifiers: [{ task_id: "draft", identifier: "HOME-42", is_current: true }],
-    time_workflow_states: [],
+    time_workflow_states: [{ id: "todo", team_id: "home", name: "Todo", type: "unstarted" }],
     time_teams: [{ id: "home", estimate_unit: "minutes" }],
     time_projects: [
       { id: "budget", name: "Budget", status: "active" },
@@ -129,6 +130,7 @@ function backend({ plans = [], respond }: Options = {}) {
     ],
     time_directions: [],
     time_project_teams: [],
+    time_read_goal_periods: [],
     time_weekly_goals: [],
     time_recurrence_series: [],
   };
@@ -236,6 +238,11 @@ function show({
 
 const button = (name: string) => screen.getByRole("button", { name });
 const select = (name: string) => screen.getByRole("combobox", { name });
+const sourceButton = (name: string) =>
+  within(screen.getByRole("group", { name: "Slot source" })).getByRole("button", {
+    name,
+    exact: true,
+  });
 const failure = (code: string, status = 400) =>
   Response.json({ code, message: "Failed" }, { status });
 
@@ -724,27 +731,28 @@ it("filters slots by source, team, project and planner owner", async () => {
   });
   const user = show({ view: "week" });
   await screen.findByRole("button", { name: "Budget task" });
-  await user.click(button("Planner filters"));
   expect(
     within(select("Project"))
       .getAllByRole("option")
       .map((option) => option.textContent),
   ).toEqual(["All projects", "Budget"]);
-  await user.selectOptions(select("Slot source"), "calendar");
+  await user.click(sourceButton("Calendar"));
   expect(screen.getByRole("button", { name: "Google meeting" })).toBeVisible();
   expect(screen.queryByRole("button", { name: "Budget task" })).not.toBeInTheDocument();
-  await user.selectOptions(select("Slot source"), "all");
+  await user.click(sourceButton("All"));
+  await user.click(button("Planner filters"));
   await user.selectOptions(select("Team"), "home");
   expect(screen.queryByRole("button", { name: "Google meeting" })).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Orbit meeting" })).not.toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Home meeting" })).toBeVisible();
   await user.selectOptions(select("Project"), "budget");
   expect(screen.queryByRole("button", { name: "Home meeting" })).not.toBeInTheDocument();
-  expect(screen.getByRole("status")).toHaveTextContent(/^Week plan · 0\/1 done40 min$/);
+  expect(screen.getByText("Week plan · 0/1 done").parentElement).toHaveTextContent("40 min");
   expect(screen.getByRole("button", { name: /^Planner filters/ })).toHaveTextContent(
     /^Planner filters\s*2$/,
   );
   await user.selectOptions(select("Project"), "");
+  await user.click(screen.getByRole("button", { name: /^Planner filters/ }));
   await user.selectOptions(select("Team"), "");
   expect(
     within(select("Whose plan"))
@@ -768,18 +776,53 @@ it("keeps the active source filter clearable when a teammate has only Orbit slot
   expect(await screen.findByText("My Google event")).toBeVisible();
   const filters = button("Planner filters");
   fireEvent.click(filters);
-  fireEvent.change(select("Slot source"), { target: { value: "calendar" } });
+  fireEvent.click(sourceButton("Calendar"));
   fireEvent.change(select("Whose plan"), { target: { value: peer.id } });
   await waitFor(() => expect(screen.queryByText("My Google event")).not.toBeInTheDocument());
   expect(await screen.findByRole("region", { name: messages.time.planner.weekGrid })).toBeVisible();
-  const source = select("Slot source");
-  expect(source).toHaveValue("calendar");
+  expect(sourceButton("Calendar")).toHaveAttribute("aria-pressed", "true");
   expect(filters).toHaveTextContent(/^Planner filters\s*2$/);
   expect(screen.queryByText("Ben's Orbit meeting")).not.toBeInTheDocument();
-  fireEvent.change(source, { target: { value: "all" } });
+  fireEvent.click(sourceButton("All"));
   expect(screen.getByText("Ben's Orbit meeting")).toBeVisible();
   expect(filters).toHaveTextContent(/^Planner filters\s*1$/);
-  expect(screen.queryByRole("combobox", { name: "Slot source" })).not.toBeInTheDocument();
+  expect(sourceButton("Calendar")).toHaveAttribute("aria-pressed", "false");
+});
+
+it("keeps all seven days visible, lets a collapsed day add a slot, and shows the weekly goals range", async () => {
+  backend({ plans: [plan("today", "Today meeting", { estimate_minutes: 75 })] });
+  const user = show({ view: "list" });
+  await screen.findByRole("button", { name: "Today meeting", exact: true });
+  const monday = button("Monday, March 13");
+  expect(monday).toHaveAttribute("aria-expanded", "false");
+  expect(button("Wednesday, March 15")).toHaveAttribute("aria-expanded", "true");
+  expect(button("Sunday, March 19")).toHaveAttribute("aria-expanded", "true");
+  expect(monday).toHaveTextContent("0/0");
+
+  await user.click(button("Add slot on Monday, March 13"));
+  const dialog = within(await screen.findByRole("dialog", { name: "Add slot", exact: true }));
+  expect(dialog.getByLabelText("Date", { exact: true })).toHaveValue("2028-03-13");
+  await user.click(dialog.getByRole("button", { name: "Cancel", exact: true }));
+  expect(monday).toHaveAttribute("aria-expanded", "false");
+
+  const goals = within(screen.getByRole("region", { name: "Weekly goals" }));
+  const goalToggle = goals.getByRole("button", { name: /Weekly goals/ });
+  expect(goalToggle).toHaveTextContent(/Mar.*13.*19/);
+  await user.click(goalToggle);
+  expect(goalToggle).toHaveAttribute("aria-expanded", "false");
+  expect(goalToggle).toHaveTextContent(/Mar.*13.*19/);
+});
+
+it("finds an unscheduled task by key and prefills the slot editor", async () => {
+  backend();
+  const user = show({ view: "list" });
+  await user.click(await screen.findByRole("button", { name: "Add to plan", exact: true }));
+  const panel = within(screen.getByRole("dialog", { name: "Add to plan", exact: true }));
+  await user.type(panel.getByRole("searchbox"), "home-42");
+  await user.click(panel.getByRole("button", { name: "Add Budget task to the plan" }));
+  const editor = within(await screen.findByRole("dialog", { name: "Add slot", exact: true }));
+  expect(editor.getByLabelText("Date", { exact: true })).toHaveValue(today);
+  expect(editor.getByText("HOME-42 · Budget task", { exact: true })).toBeVisible();
 });
 
 it("moves slots directly on a workday and asks for confirmation when dropping past the task due date", async () => {
@@ -800,7 +843,7 @@ it("moves slots directly on a workday and asks for confirmation when dropping pa
   expect(requests("time_apply_plan_action")).toEqual([]);
 
   fireEvent.drop(button("Thursday, March 16"), { dataTransfer: transfer });
-  await user.click(button("Thursday, March 16"));
+  await user.click(button("Go to Thursday, March 16"));
   const list = within(await screen.findByRole("list", { name: "Day plan" }));
   expect(list.getByRole("button", { name: "Budget task" })).toBeVisible();
   expect(requests("time_apply_plan_action")).toEqual([
@@ -918,10 +961,8 @@ it("reorders only editable slots in the day list and switches the accessible sor
       ],
     },
   ]);
-  fireEvent.click(button("Planner filters"));
   fireEvent.change(select("Day order"), { target: { value: "priority" } });
   await waitFor(() => expect(select("Day order")).toHaveValue("priority"));
-  fireEvent.keyDown(select("Day order"), { key: "Escape" });
   expect(screen.getByRole("button", { name: /^Planner filters/ })).toHaveTextContent(
     /^Planner filters\s*1$/,
   );
@@ -1157,10 +1198,8 @@ it("skips Google range work until the view includes calendar events outside the 
   await screen.findByRole("region", { name: messages.time.planner.dayGrid });
   expect(request("time_calendar_list_accounts")).toEqual([]);
   const filters = button("Planner filters");
-  fireEvent.click(filters);
-  fireEvent.change(select("Slot source"), { target: { value: "native" } });
+  fireEvent.click(sourceButton("Orbit"));
   expect(filters).toHaveTextContent("Planner filters1");
-  fireEvent.keyDown(select("Slot source"), { key: "Escape" });
   fireEvent.click(button("Previous period"));
   await waitFor(() =>
     expect(request("time_calendar_range").at(-1)).toMatchObject({
@@ -1170,16 +1209,15 @@ it("skips Google range work until the view includes calendar events outside the 
   );
   expect(request("time_calendar_list_accounts")).toEqual([]);
   expect(request("time_calendar_request_range")).toEqual([]);
-  expect(screen.getByText("No slots planned for this day.")).toBeVisible();
+  expect(screen.getByText("No slots match these filters.")).toBeVisible();
 
-  fireEvent.click(filters);
   fireEvent.change(select("Project"), { target: { value: "budget" } });
   expect(filters).toHaveTextContent("Planner filters2");
-  fireEvent.change(select("Slot source"), { target: { value: "calendar" } });
+  fireEvent.click(sourceButton("Calendar"));
   expect(request("time_calendar_list_accounts")).toEqual([]);
   fireEvent.change(select("Project"), { target: { value: "" } });
   expect(await screen.findByText(messages.time.googleCalendar.rangeOutside)).toBeVisible();
-  expect(screen.queryByText("No slots planned for this day.")).not.toBeInTheDocument();
+  expect(screen.queryByText("No slots match these filters.")).not.toBeInTheDocument();
   expect(request("time_calendar_request_range")).toEqual([
     { p_workspace_id: "w", p_from: "2028-03-14", p_to: "2028-03-14" },
   ]);
@@ -2067,22 +2105,21 @@ describe("Week planner controls", () => {
         endpoint === "time_calendar_range" ? Response.json(rows) : undefined,
     });
     show({ view: "list" });
-    const summary = (date: string) =>
-      screen.queryByText(date, { exact: true, selector: "summary" });
+    const summary = (date: string) => screen.queryByRole("button", { name: date, exact: true });
     expect(
-      await screen.findByText("Monday, March 13", { exact: true, selector: "summary" }),
+      await screen.findByRole("button", { name: "Monday, March 13", exact: true }),
     ).toBeVisible();
     expect(summary("Sunday, March 19")).toBeVisible();
     expect(summary("Saturday, March 11")).not.toBeInTheDocument();
     expect(summary("Tuesday, March 21")).not.toBeInTheDocument();
     fireEvent.click(button(text.loadEarlierDays));
     expect(
-      await screen.findByText("Saturday, March 11", { exact: true, selector: "summary" }),
+      await screen.findByRole("button", { name: "Saturday, March 11", exact: true }),
     ).toBeVisible();
     expect(summary("Tuesday, March 21")).not.toBeInTheDocument();
     fireEvent.click(button(text.loadLaterDays));
     expect(
-      await screen.findByText("Tuesday, March 21", { exact: true, selector: "summary" }),
+      await screen.findByRole("button", { name: "Tuesday, March 21", exact: true }),
     ).toBeVisible();
     expect(requests("time_calendar_range").at(-1)).toEqual({
       p_workspace_id: "w",

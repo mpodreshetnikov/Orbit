@@ -67,14 +67,17 @@ describe("week planner", () => {
   it("counts date-only estimates and timed duration while excluding canceled and all-day effort", () => {
     expect(
       planTotals([
-        slot({ duration_minutes: 60, estimate_minutes: 120, completed_at: "done" }),
-        slot({ time_mode: "date_only", estimate_minutes: 45 }),
-        slot({ time_mode: "date_only", estimate_minutes: null }),
-        slot({ time_mode: "all_day", estimate_minutes: null }),
-        slot({ time_mode: "all_day", estimate_minutes: 75 }),
-        slot({ duration_minutes: 90, canceled_at: "canceled" }),
+        slot({ id: "timed", duration_minutes: 60, estimate_minutes: 120, completed_at: "done" }),
+        slot({ id: "timed", duration_minutes: 60, estimate_minutes: 120, completed_at: "done" }),
+        slot({ id: "estimated", time_mode: "date_only", estimate_minutes: 45 }),
+        slot({ id: "without-estimate", time_mode: "date_only", estimate_minutes: null }),
+        slot({ id: "all-day", time_mode: "all_day", estimate_minutes: null }),
+        slot({ id: "all-day-estimate", time_mode: "all_day", estimate_minutes: 75 }),
+        slot({ id: "estimated-zero", time_mode: "date_only", estimate_minutes: 0 }),
+        slot({ id: "canceled", duration_minutes: 90, canceled_at: "canceled" }),
+        slot({ id: "trashed", duration_minutes: 90, deleted_at: "removed" }),
       ]),
-    ).toEqual({ minutes: 105, unestimated: 2, done: 1, total: 5 });
+    ).toEqual({ minutes: 105, unestimated: 2, done: 1, total: 6 });
   });
 
   it("reuses a lane when a simultaneous event has ended without affecting a later group", () => {

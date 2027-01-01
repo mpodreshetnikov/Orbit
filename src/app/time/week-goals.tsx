@@ -402,7 +402,7 @@ export function WeekGoals({
   );
 }
 
-function NewGoal({
+export function NewGoal({
   workspaceId,
   week,
   projectId,

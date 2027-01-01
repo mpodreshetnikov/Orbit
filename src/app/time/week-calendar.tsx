@@ -2,11 +2,11 @@
 
 import React, { useId, type DragEvent } from "react";
 import { useLocale, useTranslations } from "next-intl";
-import { ArrowRight } from "lucide-react";
+import { ArrowRight, ChevronDown, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { CalendarSlotWarning, useCalendarSlotLabel } from "./calendar-slot";
-import { PlanDayList, PlanDayLoad, usePlanSlotClock } from "./week-plan-day";
+import { PlanDayList, PlanDayLoad, usePlanDuration, usePlanSlotClock } from "./week-plan-day";
 import {
   planAppearsOn,
   planTotals,
@@ -30,7 +30,10 @@ type CalendarDatesProps = {
 function dropOn(onDrop: CalendarDatesProps["onDrop"], date: string) {
   return {
     onDragOver: (event: DragEvent) => {
-      if (event.dataTransfer.types.includes("application/x-orbit-plan")) {
+      if (
+        event.dataTransfer.types.includes("application/x-orbit-plan") ||
+        event.dataTransfer.types.includes("application/x-orbit-task")
+      ) {
         event.preventDefault();
         event.dataTransfer.dropEffect = "move";
       }
@@ -289,7 +292,17 @@ export function CalendarAgenda({
   onDrop,
   controls,
   visibleRange,
-}: CalendarDatesProps & { visibleRange?: { from: string; to: string } }) {
+  expanded,
+  setExpanded,
+  add,
+  highlightId,
+}: CalendarDatesProps & {
+  visibleRange: { from: string; to: string };
+  expanded: Record<string, boolean>;
+  setExpanded: (date: string, value: boolean) => void;
+  add?: (date: string) => void;
+  highlightId?: string;
+}) {
   const t = useTranslations("time.planner");
   const locale = useLocale();
   const weekdays = new Intl.DateTimeFormat(locale, { weekday: "short", timeZone: "UTC" });
@@ -299,25 +312,34 @@ export function CalendarAgenda({
     month: "long",
     timeZone: "UTC",
   });
-  const byDay = slotsByDay(
-    slots,
-    // Without a lower bound, every ISO date sorts after "" and each slot starts on its own date.
-    visibleRange?.from ?? "",
-    visibleRange?.to ??
-      [dates[dates.length - 1], ...slots.map(({ plan }) => plan.plan_date)].sort().at(-1)!,
-  );
+  const agendaId = useId();
+  const byDay = slotsByDay(slots, visibleRange.from, visibleRange.to);
+  const agendaDays = new Set(dates);
+  for (const date of byDay.keys()) agendaDays.add(date);
   return (
-    <div className="min-w-0 rounded-xl border bg-card">
-      <div className="grid grid-cols-7 border-b p-1.5 sm:p-2" role="group" aria-label={t("days")}>
+    <div className="min-w-0">
+      <div
+        className="mb-2 grid grid-cols-7 rounded-lg border p-1 sm:hidden"
+        role="group"
+        aria-label={t("days")}
+      >
         {dates.map((date) => (
           <button
             key={date}
             type="button"
             aria-pressed={selected === date}
             aria-current={date === today ? "date" : undefined}
-            aria-label={weekdaysFull.format(new Date(`${date}T00:00:00Z`))}
+            aria-label={t("goToDay", { date: weekdaysFull.format(new Date(`${date}T00:00:00Z`)) })}
             {...dropOn(onDrop, date)}
-            onClick={() => select(date)}
+            onClick={() => {
+              setExpanded(date, true);
+              select(date);
+              requestAnimationFrame(() =>
+                document
+                  .getElementById(`${agendaId}-${date}`)
+                  ?.scrollIntoView?.({ block: "start" }),
+              );
+            }}
             className={cn(
               "grid min-h-12 place-items-center rounded-lg px-0.5 py-1 text-xs first-letter:uppercase hover:bg-muted",
               selected === date &&
@@ -329,34 +351,84 @@ export function CalendarAgenda({
           </button>
         ))}
       </div>
-      <div className="grid min-w-0 gap-2 p-3 sm:p-4">
-        {[...new Set([selected, ...byDay.keys()])].sort().map((date) => {
+      <div className="grid min-w-0 gap-3">
+        {[...agendaDays].sort().map((date) => {
           const entries = byDay.get(date) ?? [];
+          const label = weekdaysFull.format(new Date(`${date}T00:00:00Z`));
+          const open = expanded[date] ?? (date >= today || date === selected);
+          const detailId = `${agendaId}-details-${date}`;
           return (
-            <details
+            <section
               key={date}
-              open={date === selected ? true : undefined}
-              className="min-w-0 rounded-lg border p-2.5"
+              id={`${agendaId}-${date}`}
+              className="min-w-0 scroll-mt-20"
+              {...dropOn(onDrop, date)}
             >
-              <summary
-                {...dropOn(onDrop, date)}
-                className="cursor-pointer text-sm font-medium first-letter:uppercase"
-              >
-                {weekdaysFull.format(new Date(`${date}T00:00:00Z`))}{" "}
-                {(entries.length > 0 || controls.empty !== null) && (
-                  <span className="font-normal tabular-nums text-muted-foreground">
-                    · {entries.length}
-                  </span>
+              <div className="flex min-w-0 items-center gap-1 border-b bg-muted/25 px-1">
+                <h3 className="min-w-0 flex-1">
+                  <button
+                    type="button"
+                    aria-label={label}
+                    aria-expanded={open}
+                    aria-controls={detailId}
+                    aria-current={date === today ? "date" : undefined}
+                    className={cn(
+                      "flex min-h-10 w-full flex-wrap items-center justify-between gap-x-2 gap-y-0.5 rounded px-1.5 text-left text-sm font-semibold",
+                      date === today && "text-teal-700 dark:text-teal-400",
+                    )}
+                    onClick={() => setExpanded(date, !open)}
+                  >
+                    <span className="flex items-center gap-1.5 first-letter:uppercase">
+                      <ChevronDown
+                        aria-hidden
+                        className={cn("size-3.5 shrink-0", !open && "-rotate-90")}
+                      />
+                      {label}
+                    </span>
+                    {(entries.length > 0 || controls.empty !== null) && (
+                      <AgendaWorkload slots={entries} day={date} goal={goal} />
+                    )}
+                  </button>
+                </h3>
+                {add && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    className="size-9 shrink-0"
+                    aria-label={t("addOnDay", { date: label })}
+                    onClick={() => add(date)}
+                  >
+                    <Plus aria-hidden />
+                  </Button>
                 )}
-              </summary>
-              <div className="mt-2 grid min-w-0 gap-2">
-                <PlanDayLoad plans={entries.map(({ plan }) => plan)} goal={goal} />
-                <PlanDayList slots={entries} {...controls} hideCalendarIcons />
               </div>
-            </details>
+              <div id={detailId} hidden={!open}>
+                {open && (
+                  <PlanDayList slots={entries} {...controls} compact highlightId={highlightId} />
+                )}
+              </div>
+            </section>
           );
         })}
       </div>
     </div>
+  );
+}
+
+function AgendaWorkload({ slots, day, goal }: { slots: PlanSlot[]; day: string; goal?: number }) {
+  const t = useTranslations("time.planner");
+  const totals = planTotals(slots.map(({ plan }) => plan).filter((plan) => plan.plan_date === day));
+  const duration = usePlanDuration(totals.minutes);
+  return (
+    <span className="flex flex-wrap gap-x-2 text-xs font-normal tabular-nums text-muted-foreground">
+      <span>
+        {totals.done}/{totals.total}
+      </span>
+      <span className={goal && totals.minutes > goal ? "font-medium text-destructive" : undefined}>
+        {duration}
+      </span>
+      {totals.unestimated > 0 && <span>{t("unestimated", { count: totals.unestimated })}</span>}
+    </span>
   );
 }

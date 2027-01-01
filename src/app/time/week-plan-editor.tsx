@@ -48,7 +48,7 @@ type EditorProps = {
   data: TimeWorkspace;
   target: PlanEditorTarget;
   onClose: () => void;
-  onSaved?: (date: string) => void;
+  onSaved?: (date: string, planId?: string) => void;
   calendarEnabled?: boolean;
   onCalendarReview?: () => void;
 };
@@ -229,10 +229,7 @@ function PlanForm({
       : null;
   const durationValue =
     duration ??
-    (taskEstimate && taskEstimate <= 1440
-      ? taskEstimate
-      : preferences.default_slot_minutes
-    ).toString();
+    (taskEstimate ? Math.min(taskEstimate, 1440) : preferences.default_slot_minutes).toString();
   const estimateValue = estimate ?? (taskEstimate ? String(taskEstimate) : "");
   const identifiers = new Map(
     tasks.identifiers
@@ -318,8 +315,8 @@ function PlanForm({
     }
     setError(undefined);
     try {
-      await mutation.mutateAsync(action);
-      onSaved?.(date);
+      const saved = await mutation.mutateAsync(action);
+      onSaved?.(date, saved && "id" in saved && typeof saved.id === "string" ? saved.id : plan?.id);
       onClose();
     } catch (failure) {
       setError(
