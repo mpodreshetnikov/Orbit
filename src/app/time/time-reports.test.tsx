@@ -215,25 +215,27 @@ describe("Time reports", () => {
     });
 
     fireEvent.change(select("Scope"), { target: { value: "team" } });
-    expect(select("Team")).toHaveValue("garden");
-    expect(screen.queryByRole("option", { name: "Archive" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("option", { name: "Planner" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("option", { name: "Ana" })).not.toBeInTheDocument();
-    fireEvent.change(select("Member"), { target: { value: "ben" } });
-    fireEvent.change(select("Team"), { target: { value: "house" } });
-    expect(select("Member")).toHaveValue("");
-    fireEvent.change(select("Member"), { target: { value: "ana" } });
+    const team = select("Team");
+    const member = select("Member");
+    expect(team).toHaveValue("garden");
+    expect(within(team).queryByText("Archive")).not.toBeInTheDocument();
+    expect(within(member).queryByText("Planner")).not.toBeInTheDocument();
+    expect(within(member).queryByText("Ana")).not.toBeInTheDocument();
+    fireEvent.change(member, { target: { value: "ben" } });
+    fireEvent.change(team, { target: { value: "house" } });
+    expect(member).toHaveValue("");
+    fireEvent.change(member, { target: { value: "ana" } });
 
     fireEvent.click(screen.getByText("Filters · 2"));
-    expect(screen.queryByRole("option", { name: "Summer" })).not.toBeInTheDocument();
+    expect(within(select("Direction")).queryByText("Summer")).not.toBeInTheDocument();
     fireEvent.change(select("Direction"), { target: { value: "spring" } });
     fireEvent.change(select("Recorded by"), { target: { value: "manual" } });
-    fireEvent.click(screen.getByRole("checkbox", { name: "Only unplanned" }));
-    fireEvent.click(screen.getByRole("checkbox", { name: "Only needs review" }));
-    fireEvent.click(screen.getByRole("checkbox", { name: "Include time without a project" }));
-    fireEvent.click(screen.getByRole("checkbox", { name: "Apple trees" }));
-    fireEvent.click(screen.getByRole("checkbox", { name: "Zinnias" }));
-    fireEvent.click(screen.getByRole("checkbox", { name: "Apple trees" }));
+    fireEvent.click(screen.getByLabelText("Only unplanned"));
+    fireEvent.click(screen.getByLabelText("Only needs review"));
+    fireEvent.click(screen.getByLabelText("Include time without a project"));
+    fireEvent.click(screen.getByLabelText("Apple trees"));
+    fireEvent.click(screen.getByLabelText("Zinnias"));
+    fireEvent.click(screen.getByLabelText("Apple trees"));
     expect(hooks.report).toHaveBeenLastCalledWith(
       expect.objectContaining({
         members: ["ana"],
@@ -620,8 +622,8 @@ describe("Time report export", () => {
 });
 
 describe("Time report export boundaries", () => {
-  function showExport(scope: "me" | "workspace" = "me") {
-    const options = readReportOptions(new URLSearchParams({ scope }));
+  function showExport(scope: "me" | "workspace" | "team" = "me", data = workspace) {
+    const options = readReportOptions(new URLSearchParams({ scope, team: "house" }));
     const period = { from: "2026-03-08", to: "2026-03-09" };
     const zone = "America/New_York";
     const input = reportQuery(workspace, period, zone, options);
@@ -629,7 +631,7 @@ describe("Time report export boundaries", () => {
     return render(
       <NextIntlClientProvider locale="en" messages={messages} timeZone="UTC">
         <TimeReportExport
-          data={workspace}
+          data={data}
           input={input}
           period={period}
           options={options}
@@ -655,7 +657,11 @@ describe("Time report export boundaries", () => {
     showExport("workspace");
     selectFormat("Print or save as PDF");
     await waitFor(() => expect(hooks.audit).toHaveBeenCalledOnce());
-    expect(button("Preparing…")).toBeDisabled();
+    const trigger = button("Preparing…");
+    expect(trigger).toBeDisabled();
+    fireEvent.click(trigger);
+    expect(screen.queryByRole("menuitem")).not.toBeInTheDocument();
+    expect(hooks.exportSlices).toHaveBeenCalledOnce();
     expect(print).not.toHaveBeenCalled();
     expect(screen.queryByRole("article", { hidden: true })).not.toBeInTheDocument();
     expect(hooks.audit).toHaveBeenLastCalledWith({
@@ -711,6 +717,28 @@ describe("Time report export boundaries", () => {
     expect(screen.getByRole("alert")).toHaveTextContent("Could not export this report.");
     expect(download).not.toHaveBeenCalled();
     expect(button("Export")).toBeEnabled();
+  });
+
+  it("does not print an unrelated name if the requested team is missing from the directory", async () => {
+    hooks.exportSlices.mockResolvedValue([]);
+    vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame"] });
+    const print = vi.spyOn(window, "print").mockImplementation(() => {});
+    showExport("team", { ...workspace, teams: workspace.teams.slice(0, 1) });
+    selectFormat("Print or save as PDF");
+    const article = await screen.findByRole("article", { hidden: true });
+    act(() => {
+      vi.advanceTimersToNextFrame();
+    });
+    expect(print).toHaveBeenCalledOnce();
+    expect(within(article).getByText("America/New_York")).toBeInTheDocument();
+    expect(hooks.audit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        input: expect.objectContaining({
+          filters: expect.objectContaining({ team_ids: ["house"] }),
+        }),
+      }),
+    );
+    fireEvent(window, new Event("afterprint"));
   });
 
   it("prints personal scope with a fallback record title and the interval's own time zone", async () => {

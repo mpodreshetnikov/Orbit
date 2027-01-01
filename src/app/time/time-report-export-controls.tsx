@@ -83,6 +83,7 @@ export function TimeReportExport(props: ExportProps) {
   }, [print]);
 
   async function start(mode: ExportMode) {
+    // Stryker disable next-line ConditionalExpression: selecting an item closes the menu and its only trigger is disabled while busy.
     if (busy) return;
     setError(undefined);
     setBusy(true);
