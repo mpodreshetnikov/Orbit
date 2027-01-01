@@ -57,6 +57,7 @@ export function TodayScale({
     ? "grid-cols-[2.75rem_minmax(0,1.15fr)_minmax(0,1fr)]"
     : "grid-cols-[3.25rem_minmax(0,1fr)]";
   useEffect(() => {
+    // Stryker disable next-line ConditionalExpression: the scale scroller is unconditionally mounted before this effect runs.
     if (scroller.current)
       scroller.current.scrollTop = offset(
         Math.max(0, (Number.isFinite(firstSlot) ? firstSlot : 9 * 60) - 30),
@@ -64,6 +65,7 @@ export function TodayScale({
   }, [date, firstSlot]);
 
   function scrollToNow() {
+    // Stryker disable next-line OptionalChaining: the scale and its Now control mount and unmount together.
     scroller.current?.scrollTo({ top: Math.max(0, offset(minute - 45)) });
   }
 

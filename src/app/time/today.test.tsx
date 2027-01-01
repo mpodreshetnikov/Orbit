@@ -4,6 +4,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import userEvent from "@testing-library/user-event";
 import { NextIntlClientProvider } from "next-intl";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { tasksKey } from "@/hooks/time-query-keys";
 import type { TimePlan } from "@/hooks/use-time-plans";
 import type { TrackingEntry } from "@/hooks/use-time-tracking-entries";
 import type { TimeTask } from "@/hooks/use-time-tasks";
@@ -14,6 +15,7 @@ import { TodayOverdue } from "./today-overdue";
 import { TodayScale } from "./today-scale";
 
 const fetchDb = vi.hoisted(() => vi.fn<typeof fetch>());
+const readSession = vi.hoisted(() => vi.fn<() => Promise<void>>());
 
 vi.mock("@/lib/supabase", async () => {
   const { createClient } = await import("@supabase/supabase-js");
@@ -27,7 +29,10 @@ vi.mock("@/lib/supabase", async () => {
       from: db.from.bind(db),
       rpc: db.rpc.bind(db),
       auth: {
-        getSession: async () => ({ data: { session } }),
+        getSession: async () => {
+          await readSession();
+          return { data: { session } };
+        },
         onAuthStateChange: (listener: (event: string, value: typeof session) => void) => {
           listener("INITIAL_SESSION", session);
           return { data: { subscription: { unsubscribe: () => {} } } };
@@ -205,14 +210,15 @@ function backend({ tasks = [], plans = [], respond }: Options = {}) {
 
 function show(workspace = data) {
   const user = userEvent.setup();
+  const cache = new QueryClient();
   const ui = render(
-    <QueryClientProvider client={new QueryClient()}>
+    <QueryClientProvider client={cache}>
       <NextIntlClientProvider locale="en" timeZone="UTC" messages={messages}>
         <TimeToday data={workspace} />
       </NextIntlClientProvider>
     </QueryClientProvider>,
   );
-  return { user, ui };
+  return { user, ui, cache };
 }
 
 const failure = (code: string, status = 400) =>
@@ -222,6 +228,7 @@ const selectDay = (date: string) =>
   fireEvent.change(screen.getByLabelText("Selected day"), { target: { value: date } });
 
 beforeEach(() => {
+  readSession.mockReset();
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(new Date(`${day}T12:15:00Z`));
 });
@@ -397,12 +404,14 @@ it("shows a teammate's local day after a time-zone failure and scopes slot creat
   expect(await screen.findByRole("button", { name: "Morning review" })).toBeVisible();
   expect(screen.queryByRole("meter", { name: "Day goal" })).not.toBeInTheDocument();
   expect(screen.getByLabelText("Selected day")).toHaveValue("2028-03-16");
-  expect(requests("time_calendar_range").at(-1)).toEqual({
-    p_workspace_id: "w",
-    p_member_id: "ben",
-    p_from: "2028-03-16",
-    p_to: "2028-03-16",
-  });
+  expect(requests("time_calendar_range").slice(1)).toEqual([
+    {
+      p_workspace_id: "w",
+      p_member_id: "ben",
+      p_from: "2028-03-16",
+      p_to: "2028-03-16",
+    },
+  ]);
   await user.click(button("Add to plan"));
   const dialog = within(await screen.findByRole("dialog", { name: "Add slot" }));
   expect(await dialog.findByLabelText("Date", { exact: true })).toHaveValue("2028-03-16");
@@ -440,7 +449,7 @@ it("blocks scheduling on another member's plan without team admin rights", async
 it("retries a failed day query without clearing the selected day", async () => {
   let available = false;
   const date = "2028-03-16";
-  backend({
+  const requests = backend({
     plans: [plan("later", "Recovered review", { plan_date: date })],
     respond: ({ endpoint, fields }) =>
       endpoint === "time_calendar_range" && fields.p_from === date && !available
@@ -456,6 +465,28 @@ it("retries a failed day query without clearing the selected day", async () => {
   expect(await screen.findByRole("button", { name: "Recovered review" })).toBeVisible();
   expect(screen.getByLabelText("Selected day")).toHaveValue(date);
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  expect(requests("time_planner_member_zone")).toHaveLength(0);
+});
+
+it("keeps a teammate's resolved zone when retrying their day plan", async () => {
+  let available = false;
+  const requests = backend({
+    plans: [plan("peer-slot", "Morning review", { member_id: peer.id, plan_date: "2028-03-16" })],
+    respond: ({ endpoint, fields }) =>
+      endpoint === "time_calendar_range" && fields.p_member_id === peer.id && !available
+        ? failure("503", 503)
+        : undefined,
+  });
+  const { user } = show();
+  await screen.findByRole("meter");
+  await user.selectOptions(screen.getByRole("combobox", { name: "Planner owner" }), peer.id);
+  expect(await screen.findByRole("alert")).toHaveTextContent("Could not load the day plan.");
+  available = true;
+  await user.click(button("Retry"));
+  expect(await screen.findByRole("button", { name: "Morning review" })).toBeVisible();
+  expect(requests("time_planner_member_zone")).toEqual([
+    { p_workspace_id: "w", p_member_id: peer.id },
+  ]);
 });
 
 it("reuses a failed quick-schedule request and sends past dates through confirmation", async () => {
@@ -467,6 +498,10 @@ it("reuses a failed quick-schedule request and sends past dates through confirma
     tasks: [due, unscheduled],
     plans,
     respond: ({ endpoint }) => {
+      if (endpoint === "time_apply_plan_action") {
+        plans.length = 0;
+        return Response.json("task-slot");
+      }
       if (endpoint !== "time_create_plan") return undefined;
       if (!available) return failure("PT409", 409);
       plans.push(plan("task-slot", null, { kind: "task", task_id: due.id }));
@@ -498,6 +533,16 @@ it("reuses a failed quick-schedule request and sends past dates through confirma
     },
     writes[0],
   ]);
+  await user.click(button("Actions for Draft budget"));
+  await user.click(screen.getByRole("menuitem", { name: "Cancel slot" }));
+  const availableAgain = within(await screen.findByRole("region", { name: "Task dates" }));
+  await user.click(availableAgain.getByRole("button", { name: "For today" }));
+  expect(await screen.findByRole("button", { name: "Draft budget" })).toBeVisible();
+  expect(requests("time_create_plan")[2]).toEqual({
+    ...writes[0],
+    p_request_id: expect.any(String),
+  });
+  expect(requests("time_create_plan")[2].p_request_id).not.toBe(writes[0].p_request_id);
   await user.click(button("Previous day"));
   const goalTasks = within(await screen.findByRole("region", { name: "Weekly goal tasks" }));
   expect(goalTasks.getByText("Collect approvals", { exact: true })).toBeVisible();
@@ -507,7 +552,7 @@ it("reuses a failed quick-schedule request and sends past dates through confirma
     await editor.findByText("The selected day has already passed.", { exact: true }),
   ).toBeVisible();
   expect(editor.getByLabelText("Date", { exact: true })).toHaveValue("2028-03-14");
-  expect(requests("time_create_plan")).toHaveLength(2);
+  expect(requests("time_create_plan")).toHaveLength(3);
 });
 
 it("retains a failed due-date edit, then clears the old task date on success", async () => {
@@ -553,6 +598,39 @@ it("retains a failed due-date edit, then clears the old task date on success", a
   );
 });
 
+it("keeps a date editor open during a pending save and permits Escape after it fails", async () => {
+  const result = Promise.withResolvers<Response>();
+  const requests = backend({
+    tasks: [task("draft", "Draft budget", { due_date: day })],
+    respond: ({ endpoint }) => (endpoint === "time_update_task" ? result.promise : undefined),
+  });
+  const { user } = show();
+  await user.click(await screen.findByRole("button", { name: "Move date" }));
+  const dialog = screen.getByRole("dialog", { name: "Move date" });
+  const editor = within(dialog);
+  fireEvent.change(editor.getByLabelText("Task date"), { target: { value: "2028-03-16" } });
+  await user.click(editor.getByRole("button", { name: "Save" }));
+  await waitFor(() =>
+    expect(requests("time_update_task")).toEqual([
+      {
+        p_workspace_id: "w",
+        p_task_id: "draft",
+        p_expected_revision: 3,
+        p_patch: { due_date: "2028-03-16" },
+      },
+    ]),
+  );
+  expect(editor.getByRole("button", { name: "Cancel" })).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Add to plan", hidden: true })).toBeDisabled();
+  await user.keyboard("{Escape}");
+  expect(dialog).toBeVisible();
+  await act(async () => result.resolve(failure("503", 503)));
+  expect(await editor.findByRole("alert")).toHaveTextContent("Changes were not saved.");
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(dialog).not.toBeInTheDocument());
+  expect(button("Add to plan")).toBeEnabled();
+});
+
 it("offers parent-only completion after the server requires a subtask decision", async () => {
   const parent = task("draft", "Draft budget");
   const child = task("approvals", "Collect approvals", { parent_task_id: parent.id });
@@ -573,6 +651,7 @@ it("offers parent-only completion after the server requires a subtask decision",
   await user.click(await screen.findByRole("button", { name: "Complete Draft budget" }));
   const confirm = within(await screen.findByRole("dialog", { name: "Complete parent task" }));
   expect(confirm.getByText("This task has 1 open subtask.", { exact: true })).toBeVisible();
+  expect(confirm.queryByText(messages.time.task.blockedWarning)).not.toBeInTheDocument();
   await user.click(confirm.getByRole("button", { name: "Only the parent" }));
   await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
   expect(screen.getByRole("region", { name: "Weekly goal tasks" })).toHaveTextContent(
@@ -586,6 +665,80 @@ it("offers parent-only completion after the server requires a subtask decision",
     p_state_id: "done",
   };
   expect(requests("time_complete_task")).toEqual([common, { ...common, p_mode: "parent" }]);
+});
+
+it("handles an ordinary task conflict without opening the family completion dialog", async () => {
+  const requests = backend({
+    tasks: [task("draft", "Draft budget", { due_date: day })],
+    plans: [plan("planned-draft", null, { kind: "task", task_id: "draft" })],
+    respond: ({ endpoint }) =>
+      endpoint === "time_complete_task" ? failure("PT409", 409) : undefined,
+  });
+  const { user } = show();
+  await user.click(await screen.findByRole("button", { name: "Actions for Draft budget" }));
+  await user.click(screen.getByRole("menuitem", { name: messages.time.planner.completeTask }));
+  expect(await screen.findByRole("alert")).toHaveTextContent(
+    "The item changed. Review the latest values and try again.",
+  );
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  expect(requests("time_complete_task")).toEqual([
+    { p_workspace_id: "w", p_task_id: "draft", p_expected_revision: 3, p_state_id: "done" },
+  ]);
+});
+
+it("reports a session failure during quick scheduling without treating it as a slot conflict", async () => {
+  const requests = backend({ tasks: [task("draft", "Draft budget", { due_date: day })] });
+  const { user } = show();
+  const dated = within(await screen.findByRole("region", { name: "Task dates" }));
+  readSession.mockRejectedValueOnce(
+    Object.assign(new Error("Unexpected session error"), { code: "PT409" }),
+  );
+  await user.click(dated.getByRole("button", { name: "For today" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Changes were not saved.");
+  expect(dated.getByText("Draft budget")).toBeVisible();
+  expect(requests("time_create_plan")).toHaveLength(0);
+});
+
+it.each([
+  { role: "guest", taskTeam: "home" },
+  { role: "member", taskTeam: "old" },
+])(
+  "does not complete tasks from editable slots when $role cannot write in $taskTeam",
+  async ({ role, taskTeam }) => {
+    const requests = backend({
+      tasks: [task("draft", "Draft budget", { team_id: taskTeam })],
+      plans: [plan("draft-slot", null, { kind: "task", task_id: "draft" })],
+      respond: ({ endpoint }) =>
+        endpoint === "time_workflow_states"
+          ? Response.json([
+              { id: "done", type: "completed", is_type_default: true, team_id: taskTeam },
+            ])
+          : undefined,
+    });
+    const { user } = show({ ...data, me: { ...me, role } });
+    await user.click(await screen.findByRole("button", { name: "Actions for Draft budget" }));
+    await user.click(screen.getByRole("menuitem", { name: messages.time.planner.completeTask }));
+    expect(screen.getByRole("button", { name: "Draft budget" })).toBeVisible();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(requests("time_complete_task")).toHaveLength(0);
+  },
+);
+
+it("does not attempt completion until a default completed state is available", async () => {
+  const requests = backend({
+    tasks: [task("draft", "Draft budget")],
+    respond: ({ endpoint }) =>
+      endpoint === "time_workflow_states"
+        ? Response.json([
+            { id: "alternate", team_id: "home", type: "completed", is_type_default: false },
+          ])
+        : undefined,
+  });
+  const { user } = show();
+  await user.click(await screen.findByRole("button", { name: "Complete Draft budget" }));
+  expect(screen.getByRole("button", { name: "Complete Draft budget" })).toBeEnabled();
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  expect(requests("time_complete_task")).toHaveLength(0);
 });
 
 it("opens the overdue review and moves an elapsed timed task to today's unscheduled list", async () => {
@@ -637,7 +790,14 @@ it("opens the overdue review and moves an elapsed timed task to today's unschedu
 });
 
 it("filters recorded items on the day scale while the daily time goal still reflects all work", async () => {
-  function interval(id: string, title: string, taskId: string | null, start: string, end: string) {
+  function interval(
+    id: string,
+    title: string,
+    taskId: string | null,
+    start: string,
+    end: string,
+    approximate = false,
+  ) {
     return {
       id,
       member_id: me.id,
@@ -647,7 +807,7 @@ it("filters recorded items on the day scale while the daily time goal still refl
       source: "manual",
       revision: 1,
       session_id: id,
-      is_time_approximate: false,
+      is_time_approximate: approximate,
       session: { id, title, task_id: taskId, is_unplanned: false },
     };
   }
@@ -658,6 +818,7 @@ it("filters recorded items on the day scale while the daily time goal still refl
             interval("other-record", "Unrelated task", "other", "07:30", "08:00"),
             interval("draft-record", "Draft editing", "draft", "08:00", "09:00"),
             interval("email-record", "Email cleanup", null, "09:30", "10:00"),
+            interval("approx-record", "Lookup notes", "draft", "10:00", "10:30", true),
           ])
         : undefined,
   });
@@ -665,21 +826,29 @@ it("filters recorded items on the day scale while the daily time goal still refl
   expect(button("Add time")).toBeVisible();
   expect(await screen.findByRole("meter", { name: "Daily time goal" })).toHaveAttribute(
     "aria-valuenow",
-    "7200",
+    "9000",
   );
+  expect(screen.getByRole("heading", { name: "Recorded time" })).toBeVisible();
+  expect(
+    screen.queryByRole("heading", { name: "Recorded without an exact time" }),
+  ).not.toBeInTheDocument();
   expect(screen.getByText("Draft editing", { exact: true })).toBeVisible();
   expect(screen.getByText("Email cleanup", { exact: true })).toBeVisible();
   await user.click(button("Day scale"));
   const scale = within(screen.getByRole("region", { name: "Day scale" }));
   expect(scale.getByRole("button", { name: "Draft editing" })).toBeEnabled();
   expect(scale.getByRole("button", { name: "Email cleanup" })).toBeEnabled();
+  expect(screen.queryByRole("heading", { name: "Recorded time" })).not.toBeInTheDocument();
+  expect(screen.getByRole("heading", { name: "Recorded without an exact time" })).toBeVisible();
+  expect(screen.getByText("Lookup notes", { exact: true })).toBeVisible();
+  expect(screen.getAllByText("Draft editing", { exact: true })).toHaveLength(1);
   await user.selectOptions(screen.getByRole("combobox", { name: "Filter by goal" }), "budget");
   expect(scale.getByRole("button", { name: "Draft editing" })).toBeEnabled();
   expect(scale.queryByRole("button", { name: "Email cleanup" })).not.toBeInTheDocument();
   expect(scale.queryByRole("button", { name: "Unrelated task" })).not.toBeInTheDocument();
   expect(screen.getByRole("meter", { name: "Daily time goal" })).toHaveAttribute(
     "aria-valuenow",
-    "7200",
+    "9000",
   );
 });
 
@@ -716,6 +885,7 @@ it("persists weekly goal disclosure on the owner's plan and respects their chose
   const summary = await screen.findByText("2 weekly goals", { exact: true });
   expect(screen.getByRole("meter")).toHaveAttribute("aria-valuetext", "Planned 60 of 60 min");
   expect(summary.closest("details")).not.toHaveAttribute("open");
+  fireEvent(summary.parentElement!, new Event("toggle", { bubbles: true }));
   await user.click(summary);
   expect(await screen.findByRole("button", { name: "Budget approved" })).toBeVisible();
   const timed = within(screen.getByRole("region", { name: "Scheduled times" }));
@@ -735,6 +905,45 @@ it("persists weekly goal disclosure on the owner's plan and respects their chose
   );
 });
 
+it("keeps weekly disclosure changes local when preferences have not loaded or belong to a teammate", async () => {
+  const preferences = Promise.withResolvers<Response>();
+  const requests = backend({
+    respond: ({ endpoint }) =>
+      endpoint === "time_planner_preferences" ? preferences.promise : undefined,
+  });
+  const { user } = show();
+  const selfSummary = await screen.findByText("2 weekly goals", { exact: true });
+  await user.click(selfSummary);
+  expect(selfSummary.closest("details")).not.toHaveAttribute("open");
+  expect(requests("time_save_planner_preferences")).toHaveLength(0);
+  await act(async () => preferences.resolve(Response.json(null)));
+  await user.selectOptions(screen.getByRole("combobox", { name: "Planner owner" }), peer.id);
+  const peerSummary = await screen.findByText("2 weekly goals", { exact: true });
+  await user.click(peerSummary);
+  expect(peerSummary.closest("details")).not.toHaveAttribute("open");
+  expect(requests("time_save_planner_preferences")).toHaveLength(0);
+});
+
+it("shows when a weekly disclosure preference fails to save", async () => {
+  const requests = backend({
+    respond: ({ endpoint }) => {
+      if (endpoint === "time_planner_preferences")
+        return Response.json([
+          { goal_minutes: 75, planner_sort: "manual", today_goals_collapsed: true },
+        ]);
+      if (endpoint === "time_save_planner_preferences") return failure("503", 503);
+    },
+  });
+  const { user } = show();
+  const summary = await screen.findByText("2 weekly goals", { exact: true });
+  await waitFor(() => expect(summary.closest("details")).not.toHaveAttribute("open"));
+  await user.click(summary);
+  expect(await screen.findByRole("alert")).toHaveTextContent("Changes were not saved.");
+  expect(requests("time_save_planner_preferences")).toEqual([
+    { p_workspace_id: "w", p_patch: { today_goals_collapsed: false } },
+  ]);
+});
+
 it("lets a guest review goals and task dates without edit or schedule controls", async () => {
   backend({
     tasks: [
@@ -747,7 +956,15 @@ it("lets a guest review goals and task dates without edit or schedule controls",
   const dates = within(screen.getByRole("region", { name: "Task dates" }));
   expect(screen.getByText("My plan", { exact: true })).toBeVisible();
   expect(goalTasks.getByText("Draft budget", { exact: true })).toBeVisible();
+  expect(goalTasks.getByRole("heading").querySelector("svg.lucide-target")).toHaveAttribute(
+    "aria-hidden",
+    "true",
+  );
   expect(dates.getByText("Collect approvals", { exact: true })).toBeVisible();
+  expect(dates.getByRole("heading").querySelector("svg.lucide-calendar-days")).toHaveAttribute(
+    "aria-hidden",
+    "true",
+  );
   expect(dates.getAllByText("Mar 15, 2028")).toHaveLength(2);
   expect(goalTasks.queryByText("Mar 15, 2028")).not.toBeInTheDocument();
   expect(goalTasks.queryAllByRole("button")).toEqual([]);
@@ -1094,6 +1311,47 @@ it("uses the team's default completed state and allows dismissing a family decis
   expect(requests("time_complete_task")).toHaveLength(1);
 });
 
+it("keeps a family decision open when workflow states temporarily drop out of the cache", async () => {
+  const refreshed = Promise.withResolvers<Response>();
+  let reloading = false;
+  const requests = backend({
+    tasks: [task("draft", "Draft budget")],
+    respond: ({ endpoint, fields }) => {
+      if (endpoint === "time_workflow_states" && reloading) return refreshed.promise;
+      if (endpoint === "time_complete_task")
+        return fields.p_mode ? Response.json("completed") : failure("PT422", 422);
+    },
+  });
+  const { user, cache } = show();
+  await user.click(await screen.findByRole("button", { name: "Complete Draft budget" }));
+  const dialog = within(await screen.findByRole("dialog", { name: "Complete parent task" }));
+  reloading = true;
+  await act(async () => {
+    void cache.resetQueries({ queryKey: [tasksKey, "user", "w", "list"] });
+  });
+  expect(await screen.findByText(messages.common.loading)).toBeInTheDocument();
+  await user.click(dialog.getByRole("button", { name: "Only the parent" }));
+  expect(dialog.getByText("Draft budget")).toBeVisible();
+  expect(requests("time_complete_task")).toHaveLength(1);
+  await act(async () =>
+    refreshed.resolve(
+      Response.json([
+        { id: "confirmed", team_id: "home", type: "completed", is_type_default: true },
+      ]),
+    ),
+  );
+  await waitFor(() => expect(screen.queryByText(messages.common.loading)).not.toBeInTheDocument());
+  await user.click(dialog.getByRole("button", { name: "Only the parent" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  expect(requests("time_complete_task").at(-1)).toEqual({
+    p_workspace_id: "w",
+    p_task_id: "draft",
+    p_expected_revision: 3,
+    p_state_id: "confirmed",
+    p_mode: "parent",
+  });
+});
+
 it("holds an incomplete plan until open slots load and keeps completed goals out of the backlog", async () => {
   const open = Promise.withResolvers<Response>();
   let openFilters: URLSearchParams | undefined;
@@ -1116,15 +1374,27 @@ it("holds an incomplete plan until open slots load and keeps completed goals out
         ]);
     },
   });
-  show();
+  const { user } = show();
   await waitFor(() => expect(calls("time_plans")).toHaveLength(1));
   expect(openFilters?.get("completed_at")).toBe("is.null");
   expect(openFilters?.get("canceled_at")).toBe("is.null");
   expect(screen.getByRole("status")).toHaveTextContent(messages.common.loading);
   expect(screen.queryByRole("meter")).not.toBeInTheDocument();
+  await user.click(button("Add to plan"));
+  const editor = within(await screen.findByRole("dialog", { name: "Add slot" }));
+  expect(await editor.findByLabelText("Date", { exact: true })).toHaveValue(day);
+  await user.keyboard("{Escape}");
+  await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  expect(screen.queryByRole("button", { name: /overdue slot/ })).not.toBeInTheDocument();
   await act(async () => open.resolve(Response.json([])));
   expect(await screen.findByRole("button", { name: "Office ready" })).toBeVisible();
   expect(screen.queryByText("File receipts")).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /overdue slot/ })).not.toBeInTheDocument();
+  expect(screen.getAllByText("My plan", { exact: true })).toEqual([
+    within(screen.getByRole("combobox", { name: "Planner owner" })).getByRole("option", {
+      name: "My plan",
+    }),
+  ]);
   expect(screen.queryByText(messages.common.loading)).toBeNull();
   expect(screen.queryByText("Scheduled times")).not.toBeInTheDocument();
 });
@@ -1150,6 +1420,21 @@ it("restricts adding time to the current plan and only schedules in an owner's s
   await screen.findByText("No slots planned for this day.");
   expect(screen.queryByRole("button", { name: "Add time" })).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Add to plan" })).not.toBeInTheDocument();
+});
+
+it("lets an admin schedule for a teammate when only one of their teams is shared", async () => {
+  backend();
+  const office = { ...team, id: "office", name: "Office" };
+  const { user } = show({
+    ...data,
+    teams: [...data.teams, office],
+    links: [...data.links, { team_id: office.id, member_id: me.id, team_role: "team_admin" }],
+  });
+  await screen.findByRole("meter");
+  await user.selectOptions(screen.getByRole("combobox", { name: "Planner owner" }), peer.id);
+  await user.click(await screen.findByRole("button", { name: "Add to plan" }));
+  const dialog = within(await screen.findByRole("dialog", { name: "Add slot" }));
+  expect(await dialog.findByLabelText("Date", { exact: true })).toHaveValue("2028-03-16");
 });
 
 it("does not grant a non-human member day editing controls", async () => {
