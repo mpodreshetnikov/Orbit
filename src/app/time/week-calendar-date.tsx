@@ -33,7 +33,7 @@ export function WeekCalendarDate({
           type="button"
           size="sm"
           variant="outline"
-          className="min-w-0 gap-1.5 px-2.5"
+          className="min-h-11 min-w-0 gap-1.5 px-2.5 min-[480px]:min-h-8"
           aria-label={`${t("chooseDate")} · ${label}`}
         >
           <CalendarDays aria-hidden />

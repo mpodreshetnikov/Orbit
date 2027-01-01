@@ -83,13 +83,13 @@ export function PlannerWeekGoals({
 
   return (
     <section
-      className="min-w-0 rounded-xl border bg-card px-3 py-1.5"
+      className="min-w-0 rounded-xl border bg-card px-2 py-0.5 sm:px-3"
       aria-label={t("weeklyGoals")}
     >
       <header className="flex items-center gap-1">
         <button
           type="button"
-          className="flex min-h-9 min-w-0 flex-1 flex-wrap items-center justify-between gap-x-3 gap-y-1 rounded px-1 text-start"
+          className="flex min-h-11 min-w-0 flex-1 items-center justify-between gap-2 rounded px-1 text-start sm:min-h-9"
           aria-expanded={expanded}
           aria-controls={id}
           onClick={() => setExpanded(!expanded)}
@@ -103,16 +103,22 @@ export function PlannerWeekGoals({
               </span>
             )}
           </span>
-          <span className="flex items-center gap-1 text-xs text-muted-foreground">
-            {range}
-            <ChevronDown className={cn("size-3.5", expanded && "rotate-180")} aria-hidden />
+          <span className="flex shrink-0 items-center gap-1 text-xs text-muted-foreground">
+            <span className="sm:hidden" aria-hidden>
+              {goalWeekRange(week, locale, false)}
+            </span>
+            <span className="sr-only sm:not-sr-only">{range}</span>
+            <ChevronDown
+              className={cn("size-3.5 shrink-0", expanded && "rotate-180")}
+              aria-hidden
+            />
           </span>
         </button>
         {canCreate && (
           <Button
             size="icon"
             variant="ghost"
-            className="size-9 shrink-0"
+            className="size-11 shrink-0 sm:size-9"
             aria-label={t("newGoal")}
             onClick={create}
           >
@@ -120,7 +126,7 @@ export function PlannerWeekGoals({
           </Button>
         )}
       </header>
-      <div id={id} hidden={!expanded} className="pb-1">
+      <div id={id} hidden={!expanded}>
         {query.isError ? (
           <div className="flex flex-wrap items-center gap-2 text-sm">
             <p role="alert">{goals("loadError")}</p>
@@ -144,28 +150,35 @@ export function PlannerWeekGoals({
         ) : (
           <ul className="divide-y">
             {visible.map((goal) => (
-              <li key={goal.id} className="flex min-h-10 items-center gap-2 px-1 py-1 text-sm">
-                <input
-                  type="checkbox"
-                  className="size-4 shrink-0 accent-teal-700"
-                  aria-label={goal.title}
-                  checked={Boolean(goal.completed_at)}
-                  disabled={
-                    !writable.has(goal.project_id) || !!goal.period_closed_at || mutation.isPending
-                  }
-                  onChange={(event) =>
-                    mutation.mutate({
-                      type: "edit",
-                      kind: "goal",
-                      id: goal.id,
-                      revision: goal.revision,
-                      patch: { completed: event.target.checked },
-                    })
-                  }
-                />
+              <li
+                key={goal.id}
+                className="flex min-h-11 items-center gap-1 pe-1 text-sm sm:min-h-9 sm:gap-2"
+              >
+                <label className="grid size-11 shrink-0 place-items-center sm:size-7">
+                  <input
+                    type="checkbox"
+                    className="size-4 shrink-0 accent-teal-700"
+                    aria-label={goal.title}
+                    checked={Boolean(goal.completed_at)}
+                    disabled={
+                      !writable.has(goal.project_id) ||
+                      !!goal.period_closed_at ||
+                      mutation.isPending
+                    }
+                    onChange={(event) =>
+                      mutation.mutate({
+                        type: "edit",
+                        kind: "goal",
+                        id: goal.id,
+                        revision: goal.revision,
+                        patch: { completed: event.target.checked },
+                      })
+                    }
+                  />
+                </label>
                 <button
                   type="button"
-                  className="min-w-0 flex-1 text-start hover:underline"
+                  className="min-h-11 min-w-0 flex-1 py-0.5 text-start hover:underline sm:min-h-9"
                   onClick={() => setSelectedId(goal.id)}
                 >
                   <span className="block break-words font-medium">{goal.title}</span>
@@ -218,6 +231,8 @@ export function PlannerWeekGoals({
               tasks={tasks}
               directions={catalog?.directions ?? []}
               writable={writable.has(selected.project_id)}
+              reviewing={false}
+              onReviewed={() => setSelectedId(undefined)}
               onOpenPeriod={(goalId, nextWeek) => {
                 onChooseWeek(nextWeek);
                 setSelectedId(goalId);
