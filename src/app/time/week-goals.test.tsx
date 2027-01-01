@@ -169,6 +169,7 @@ describe("Weekly goals", () => {
     const second = await screen.findByRole("dialog", { name: "Plan training" });
     await user.click(within(second).getByRole("button", { name: "Skip" }));
     expect(screen.getByText("Every available goal for this week has been reviewed.")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Skip" })).toBeNull();
   });
 
   it("shows a carry preview and echoes its candidate revision on explicit confirmation", async () => {
@@ -199,17 +200,41 @@ describe("Weekly goal navigation and permissions", () => {
     const trash = vi.fn();
     render(view({ initialWeek: undefined, onOpenTrash: trash }));
     expect(mock.usePeriods).toHaveBeenCalledWith("w", { weekStart: "2026-12-28" });
-    expect(screen.getByRole("button", { name: "This week", pressed: true })).toBeVisible();
+    expect(mock.usePeriods).toHaveBeenCalledWith(undefined, { weekStart: undefined });
+    expect(screen.queryByRole("button", { name: "Review this week’s goals" })).toBeNull();
+    const thisWeek = screen.getByRole("button", { name: "This week", pressed: true });
+    const nextWeek = screen.getByRole("button", { name: "Next week", pressed: false });
+    expect(thisWeek).toHaveClass("bg-secondary");
+    expect(nextWeek).not.toHaveClass("bg-secondary");
+    const date = screen.getByTitle(/Dec 28, 2026.*Jan 3, 2027/);
+    expect(date.parentElement).toHaveAttribute("aria-current", "date");
+    expect(within(date).getByText("Dec 28 – Jan 3")).toBeVisible();
     expect(screen.getByText("1 of 3 goals achieved")).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "Previous week" }));
     expect(mock.usePeriods).toHaveBeenCalledWith("w", { weekStart: "2026-12-21" });
     expect(screen.getByText("No goals for this week.")).toBeVisible();
-    fireEvent.click(screen.getByRole("button", { name: "Next week", pressed: false }));
+    fireEvent.click(screen.getByLabelText("Next week", { selector: "button[aria-label]" }));
+    expect(screen.getByRole("button", { name: "This week", pressed: true })).toBeVisible();
+    fireEvent.click(nextWeek);
     expect(mock.usePeriods).toHaveBeenCalledWith("w", { weekStart: "2027-01-04" });
+    expect(screen.getByRole("button", { name: "Next week", pressed: true })).toHaveClass(
+      "bg-secondary",
+    );
+    expect(thisWeek).not.toHaveClass("bg-secondary");
+    expect(screen.getByTitle(/Jan 4.*10, 2027/).parentElement).not.toHaveAttribute("aria-current");
     fireEvent.click(screen.getByRole("button", { name: "Deleted weekly goals" }));
     expect(trash).toHaveBeenCalledWith("2027-01-04");
     fireEvent.click(screen.getByRole("button", { name: "This week", pressed: false }));
     expect(screen.getByRole("button", { name: "This week", pressed: true })).toBeVisible();
+  });
+
+  it("reuses the visible week for a Sunday evening review suggestion", () => {
+    vi.setSystemTime(new Date("2027-01-03T19:00:00Z"));
+    render(view({ initialWeek: undefined }));
+    expect(mock.usePeriods).toHaveBeenCalledWith(undefined, { weekStart: week });
+    fireEvent.click(screen.getByRole("button", { name: "Review this week’s goals" }));
+    expect(screen.getByRole("dialog", { name: "Ship release" })).toBeVisible();
+    expect(screen.getByText("Goal 1 of 2 · Orbit")).toBeVisible();
   });
 
   it("loads the suggested review from the previous week and navigates to it", () => {
@@ -220,6 +245,27 @@ describe("Weekly goal navigation and permissions", () => {
     fireEvent.click(screen.getByRole("button", { name: "Review this week’s goals" }));
     expect(screen.getByRole("dialog", { name: "Ship release" })).toBeVisible();
     expect(screen.getByText("Goal 1 of 2 · Orbit")).toBeVisible();
+  });
+
+  it("retains the week in an unavailable goal deep link", () => {
+    render(view({ initialGoalId: "removed" }));
+    const dialog = screen.getByRole("dialog", { name: "Weekly goals" });
+    expect(dialog).toHaveAccessibleDescription(/^Dec 28, 2026.*Jan 3, 2027$/);
+    expect(within(dialog).getByText("This goal is no longer available.")).toBeVisible();
+    expect(within(dialog).queryByRole("button", { name: "Skip" })).toBeNull();
+  });
+
+  it("skips a goal removed during a week summary and continues with the remaining goals", () => {
+    const page = render(view());
+    fireEvent.click(screen.getByRole("button", { name: "Week summary" }));
+    expect(screen.getByRole("dialog", { name: "Ship release" })).toBeVisible();
+    mock.usePeriods.mockReturnValue({ data: goals.filter(({ id }) => id !== "g1") });
+    page.rerender(view());
+    const summary = within(screen.getByRole("dialog", { name: "Week summary" }));
+    expect(summary.getByText("This goal is no longer available.")).toBeVisible();
+    fireEvent.click(summary.getByRole("button", { name: "Skip" }));
+    const next = within(screen.getByRole("dialog", { name: "Plan training" }));
+    expect(next.getByText("Goal 2 of 2 · Fitness")).toBeVisible();
   });
 
   it("keeps a deep-linked goal readable for a guest and never offers creation or review", () => {
@@ -233,6 +279,9 @@ describe("Weekly goal navigation and permissions", () => {
     expect(screen.getByLabelText("Filter by project")).toHaveValue("p1");
     const detail = within(screen.getByRole("dialog", { name: "Ship release" }));
     expect(detail.getByText("Web test passes")).toBeVisible();
+    expect(screen.getByRole("dialog", { name: "Ship release" })).toHaveAccessibleDescription(
+      /Orbit · Dec 28, 2026.*Jan 3, 2027/,
+    );
     expect(detail.queryByRole("button", { name: "Edit goal" })).not.toBeInTheDocument();
     fireEvent.keyDown(document, { key: "Escape" });
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
@@ -241,14 +290,52 @@ describe("Weekly goal navigation and permissions", () => {
     expect(screen.queryByText("Plan training")).not.toBeInTheDocument();
   });
 
+  it("shows linked tasks as the catalog loads and offers directions once available", () => {
+    const catalog = mock.useCatalog();
+    const tasks = mock.useTasks();
+    mock.useCatalog.mockReturnValue({ isError: true });
+    mock.useTasks.mockReturnValue({ isPending: true });
+    const deepLink = view({ initialGoalId: "g1" });
+    const page = render(deepLink);
+    expect(screen.getByText("Task in the saved review")).toBeVisible();
+    mock.useCatalog.mockReturnValue({
+      data: {
+        ...catalog.data,
+        directions: [{ id: "direction", project_id: "p1", name: "Release verification" }],
+      },
+    });
+    mock.useTasks.mockReturnValue(tasks);
+    page.rerender(view({ initialGoalId: "g1" }));
+    const linked = screen.getByRole("heading", { name: "Goal tasks" }).closest("section")!;
+    expect(within(linked).getByText("Complete tests")).toBeVisible();
+    fireEvent.click(screen.getByText("Choose tasks and directions"));
+    expect(screen.getByRole("checkbox", { name: "Release verification" })).toBeEnabled();
+  });
+
+  it("keeps the existing grouping read-only for an agent", () => {
+    mock.usePreferences.mockReturnValue({ data: { goals_grouping: "manual" } });
+    render(view({ data: { ...data, me: { ...data.me, kind: "agent", role: "agent" } } }));
+    const grouping = screen.getByRole("combobox", { name: "Goal grouping" });
+    expect(grouping).toHaveValue("manual");
+    expect(grouping).toBeDisabled();
+    expect(screen.queryByRole("button", { name: "New goal" })).toBeNull();
+  });
+
   it("retries both sources after loading failure and persists the requested grouping", () => {
     const retryGoals = vi.fn();
     const retryCatalog = vi.fn();
     const catalog = mock.useCatalog();
     mock.usePeriods.mockReturnValue({ isPending: true, refetch: retryGoals });
     const page = render(view());
-    expect(screen.getByRole("status")).toHaveTextContent("Loading");
     expect(screen.getByRole("button", { name: "Week summary" })).toBeDisabled();
+    mock.useCatalog.mockReturnValue({ isPending: true, refetch: retryCatalog });
+    mock.usePreferences.mockReturnValue({ isPending: true });
+    page.rerender(view());
+    expect(screen.getByRole("status")).toHaveTextContent("Loading");
+    expect(screen.getByText("0 of 0 goals achieved")).toBeVisible();
+    const grouping = screen.getByRole("combobox", { name: "Goal grouping" });
+    expect(grouping).toHaveValue("project");
+    expect(grouping).toBeDisabled();
     mock.usePeriods.mockReturnValue({ data: goals, refetch: retryGoals });
     mock.useCatalog.mockReturnValue({ ...catalog, isError: true, refetch: retryCatalog });
     page.rerender(view());
@@ -258,21 +345,45 @@ describe("Weekly goal navigation and permissions", () => {
     expect(retryCatalog).toHaveBeenCalledOnce();
 
     mock.useCatalog.mockReturnValue(catalog);
+    mock.usePreferences.mockReturnValue({ data: { goals_grouping: "project" } });
+    mock.usePlanMutation.mockReturnValue({ mutate: mock.grouping, isPending: true });
     page.rerender(view());
-    fireEvent.change(screen.getByRole("combobox", { name: "Goal grouping" }), {
-      target: { value: "manual" },
-    });
+    expect(grouping).toBeDisabled();
+    mock.usePlanMutation.mockReturnValue({ mutate: mock.grouping, isError: true });
+    page.rerender(view());
+    expect(grouping).toBeEnabled();
+    expect(screen.getByRole("alert")).toHaveTextContent("Could not save this goal change.");
+    const orbit = screen.getByRole("heading", { name: "Orbit" }).closest("section")!;
+    expect(
+      within(orbit).getByRole("button", { name: /Published notes.*Closed period/ }),
+    ).toBeVisible();
+    expect(within(orbit).getByRole("button", { name: /Ship release/ })).not.toHaveTextContent(
+      "Closed period",
+    );
+    expect(within(orbit).queryByRole("button", { name: /Plan training/ })).toBeNull();
+    fireEvent.change(screen.getByLabelText("Filter by project"), { target: { value: "p2" } });
+    expect(screen.queryByRole("heading", { name: "Orbit" })).toBeNull();
+    expect(screen.getByText("0 of 1 goals achieved")).toBeVisible();
+    fireEvent.change(screen.getByLabelText("Filter by project"), { target: { value: "" } });
+    fireEvent.change(grouping, { target: { value: "manual" } });
     expect(mock.grouping).toHaveBeenCalledWith({
       type: "preferences",
       patch: { goals_grouping: "manual" },
     });
     mock.usePreferences.mockReturnValue({ data: { goals_grouping: "manual" } });
+    mock.usePlanMutation.mockReturnValue({ mutate: mock.grouping });
     page.rerender(view());
-    expect(screen.getByRole("combobox", { name: "Goal grouping" })).toHaveValue("manual");
-    expect(screen.queryByRole("heading", { name: "Orbit" })).not.toBeInTheDocument();
+    expect(grouping).toHaveValue("manual");
+    expect(screen.queryByRole("heading", { level: 3 })).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
     expect(
       within(screen.getByRole("button", { name: /Ship release/ })).getByText("Orbit"),
     ).toBeVisible();
+    fireEvent.change(grouping, { target: { value: "project" } });
+    expect(mock.grouping).toHaveBeenLastCalledWith({
+      type: "preferences",
+      patch: { goals_grouping: "project" },
+    });
   });
 
   it("creates a trimmed goal only in a writable active project and opens the returned goal", async () => {
@@ -284,12 +395,14 @@ describe("Weekly goal navigation and permissions", () => {
           ...catalog.data.projects,
           { id: "canceled", name: "Canceled project", status: "canceled" },
           { id: "unjoined", name: "Unjoined project", status: "started" },
+          { id: "archived", name: "Archived team's project", status: "started" },
           { id: "deleted", name: "Deleted project", status: "started", deleted_at: "2026-12-30" },
         ],
         teams: [
           ...catalog.data.teams,
           { team_id: "a", project_id: "canceled" },
           { team_id: "foreign", project_id: "unjoined" },
+          { team_id: "old", project_id: "archived" },
           { team_id: "a", project_id: "deleted" },
         ],
       },
@@ -300,7 +413,23 @@ describe("Weekly goal navigation and permissions", () => {
       goalsWithCreated.push(makeGoal({ id: "created", project_id: "p2", title: "Record the run" }));
       callbacks.onSuccess("created");
     });
-    render(view({ initialProjectId: "p2" }));
+    const workspace = {
+      ...data,
+      teams: [
+        ...data.teams,
+        { id: "foreign", archived_at: null },
+        { id: "old", archived_at: "2026-12-30" },
+      ] as TimeWorkspace["teams"],
+      links: [
+        ...data.links,
+        { member_id: "someone-else", team_id: "foreign" },
+        { member_id: "m", team_id: "old" },
+      ] as TimeWorkspace["links"],
+    };
+    render(view({ data: workspace, initialProjectId: "p2" }));
+    fireEvent.click(screen.getByRole("button", { name: "New goal" }));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "New goal" }));
     const form = within(screen.getByRole("dialog", { name: "New goal" }));
     expect(form.getByRole("combobox", { name: "Project" })).toHaveValue("p2");
@@ -317,6 +446,36 @@ describe("Weekly goal navigation and permissions", () => {
       expect.objectContaining({ onSuccess: expect.any(Function) }),
     );
     expect(screen.getByRole("dialog", { name: "Record the run" })).toBeVisible();
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("retains the form on failure and refuses to create without a valid title and project", () => {
+    const catalog = mock.useCatalog();
+    const actions = mock.useActions();
+    const page = render(view());
+    fireEvent.click(screen.getByRole("button", { name: "New goal" }));
+    const dialog = within(screen.getByRole("dialog", { name: "New goal" }));
+    const title = dialog.getByLabelText("Goal title");
+    const form = title.closest("form")!;
+    expect(dialog.getByRole("combobox", { name: "Project" })).toHaveValue("p1");
+    expect(dialog.queryByRole("alert")).toBeNull();
+    fireEvent.change(title, { target: { value: "   " } });
+    fireEvent.submit(form);
+    expect(mock.create).not.toHaveBeenCalled();
+    fireEvent.change(title, { target: { value: "Finish training" } });
+    mock.useActions.mockReturnValue({
+      ...actions,
+      createGoal: { mutate: mock.create, isError: true },
+    });
+    page.rerender(view());
+    expect(dialog.getByRole("alert")).toHaveTextContent("Could not save this goal change.");
+    expect(title).toHaveValue("Finish training");
+    mock.useCatalog.mockReturnValue({ data: { ...catalog.data, teams: [] } });
+    page.rerender(view());
+    expect(dialog.queryByRole("option")).toBeNull();
+    fireEvent.submit(form);
+    expect(mock.create).not.toHaveBeenCalled();
   });
 });
 
@@ -351,6 +510,8 @@ describe("Weekly goal detail actions", () => {
       }),
     });
     expect(screen.getByText("Progress at closure")).toBeVisible();
+    expect(screen.getByRole("heading", { name: "Success criterion" })).toBeVisible();
+    expect(screen.getByText("Web test passes", { exact: true })).toBeVisible();
     expect(screen.getByText("No tasks")).toBeVisible();
     expect(screen.getByText("No tasks contribute to this goal.")).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "Edit goal" }));
@@ -407,6 +568,9 @@ describe("Weekly goal detail actions", () => {
   });
 
   it("uses the saved predecessor and the server-returned continuation to navigate periods", async () => {
+    mock.apply
+      .mockResolvedValueOnce({ revision: 4, continuation_goal_id: "continued" })
+      .mockResolvedValueOnce({ revision: 5, continuation_goal_id: null });
     function PeriodNavigation() {
       const [opened, setOpened] = React.useState("");
       return (
@@ -431,7 +595,69 @@ describe("Weekly goal detail actions", () => {
     expect(opened).toHaveTextContent("earlier · 2026-12-21 · p1");
     await click(screen.getByRole("button", { name: "Carry over" }));
     await click(screen.getByRole("button", { name: "Confirm carry over" }));
+    await click(screen.getByRole("button", { name: "Mark achieved" }));
     fireEvent.click(screen.getByRole("button", { name: "Open continuation" }));
     expect(opened).toHaveTextContent("continued · 2027-01-04 · p1");
+  });
+
+  it("keeps excluded tasks in the saved progress without offering to unbind them again", async () => {
+    mock.apply.mockResolvedValue({ revision: 4, continuation_goal_id: null });
+    const goal = makeGoal({
+      period_closed_at: "2027-01-02T00:00:00Z",
+      taskIds: ["explicit", "excluded", "automatic"],
+      completedTaskIds: ["explicit", "excluded"],
+      taskBindings: [
+        { task_id: "explicit", mode: "include" },
+        { task_id: "excluded", mode: "exclude" },
+      ],
+    });
+    showDetail({
+      goal,
+      tasks: [
+        { id: "explicit", title: "Explicit task" },
+        { id: "excluded", title: "Excluded task" },
+        { id: "automatic", title: "Automatically linked task" },
+      ] as React.ComponentProps<typeof WeekGoalDetail>["tasks"],
+    });
+    expect(screen.getByRole("progressbar", { name: "2 of 3 tasks completed" })).toHaveValue(2);
+    expect(screen.getByText("Excluded task")).toBeVisible();
+    expect(
+      screen.queryByRole("button", { name: "Unbind from this goal · Excluded task" }),
+    ).not.toBeInTheDocument();
+    const explicit = screen.getByRole("button", { name: "Unbind from this goal · Explicit task" });
+    expect(
+      screen.getByRole("button", { name: "Unbind from this goal · Automatically linked task" }),
+    ).toBeEnabled();
+    await click(explicit);
+    expect(mock.apply).toHaveBeenCalledExactlyOnceWith({
+      goalId: goal.id,
+      revision: goal.revision,
+      action: "exclude",
+      taskIds: ["explicit"],
+    });
+    expect(screen.getByRole("progressbar", { name: "2 of 3 tasks completed" })).toHaveValue(2);
+    expect(screen.queryByRole("button", { name: "Open continuation" })).not.toBeInTheDocument();
+  });
+
+  it("lets review skip a goal closed elsewhere without reopening its notes or closure actions", async () => {
+    const { reviewed } = showDetail({
+      reviewing: true,
+      goal: makeGoal({
+        period_closed_at: "2027-01-02T00:00:00Z",
+        outcome_note: "Reviewed by a teammate",
+        success_criterion: null,
+      }),
+    });
+    expect(screen.getByText("Reviewed by a teammate", { exact: true })).toBeVisible();
+    expect(screen.queryByRole("heading", { name: "Success criterion" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("textbox", { name: "Outcome note" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Achieve and close" })).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Close without carrying over" }),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Carry over" })).not.toBeInTheDocument();
+    await click(screen.getByRole("button", { name: "Skip" }));
+    expect(reviewed).toHaveBeenCalledOnce();
+    expect(mock.apply).not.toHaveBeenCalled();
   });
 });

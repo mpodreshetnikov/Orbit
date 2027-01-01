@@ -95,6 +95,12 @@ it.each([
 );
 
 it("labels all-day and unscheduled slots separately in the grid header", () => {
+  const onDragStart = vi.fn();
+  const unscheduled = {
+    plan: { ...timed, time_mode: "date_only", starts_at: null, duration_minutes: null },
+    title: "Read launch notes",
+    editable: true,
+  } as const;
   render(
     <NextIntlClientProvider locale="en" timeZone="UTC" messages={messages}>
       <PlanWeekGrid
@@ -107,30 +113,40 @@ it("labels all-day and unscheduled slots separately in the grid header", () => {
             title: "Out of office",
             editable: false,
           },
+          unscheduled,
           {
-            plan: { ...timed, time_mode: "date_only", starts_at: null, duration_minutes: null },
-            title: "Read launch notes",
-            editable: true,
+            ...unscheduled,
+            title: "Canceled memo",
+            plan: { ...unscheduled.plan, id: "canceled", canceled_at: date },
           },
         ]}
         canAdd={false}
         onOpen={vi.fn()}
         onAction={vi.fn()}
         onDrop={vi.fn()}
-        onDragStart={vi.fn()}
+        onDragStart={onDragStart}
         pending={false}
       />
     </NextIntlClientProvider>,
   );
   expect(screen.getByText("All day")).toBeVisible();
-  expect(screen.getByText("No time", { selector: ":not([hidden])" })).toBeVisible();
+  expect(screen.getAllByText("No time", { selector: ":not([hidden])" })).toHaveLength(2);
   expect(screen.getByRole("button", { name: "Out of office" })).toHaveAccessibleDescription(
     "All day · Google Calendar · Changes need review",
   );
   expect(screen.queryByRole("img", { name: /Google Calendar/ })).not.toBeInTheDocument();
-  expect(
-    screen.getByRole("button", { name: "Read launch notes" }).closest("[draggable]"),
-  ).toHaveAttribute("draggable", "true");
+  const active = screen.getByRole("button", { name: "Read launch notes" }).closest("[draggable]")!;
+  expect(active).toHaveAttribute("draggable", "true");
+  expect(active).not.toHaveClass("line-through");
+  const canceled = screen
+    .getByRole("button", { name: "Canceled memo · Canceled" })
+    .closest("[draggable]");
+  expect(canceled).toHaveClass("line-through");
+  fireEvent.dragStart(active);
+  expect(onDragStart).toHaveBeenCalledExactlyOnceWith(
+    expect.objectContaining({ type: "dragstart" }),
+    unscheduled,
+  );
   expect(
     screen.getByRole("button", { name: "Out of office" }).closest("[draggable]"),
   ).toHaveAttribute("draggable", "false");
@@ -160,6 +176,8 @@ it("snaps a click to a quarter-hour and clamps clicks at the day boundaries", ()
   fireEvent.click(wholeDay);
   expect(onOpen).toHaveBeenLastCalledWith({ date });
   expect(timedArea).toHaveAttribute("tabindex", "-1");
+  const ruler = timedArea.parentElement?.querySelector("[aria-hidden='true']");
+  expect(ruler).toHaveStyle({ backgroundSize: "100% 3rem" });
   Object.defineProperty(timedArea, "clientHeight", { value: 1152, configurable: true });
   vi.spyOn(timedArea, "getBoundingClientRect").mockReturnValue({ top: 20 } as DOMRect);
   for (const [clientY, startTime] of [
@@ -276,32 +294,36 @@ it("scrolls to the earliest hour and centers the selected column only when the w
   });
   const selected = "2028-02-29";
   try {
-    const { unmount } = render(
-      <NextIntlClientProvider locale="en" timeZone="UTC" messages={messages}>
-        <PlanWeekGrid
-          days={[date, selected]}
-          selected={selected}
-          today={date}
-          slots={[
-            {
-              plan: { ...timed, starts_at: `${date}T06:30:00Z` },
-              title: "Early slot",
-              editable: true,
-            },
-          ]}
-          canAdd={false}
-          onOpen={vi.fn()}
-          onAction={vi.fn()}
-          onDrop={vi.fn()}
-          onDragStart={vi.fn()}
-          pending={false}
-        />
-      </NextIntlClientProvider>,
-    );
+    function Calendar({ active }: { active: string }) {
+      return (
+        <NextIntlClientProvider locale="en" timeZone="UTC" messages={messages}>
+          <PlanWeekGrid
+            days={[date, selected]}
+            selected={active}
+            today={date}
+            slots={[
+              {
+                plan: { ...timed, starts_at: `${date}T06:30:00Z` },
+                title: "Early slot",
+                editable: true,
+              },
+            ]}
+            canAdd={false}
+            onOpen={vi.fn()}
+            onAction={vi.fn()}
+            onDrop={vi.fn()}
+            onDragStart={vi.fn()}
+            pending={false}
+          />
+        </NextIntlClientProvider>
+      );
+    }
+    const { rerender, unmount } = render(<Calendar active={selected} />);
     const grid = screen.getByRole("region", { name: "Week calendar" });
     expect(grid.scrollTop).toBe(288);
     expect(observe).toHaveBeenCalledWith(grid);
     const [day, next] = within(grid).getAllByRole("heading", { level: 3 });
+    expect([day.textContent, next.textContent]).toEqual(["28 Mon", "29 Tue"]);
     expect(day).toHaveAttribute("aria-current", "date");
     expect(next).not.toHaveAttribute("aria-current");
     expect(day.parentElement?.parentElement).toHaveClass("bg-teal-50/60");
@@ -319,6 +341,14 @@ it("scrolls to the earliest hour and centers the selected column only when the w
     Object.defineProperty(grid, "scrollWidth", { value: 900 });
     resize();
     expect(grid.scrollLeft).toBe(350);
+    const firstColumn = day.parentElement!.parentElement!;
+    Object.defineProperties(firstColumn, {
+      offsetLeft: { value: 150 },
+      clientWidth: { value: 150 },
+    });
+    vi.stubGlobal("ResizeObserver", undefined);
+    rerender(<Calendar active={date} />);
+    expect(grid.scrollLeft).toBe(50);
     unmount();
     expect(disconnect).toHaveBeenCalledOnce();
   } finally {

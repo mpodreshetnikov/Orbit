@@ -348,12 +348,7 @@ export function WeekGoals({
         />
       )}
 
-      <Dialog
-        open={Boolean(detailId || review)}
-        onOpenChange={(open) => {
-          if (!open) closeDetails();
-        }}
-      >
+      <Dialog open={Boolean(detailId || review)} onOpenChange={closeDetails}>
         <DialogContent className={dialogClass}>
           <DialogHeader>
             <DialogTitle className="break-words">
@@ -440,7 +435,7 @@ function NewGoal({
             event.preventDefault();
             const fields = new FormData(event.currentTarget);
             const title = String(fields.get("title")).trim();
-            const selectedProject = String(fields.get("project"));
+            const selectedProject = String(fields.get("project") ?? "");
             if (title && selectedProject)
               createGoal.mutate(
                 { projectId: selectedProject, title, weekStart: week },
@@ -450,14 +445,7 @@ function NewGoal({
         >
           <Label className="grid gap-2">
             {t("project")}
-            <select
-              className={selectClass}
-              name="project"
-              defaultValue={
-                projects.some((project) => project.id === projectId) ? projectId : projects[0]?.id
-              }
-              required
-            >
+            <select className={selectClass} name="project" defaultValue={projectId} required>
               {projects.map((project) => (
                 <option value={project.id} key={project.id}>
                   {project.name}

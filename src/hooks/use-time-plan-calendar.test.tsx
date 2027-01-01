@@ -161,6 +161,16 @@ describe("Time planner operations", () => {
   it.each([
     ["unbounded task", { taskId: "task" }, { task_id: "eq.task", deleted_at: "is.null" }],
     [
+      "member plans starting on a day",
+      { memberId: member, from: day },
+      { member_id: "eq.member", task_id: null, deleted_at: "is.null" },
+    ],
+    [
+      "member plans ending on a day",
+      { memberId: member, to: day },
+      { member_id: "eq.member", task_id: null, deleted_at: "is.null" },
+    ],
+    [
       "member trash",
       { memberId: member, trash: true, from: day, to: day },
       {
@@ -181,9 +191,12 @@ describe("Time planner operations", () => {
     }
     expect(requests[0].params.get("completed_at")).toBeNull();
     expect(requests[0].params.get("canceled_at")).toBeNull();
+    expect(requests[0].params.getAll("plan_date")).toEqual([
+      ...("from" in target ? [`gte.${target.from}`] : []),
+      ...("to" in target ? [`lte.${target.to}`] : []),
+    ]);
     if ("taskId" in target) {
       expect(requests[0].params.get("member_id")).toBeNull();
-      expect(requests[0].params.get("plan_date")).toBeNull();
     }
   });
 

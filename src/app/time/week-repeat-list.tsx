@@ -39,16 +39,13 @@ function RuleText({ series }: { series: TimeRecurrenceSeries }) {
     series.preset !== "weekdays"
       ? series.weekdays.map((day) => repeatWeekdayLabel(day, locale)).join(", ")
       : "";
-  const ordinal =
-    series.monthly_pattern === "weekday_ordinal" && series.month_ordinal
-      ? t(`ordinals.n${series.month_ordinal}`)
-      : "";
+  const ordinal = series.month_ordinal ? t(`ordinals.n${series.month_ordinal}`) : "";
   return (
     <p className="break-words text-xs text-muted-foreground">
       {[frequency, [ordinal, weekdays].filter(Boolean).join(" "), series.start_time?.slice(0, 5)]
         .filter(Boolean)
         .join(" · ")}
-      {series.end_kind === "on" && series.end_date && (
+      {series.end_date && (
         <>
           {" "}
           · {t("until")} <TaskDate date={series.end_date} />
@@ -77,7 +74,7 @@ export function WeekRepeatList({
   const [trash, setTrash] = useState(false);
   const [edit, setEdit] = useState<RepeatTarget>();
   const [error, setError] = useState(false);
-  const series = list.data?.filter((item) => Boolean(item.deleted_at) === trash) ?? [];
+  const series = list.data?.filter((item) => Boolean(item.deleted_at) === trash);
   if (edit)
     return <WeekRepeatEditor data={data} target={edit} onClose={() => setEdit(undefined)} />;
 
@@ -128,7 +125,7 @@ export function WeekRepeatList({
             )}
           </div>
         )}
-        {list.data &&
+        {series &&
           (series.length === 0 ? (
             <p className="text-sm text-muted-foreground">{t(trash ? "emptyTrash" : "empty")}</p>
           ) : (

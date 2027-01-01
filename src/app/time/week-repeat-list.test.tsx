@@ -94,7 +94,7 @@ type Request = { endpoint: string; fields: Fields };
 type Options = {
   rows?: TimeRecurrenceSeries[];
   dates?: { series_id: string; plan_date: string; occurrence_date: string }[];
-  respond?: (request: Request) => Response | undefined;
+  respond?: (request: Request) => Response | Promise<Response> | undefined;
 };
 
 function backend({ rows = [], dates = [], respond }: Options = {}) {
@@ -208,6 +208,7 @@ it("filters incompatible directions and resets the direction when the project ch
   show();
   fireEvent.click(await screen.findByRole("button", { name: "Create recurrence" }));
   const direction = await screen.findByLabelText("Direction", { exact: true });
+  expect(screen.getByLabelText("First occurrence")).toHaveValue(today);
   expect(
     within(select("Team"))
       .getAllByRole("option")
@@ -497,6 +498,61 @@ it("offers edit and end on today's original occurrence, but not on an earlier on
   expect(await screen.findByRole("textbox", { name: "Title" })).toHaveValue("Weekday review");
   expect(screen.getByLabelText("First occurrence")).toHaveValue(today);
   expect(screen.getByLabelText("First occurrence")).toHaveAttribute("readonly");
+});
+
+it("keeps loading until upcoming occurrences arrive and reviews a series before moving it to trash", async () => {
+  const recurring = series("pickup", "Garden waste pickup");
+  const upcoming = Promise.withResolvers<void>();
+  const requests = backend({
+    rows: [recurring],
+    respond: ({ endpoint }) => {
+      if (endpoint === "time_plans") {
+        return upcoming.promise.then(() =>
+          Response.json([
+            { series_id: recurring.id, plan_date: "2028-03-22", occurrence_date: "2028-03-22" },
+          ]),
+        );
+      }
+      if (endpoint === "time_apply_series_action") {
+        recurring.deleted_at = today;
+        return Response.json("trashed");
+      }
+    },
+  });
+  const user = show();
+  const actions = await screen.findByRole("button", {
+    name: "Recurrence actions for Garden waste pickup",
+  });
+  expect(screen.getByRole("status")).toHaveTextContent("Loading...");
+  upcoming.resolve();
+  expect(
+    (await screen.findByText("Mar 22, 2028", { exact: true })).parentElement,
+  ).toHaveTextContent("Next: Mar 22, 2028");
+  expect(screen.queryByRole("status")).toBeNull();
+  await user.click(actions);
+  await user.click(screen.getByRole("menuitem", { name: "Move recurrence to trash" }));
+  expect(await screen.findByText("5 occurrences will change.", { exact: true })).toBeVisible();
+  expect(requests("time_preview_series_action")).toEqual([
+    {
+      p_workspace_id: "w",
+      p_series_id: recurring.id,
+      p_occurrence_date: today,
+      p_reset_exceptions: false,
+    },
+  ]);
+  expect(requests("time_apply_series_action")).toEqual([]);
+  await user.click(button("Move recurrence to trash"));
+  expect(await screen.findByText("No recurrences yet.", { exact: true })).toBeVisible();
+  expect(requests("time_apply_series_action")).toEqual([
+    {
+      p_workspace_id: "w",
+      p_series_id: recurring.id,
+      p_expected_revision: 7,
+      p_action: { type: "trash" },
+    },
+  ]);
+  await user.keyboard("{Escape}");
+  expect(screen.getByRole("status")).toHaveTextContent("Back to week plan");
 });
 
 it("previews pausing in the series time zone and can resume after a failed write", async () => {

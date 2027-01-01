@@ -179,15 +179,7 @@ export function WeekGoalDetail({
             <Button size="sm" type="submit" disabled={pending}>
               {common("save")}
             </Button>
-            <Button
-              size="sm"
-              variant="ghost"
-              type="button"
-              onClick={() => {
-                setNote(goal.outcome_note ?? "");
-                setEditing(false);
-              }}
-            >
+            <Button size="sm" variant="ghost" type="button" onClick={() => setEditing(false)}>
               {common("cancel")}
             </Button>
           </div>

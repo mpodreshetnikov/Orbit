@@ -98,10 +98,8 @@ export function GoalBindings({
         )
         .map((direction) => direction.id),
     };
-    if (
-      (target.taskIds?.length || target.directionIds?.length) &&
-      (await apply({ action, ...target }))
-    ) {
+    const targetCount = (target.taskIds?.length ?? 0) + (target.directionIds?.length ?? 0);
+    if (targetCount > 0 && (await apply({ action, ...target }))) {
       setSelected([]);
     }
   }

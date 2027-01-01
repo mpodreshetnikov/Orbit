@@ -126,7 +126,7 @@ export function useTimePlans(workspaceId: string, range: PlanRange) {
             })
             .abortSignal(signal)
             .setHeader("Authorization", auth);
-          if (error || !data) throw new TimePlanError(error?.code);
+          if (error) throw new TimePlanError(error.code);
           for (const plan of normalizeCalendarPlans(data)) {
             if (!range.openOnly || (!plan.completed_at && !plan.canceled_at))
               plans.set(plan.id, plan);

@@ -19,7 +19,9 @@ import {
   useTimeRecurrenceMutation,
   useTimeRecurrencePreview,
   useTimeRecurrenceSeries,
+  type RecurrenceAction,
   type RecurrenceFields,
+  type RecurrenceImpact,
   type TimeRecurrenceSeries,
 } from "@/hooks/use-time-recurrences";
 import { useTimeTasks, type TimeTask } from "@/hooks/use-time-tasks";
@@ -687,15 +689,45 @@ function RecurrenceReview({
     variables,
     isPending,
     isError,
+    isSuccess,
   } = useTimeRecurrencePreview(workspaceId);
   const mutation = useTimeRecurrenceMutation(workspaceId);
-  const ready = impact && variables?.reset === reset && !isPending && !isError;
   const previewDate =
     action === "pause" || action === "trash" ? localDay(new Date(), series.time_zone) : date;
+  const reviewed =
+    isSuccess &&
+    variables.seriesId === series.id &&
+    variables.occurrenceDate === previewDate &&
+    variables.reset === reset
+      ? impact
+      : undefined;
   useEffect(
     () => preview({ seriesId: series.id, occurrenceDate: previewDate, reset }),
     [series.id, previewDate, reset, preview],
   );
+
+  function apply(impact: RecurrenceImpact) {
+    setError(undefined);
+    const change: Extract<RecurrenceAction, { type: "apply" }>["change"] =
+      action === "split" || action === "end"
+        ? { type: action, occurrence_date: date, reset_exceptions: reset, fields }
+        : { type: action };
+    void mutation
+      .mutateAsync({
+        type: "apply",
+        series: { id: series.id, revision: impact.revision },
+        change,
+      })
+      .then(onClose)
+      .catch((failure) => {
+        setError(
+          failure instanceof TimeRecurrenceError && failure.code === "PT409"
+            ? "stale"
+            : "saveError",
+        );
+      });
+  }
+
   return (
     <div className="grid gap-3">
       <p className="break-words font-medium">{series.title}</p>
@@ -719,10 +751,10 @@ function RecurrenceReview({
             {t("previewError")}
           </p>
         )}
-        {ready && (
+        {reviewed && (
           <>
-            <p>{t("impact", { count: impact.affected_count })}</p>
-            <p>{t("keepImpact", { count: impact.preserved_exceptions })}</p>
+            <p>{t("impact", { count: reviewed.affected_count })}</p>
+            <p>{t("keepImpact", { count: reviewed.preserved_exceptions })}</p>
           </>
         )}
       </div>
@@ -745,29 +777,8 @@ function RecurrenceReview({
         )}
         <Button
           variant={action === "end" || action === "trash" ? "destructive" : "default"}
-          disabled={!ready || mutation.isPending}
-          onClick={() => {
-            if (!impact || !ready) return;
-            setError(undefined);
-            const change =
-              action === "split" || action === "end"
-                ? { type: action, occurrence_date: date, reset_exceptions: reset, fields }
-                : { type: action };
-            void mutation
-              .mutateAsync({
-                type: "apply",
-                series: { id: series.id, revision: impact.revision },
-                change,
-              })
-              .then(onClose)
-              .catch((failure) => {
-                setError(
-                  failure instanceof TimeRecurrenceError && failure.code === "PT409"
-                    ? "stale"
-                    : "saveError",
-                );
-              });
-          }}
+          disabled={!reviewed || mutation.isPending}
+          onClick={reviewed && (() => apply(reviewed))}
         >
           {t(action === "split" ? "saveFuture" : action)}
         </Button>

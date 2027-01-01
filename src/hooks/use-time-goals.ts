@@ -127,18 +127,18 @@ async function fetchGoalPeriods(
     }, signal);
   }
 
-  const groups = [];
+  const details = new Map<string, Awaited<ReturnType<typeof readGoals>>[number]>();
+  async function collectGoals(ids?: string[]) {
+    for (const goal of await readGoals(ids)) details.set(goal.id, goal);
+  }
   if (scope.taskId) {
     for (let offset = 0; offset < progress.length; offset += 100) {
-      groups.push(
-        await readGoals(progress.slice(offset, offset + 100).map((goal) => goal.goal_id)),
-      );
+      await collectGoals(progress.slice(offset, offset + 100).map((goal) => goal.goal_id));
     }
   } else {
-    groups.push(await readGoals());
+    await collectGoals();
   }
   signal.throwIfAborted();
-  const details = new Map(groups.flat().map((goal) => [goal.id, goal]));
   return progress.flatMap((row) => {
     const goal = details.get(row.goal_id);
     if (!goal) return [];

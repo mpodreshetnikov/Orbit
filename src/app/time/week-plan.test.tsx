@@ -55,7 +55,12 @@ const workspace: TimeWorkspace = {
     team_creation_policy: "admins",
   },
   me,
-  members: [me, peer, { ...peer, id: "bot", display_name: "Bot", kind: "agent" }],
+  members: [
+    me,
+    peer,
+    { ...peer, id: "bot", display_name: "Bot", kind: "agent" },
+    { ...peer, id: "deactivated", display_name: "Inactive member", status: "deactivated" },
+  ],
   teams: [team, { ...team, id: "office", name: "Office", key: "WORK" }],
   links: [{ member_id: me.id, team_id: team.id, team_role: "team_admin" }],
   candidates: [],
@@ -186,6 +191,7 @@ function show({
   date = today,
   initialPlanId,
   calendar,
+  section = "planner",
   data = workspace,
   useInitialDate = true,
   cache = new QueryClient(),
@@ -194,11 +200,12 @@ function show({
   date?: string;
   initialPlanId?: string;
   calendar?: string;
+  section?: string;
   data?: TimeWorkspace;
   useInitialDate?: boolean;
   cache?: QueryClient;
 } = {}) {
-  const params = new URLSearchParams({ section: "planner", date });
+  const params = new URLSearchParams({ section, date });
   if (view) params.set("view", view);
   if (initialPlanId) params.set("plan", initialPlanId);
   if (calendar) params.set("calendar", calendar);
@@ -298,6 +305,22 @@ it("dismisses a recognized Calendar callback without removing the planner date o
   });
   fireEvent.keyDown(document, { key: "Escape" });
   expect(screen.queryByRole("dialog", { name: messages.time.googleCalendar.title })).toBeNull();
+  fireEvent.click(button(messages.time.googleCalendar.title));
+  expect(
+    within(screen.getByRole("dialog", { name: messages.time.googleCalendar.title })).queryByText(
+      messages.time.googleCalendar.feedback.connected,
+    ),
+  ).not.toBeInTheDocument();
+});
+
+it("keeps the saved planner view when a calendar preference belongs to another section", async () => {
+  backend();
+  localStorage.setItem("time:calendar:view:w:ana", "list");
+  show({ section: "tasks", view: "month", calendar: "unrecognized" });
+  expect(await screen.findByRole("group", { name: messages.time.planner.days })).toBeVisible();
+  expect(button(messages.time.planner.byDays)).toHaveAttribute("aria-pressed", "true");
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  expect(new URLSearchParams(location.search).get("calendar")).toBe("unrecognized");
 });
 
 it("does not start Google availability checks or add controls for a guest viewer", async () => {
@@ -314,8 +337,20 @@ it("does not start Google availability checks or add controls for a guest viewer
   expect(network).not.toHaveBeenCalled();
 });
 
+it("keeps Google discovery unavailable to an agent with the member role", async () => {
+  backend();
+  const network = vi.fn();
+  vi.stubGlobal("fetch", network);
+  show({ view: "day", data: { ...workspace, me: { ...workspace.me, kind: "agent" } } });
+  expect(await screen.findByRole("region", { name: messages.time.planner.dayGrid })).toBeVisible();
+  expect(
+    screen.queryByRole("button", { name: messages.time.googleCalendar.title }),
+  ).not.toBeInTheDocument();
+  expect(network).not.toHaveBeenCalled();
+});
+
 it("requests an older connected Google range and distinguishes connection failure from a clipped result", async () => {
-  let ready = false;
+  let result: "failed request" | "provider error" | "ready" = "failed request";
   vi.stubGlobal(
     "fetch",
     vi.fn(async () => Response.json({ enabled: true })),
@@ -334,23 +369,68 @@ it("requests an older connected Google range and distinguishes connection failur
             visible_in_view: true,
           },
         ]);
-      if (endpoint === "time_calendar_request_range")
+      if (endpoint === "time_calendar_request_range") {
+        if (result === "failed request") return failure("503", 503);
         return Response.json(
-          ready ? { status: "ready", clipped: true } : { status: "error", clipped: false },
+          result === "ready"
+            ? { status: "ready", clipped: true }
+            : { status: "error", clipped: false },
         );
+      }
     },
   });
   const day = "2028-03-08";
   show({ view: "day", date: day });
+  expect(await screen.findByText(messages.time.googleCalendar.rangeError)).toHaveAttribute(
+    "role",
+    "alert",
+  );
+  result = "provider error";
+  fireEvent.click(button(messages.time.googleCalendar.rangeRetry));
   expect(await screen.findByText(messages.time.googleCalendar.rangeConnectionError)).toBeVisible();
-  ready = true;
+  result = "ready";
   fireEvent.click(button(messages.time.googleCalendar.rangeRetry));
   expect(await screen.findByText(messages.time.googleCalendar.rangeClipped)).toBeVisible();
   expect(screen.queryByText(messages.time.googleCalendar.rangeConnectionError)).toBeNull();
   expect(requests("time_calendar_request_range")).toEqual([
     { p_workspace_id: "w", p_from: day, p_to: day },
     { p_workspace_id: "w", p_from: day, p_to: day },
+    { p_workspace_id: "w", p_from: day, p_to: day },
   ]);
+});
+
+it("stores explicit week and agenda views and navigates to the requested weeks", async () => {
+  const requests = backend();
+  show({ view: "week" });
+  await screen.findByRole("region", { name: messages.time.planner.weekGrid });
+  fireEvent.click(button(messages.time.planner.byDays));
+  await screen.findByRole("group", { name: messages.time.planner.days });
+  await waitFor(() => expect(button(messages.time.planner.byDays)).toBeEnabled());
+  expect(button(messages.time.planner.byDays)).toHaveAttribute("aria-pressed", "true");
+  expect(localStorage.getItem("time:calendar:view:w:ana")).toBe("list");
+  expect(requests("time_save_planner_preferences")).toEqual([
+    { p_workspace_id: "w", p_patch: { planner_agenda: "by_day" } },
+  ]);
+  fireEvent.click(button(messages.time.planner.byDays));
+  expect(requests("time_save_planner_preferences")).toHaveLength(1);
+  fireEvent.click(button(messages.time.planner.week));
+  expect(await screen.findByRole("region", { name: messages.time.planner.weekGrid })).toBeVisible();
+  await waitFor(() => expect(button(messages.time.planner.week)).toBeEnabled());
+  expect(requests("time_save_planner_preferences").at(-1)).toEqual({
+    p_workspace_id: "w",
+    p_patch: { planner_agenda: "week_grid" },
+  });
+  fireEvent.click(button(messages.time.planner.nextWeek));
+  expect(new URLSearchParams(location.search).get("date")).toBe("2028-03-22");
+  fireEvent.click(button(messages.time.planner.previousWeek));
+  expect(new URLSearchParams(location.search).get("date")).toBe(today);
+  fireEvent.click(button(messages.time.planner.followingWeek));
+  fireEvent.click(button(messages.time.planner.currentWeek));
+  expect(Object.fromEntries(new URLSearchParams(location.search))).toEqual({
+    section: "planner",
+    date: today,
+    view: "week",
+  });
 });
 
 it("caps recurrence backfill on the inclusive future limit and never backfills another member's view", async () => {
@@ -379,6 +459,7 @@ it("caps recurrence backfill on the inclusive future limit and never backfills a
 
 it("keeps Google range requests off until a failed roster lookup is retried successfully", async () => {
   let rosterAvailable = false;
+  const roster = Promise.withResolvers<Response>();
   vi.stubGlobal(
     "fetch",
     vi.fn(async () => Response.json({ enabled: true })),
@@ -386,9 +467,7 @@ it("keeps Google range requests off until a failed roster lookup is retried succ
   const requests = backend({
     respond: ({ endpoint }) => {
       if (endpoint === "time_calendar_list_accounts")
-        return rosterAvailable
-          ? Response.json([{ id: "account", status: "active", settings: { backfill_days: 0 } }])
-          : failure("503", 503);
+        return rosterAvailable ? roster.promise : failure("503", 503);
       if (endpoint === "time_calendar_list_calendars")
         return Response.json([
           {
@@ -408,6 +487,13 @@ it("keeps Google range requests off until a failed roster lookup is retried succ
   expect(requests("time_calendar_request_range")).toEqual([]);
   rosterAvailable = true;
   fireEvent.click(button(messages.time.googleCalendar.rangeRetry));
+  expect(await screen.findByText(messages.time.googleCalendar.rangeLoading)).toBeVisible();
+  expect(screen.queryByText(messages.time.googleCalendar.rangeRosterError)).not.toBeInTheDocument();
+  expect(screen.queryByText(messages.time.planner.emptyDay)).not.toBeInTheDocument();
+  expect(requests("time_calendar_request_range")).toEqual([]);
+  roster.resolve(
+    Response.json([{ id: "account", status: "active", settings: { backfill_days: 0 } }]),
+  );
   expect(await screen.findByText(messages.time.googleCalendar.rangeOutside)).toBeVisible();
   expect(requests("time_calendar_request_range")).toHaveLength(1);
 });
@@ -424,6 +510,9 @@ it("extends the day list in both directions and clears the extension when changi
     await screen.findByRole("button", { name: messages.time.planner.loadEarlierDays }),
   );
   expect(await screen.findByText(/Saturday, March 11/)).toBeVisible();
+  fireEvent.click(button("Thursday, March 16"));
+  expect(button("Thursday, March 16")).toHaveAttribute("aria-pressed", "true");
+  expect(screen.getByText(/Saturday, March 11/)).toBeVisible();
   fireEvent.click(button(messages.time.planner.loadLaterDays));
   expect(await screen.findByText(/Tuesday, March 21/)).toBeVisible();
   fireEvent.click(button(messages.time.planner.followingWeek));
@@ -453,13 +542,32 @@ it("does not apply planner navigation shortcuts inside a slot editor or with a m
   expect(params.get("date")).toBe(today);
   expect(params.get("view")).toBe("day");
   fireEvent.click(screen.getByRole("button", { name: messages.common.cancel }));
-  const calendar = screen.getByRole("region", { name: messages.time.planner.dayGrid });
+  const calendar = screen.getByRole("region", { name: messages.time.planner.dayHeading });
   fireEvent.keyDown(calendar, { key: "ArrowRight", ctrlKey: true });
   expect(new URLSearchParams(location.search).get("date")).toBe(today);
   fireEvent.keyDown(calendar, { key: "ArrowRight" });
   params = new URLSearchParams(location.search);
   expect(params.get("date")).toBe("2028-03-16");
   expect(params.has("plan")).toBe(false);
+  for (const modifier of [{ altKey: true }, { metaKey: true }]) {
+    fireEvent.keyDown(calendar, { key: "ArrowLeft", ...modifier });
+    expect(new URLSearchParams(location.search).get("date")).toBe("2028-03-16");
+  }
+  fireEvent.click(button(messages.time.planner.filters));
+  const member = select(messages.time.planner.person);
+  fireEvent.keyDown(member, { key: "ArrowLeft" });
+  expect(new URLSearchParams(location.search).get("date")).toBe("2028-03-16");
+  fireEvent.keyDown(member, { key: "Escape" });
+  const intercepted = new KeyboardEvent("keydown", {
+    key: "ArrowLeft",
+    bubbles: true,
+    cancelable: true,
+  });
+  intercepted.preventDefault();
+  fireEvent(calendar, intercepted);
+  expect(new URLSearchParams(location.search).get("date")).toBe("2028-03-16");
+  fireEvent.keyDown(calendar, { key: "ArrowLeft" });
+  expect(new URLSearchParams(location.search).get("date")).toBe(today);
 });
 
 it("retains settings after a failed save and persists the day goal and hidden weekends on retry", async () => {
@@ -612,17 +720,30 @@ it("reorders only editable slots in the day list and switches the accessible sor
         },
       }),
       plan("second", "Second meeting", { sort_order: 2, priority_override: 1 }),
+      plan("next-day", "Tomorrow's meeting", {
+        plan_date: "2028-03-16",
+        sort_order: 3,
+      }),
     ],
   });
-  const user = show({ view: "day" });
-  const dayList = within(await screen.findByRole("list", { name: "Day plan" }));
+  show({ view: "list" });
+  const firstMeeting = await screen.findByRole("button", { name: "First meeting" });
+  const dayList = within(firstMeeting.closest("ul")!);
+  const openActions = (title: string) =>
+    fireEvent.keyDown(dayList.getByRole("button", { name: `Actions for ${title}` }), {
+      key: "Enter",
+    });
   const titles = () =>
     dayList
       .getAllByRole("button", { name: /^(First|Second) meeting$/ })
       .map((node) => node.textContent);
   expect(titles()).toEqual(["First meeting", "Second meeting"]);
-  await user.click(dayList.getByRole("button", { name: "Actions for Second meeting" }));
-  await user.click(screen.getByRole("menuitem", { name: "Move up" }));
+  openActions("First meeting");
+  fireEvent.click(screen.getByRole("menuitem", { name: "Move up" }));
+  expect(requests("time_reorder_plans")).toEqual([]);
+  expect(titles()).toEqual(["First meeting", "Second meeting"]);
+  openActions("Second meeting");
+  fireEvent.click(screen.getByRole("menuitem", { name: "Move up" }));
   await waitFor(() => expect(titles()).toEqual(["Second meeting", "First meeting"]));
   expect(requests("time_reorder_plans")).toEqual([
     {
@@ -635,11 +756,17 @@ it("reorders only editable slots in the day list and switches the accessible sor
       ],
     },
   ]);
-  await user.click(button("Planner filters"));
-  await user.selectOptions(select("Day order"), "priority");
+  fireEvent.click(button("Planner filters"));
+  fireEvent.change(select("Day order"), { target: { value: "priority" } });
   await waitFor(() => expect(select("Day order")).toHaveValue("priority"));
-  await user.keyboard("{Escape}");
-  await user.click(dayList.getByRole("button", { name: "Actions for First meeting" }));
+  fireEvent.keyDown(select("Day order"), { key: "Escape" });
+  expect(screen.getByRole("button", { name: /^Planner filters/ })).toHaveTextContent(
+    /^Planner filters\s*1$/,
+  );
+  expect(requests("time_save_planner_preferences")).toEqual([
+    { p_workspace_id: "w", p_patch: { planner_sort: "priority" } },
+  ]);
+  openActions("First meeting");
   expect(screen.queryByRole("menuitem", { name: "Move up" })).not.toBeInTheDocument();
   expect(screen.getByRole("menuitem", { name: "Edit slot" })).toBeVisible();
 });
@@ -654,7 +781,8 @@ it("keeps a removed meeting in period trash and restores it using its updated re
   const user = show({ view: "week" });
   await user.click(await screen.findByRole("button", { name: "Actions for Roadmap review" }));
   await user.click(screen.getByRole("menuitem", { name: "Move slot to trash" }));
-  expect(await screen.findByText("Slot moved to planner trash.", { exact: true })).toBeVisible();
+  const notice = await screen.findByText("Slot moved to planner trash.", { exact: true });
+  expect(notice).toHaveAttribute("role", "status");
   expect(screen.queryByRole("button", { name: "Roadmap review" })).not.toBeInTheDocument();
   await user.click(button("Planner trash"));
   const trash = within(screen.getByRole("dialog", { name: "Planner trash" }));
@@ -816,6 +944,26 @@ it("refreshes the planner data after a load error", async () => {
     expect(requests(endpoint)).toHaveLength(2);
 });
 
+it("keeps the day calendar in a loading state until the task catalog arrives", async () => {
+  const tasks = Promise.withResolvers<Response>();
+  const requests = backend({
+    plans: [plan("draft", null, { kind: "task", task_id: "draft" })],
+    respond: ({ endpoint }) => (endpoint === "time_tasks" ? tasks.promise : undefined),
+  });
+  show({ view: "day" });
+  await waitFor(() => expect(requests("time_tasks")).toEqual([{}]));
+  expect(screen.getByText(messages.common.loading)).toHaveAttribute("role", "status");
+  expect(
+    screen.queryByRole("region", { name: messages.time.planner.dayGrid }),
+  ).not.toBeInTheDocument();
+  tasks.resolve(Response.json([{ id: "draft", title: "Budget task", team_id: team.id }]));
+  const calendar = within(
+    await screen.findByRole("region", { name: messages.time.planner.dayGrid }),
+  );
+  expect(calendar.getByRole("button", { name: "Budget task" })).toBeVisible();
+  expect(screen.queryByText(messages.common.loading)).not.toBeInTheDocument();
+});
+
 it("skips Google range work until the view includes calendar events outside the ordinary window", async () => {
   const request = backend({
     plans: [plan("google", "Google meeting", { source: "calendar", time_mode: "all_day" })],
@@ -961,6 +1109,60 @@ it.each([
   const review = within(await screen.findByRole("dialog", { name: "Move to a day" }));
   expect(await review.findByText(warning)).toBeVisible();
   expect(requests("time_apply_plan_action")).toEqual([]);
+});
+
+it("asks for review when a workday move would exceed the task's due date", async () => {
+  const requests = backend({
+    plans: [plan("draft", null, { kind: "task", task_id: "draft" })],
+    respond: ({ endpoint }) =>
+      endpoint === "time_tasks"
+        ? Response.json([{ id: "draft", title: "Budget task", team_id: team.id, due_date: today }])
+        : undefined,
+  });
+  show({ view: "list" });
+  await screen.findByRole("button", { name: "Budget task" });
+  fireEvent.drop(button("Thursday, March 16"), { dataTransfer: { getData: () => "draft" } });
+  const review = within(await screen.findByRole("dialog", { name: messages.time.planner.move }));
+  expect(await review.findByText(messages.time.planner.dueWarning)).toBeVisible();
+  expect(review.queryByText(messages.time.planner.pastWarning)).not.toBeInTheDocument();
+  expect(review.queryByText(messages.time.planner.dayOffWarning)).not.toBeInTheDocument();
+  expect(requests("time_apply_plan_action")).toEqual([]);
+});
+
+it("opens and dismisses recurrence management and starts recurrence from the selected slot", async () => {
+  const memberSlot = plan("meeting", "Roadmap review");
+  const peerSlot = plan("peer", "Team review", { member_id: peer.id });
+  const requests = backend({ plans: [memberSlot, peerSlot] });
+  show({ view: "day" });
+  const day = within(await screen.findByRole("list", { name: messages.time.planner.daySlots }));
+  fireEvent.click(button(messages.time.repeat.heading));
+  const manager = within(await screen.findByRole("dialog", { name: messages.time.repeat.heading }));
+  expect(await manager.findByText(messages.time.repeat.empty)).toBeVisible();
+  fireEvent.keyDown(document, { key: "Escape" });
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  fireEvent.keyDown(day.getByRole("button", { name: "Actions for Roadmap review" }), {
+    key: "Enter",
+  });
+  fireEvent.click(screen.getByRole("menuitem", { name: messages.time.repeat.repeat }));
+  const editor = within(await screen.findByRole("dialog", { name: messages.time.repeat.create }));
+  expect(await editor.findByRole("textbox", { name: messages.time.planner.slotTitle })).toHaveValue(
+    "Roadmap review",
+  );
+  expect(editor.getByLabelText(messages.time.repeat.startsOn)).toHaveValue(today);
+  fireEvent.click(editor.getByRole("button", { name: messages.common.cancel }));
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  fireEvent.click(button(messages.time.planner.filters));
+  fireEvent.change(select(messages.time.planner.person), { target: { value: peer.id } });
+  fireEvent.keyDown(select(messages.time.planner.person), { key: "Escape" });
+  const peerDay = within(await screen.findByRole("list", { name: messages.time.planner.daySlots }));
+  fireEvent.keyDown(await peerDay.findByRole("button", { name: "Actions for Team review" }), {
+    key: "Enter",
+  });
+  expect(screen.getByRole("menuitem", { name: messages.time.planner.edit })).toBeVisible();
+  expect(
+    screen.queryByRole("menuitem", { name: messages.time.repeat.repeat }),
+  ).not.toBeInTheDocument();
+  expect(requests("time_create_series")).toEqual([]);
 });
 
 it("cleans up the portrait listener on unmount", async () => {

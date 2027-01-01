@@ -160,6 +160,8 @@ it("lists linked entries with the live project and prevents re-including a compl
   ]);
   expect(button("Include")).toBeDisabled();
   fireEvent.click(checked("Prepare draft"));
+  expect(button("Include")).toBeEnabled();
+  expect(button("Clear binding")).toBeDisabled();
   fireEvent.click(checked("Prepare draft"));
   expect(checked("Prepare draft")).not.toBeChecked();
   fireEvent.click(checked("Collect signaturesInclude"));
@@ -486,6 +488,57 @@ it.each([100, 101])(
     expect(result.current.data?.some(({ id }) => id === "goal-50")).toBe(false);
   },
 );
+
+it("keeps weekly goals in progress order when detail rows arrive in ID order", async () => {
+  const first = { ...goal, id: "later-id", title: "First goal" };
+  const second = { ...goal, id: "earlier-id", title: "Second goal" };
+  const rows = [first, second].map((row, index) => ({
+    goal_id: row.id,
+    status: index === 0 ? "achieved" : "missed",
+    task_ids: index === 0 ? ["done"] : [],
+    completed_task_ids: index === 0 ? ["done"] : [],
+    work_seconds: index === 0 ? 90 : 0,
+  }));
+  fetchDb.mockImplementation(async (input, init) => {
+    const url = new URL(String(input));
+    if (url.pathname.endsWith("/time_read_goal_periods")) {
+      expect(JSON.parse(String(init?.body))).toEqual({
+        p_workspace_id: "workspace",
+        p_week_start: week,
+      });
+      return Response.json(rows);
+    }
+    expect(url.searchParams.get("week_start")).toBe(`eq.${week}`);
+    expect(url.searchParams.get("id")).toBeNull();
+    return Response.json(
+      [second, first].map((row) => ({
+        ...row,
+        time_goal_tasks: [],
+        time_goal_directions: [],
+      })),
+    );
+  });
+  const cache = new QueryClient();
+  const wrapper = ({ children }: { children: React.ReactNode }) => (
+    <QueryClientProvider client={cache}>{children}</QueryClientProvider>
+  );
+  const { result } = renderHook(() => useTimeGoalPeriods("workspace", { weekStart: week }), {
+    wrapper,
+  });
+  await waitFor(() =>
+    expect(
+      result.current.data?.map(({ id, title, status, workSeconds }) => [
+        id,
+        title,
+        status,
+        workSeconds,
+      ]),
+    ).toEqual([
+      [first.id, first.title, "achieved", 90],
+      [second.id, second.title, "missed", 0],
+    ]),
+  );
+});
 
 it.each([
   { code: "PT409", status: 409, refresh: true },
