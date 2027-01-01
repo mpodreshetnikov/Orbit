@@ -67,11 +67,14 @@ RETURNS TABLE (
     r.revision,r.session_revision,r.plan_id,r.task_id,r.team_id_snapshot,r.team_name_snapshot,r.project_id_snapshot,
     r.project_name_snapshot,r.direction_id_snapshot,r.direction_name_snapshot,r.task_id_snapshot,r.task_title_snapshot,r.task_identifier_snapshot
   FROM public.time_work_ranges(p_member_ids,p_from,p_to,p_filter) r
-  CROSS JOIN LATERAL (SELECT (r.start_at AT TIME ZONE r.tz)::date AS first_day,(r.end_at AT TIME ZONE r.tz)::date AS last_day) bounds
+  -- The reporting day can differ from the recording zone used to display the timestamps.
+  CROSS JOIN LATERAL (SELECT coalesce(p_filter->>'time_zone',r.tz) AS name) slice_zone
+  CROSS JOIN LATERAL (SELECT (r.start_at AT TIME ZONE slice_zone.name)::date AS first_day,
+    (r.end_at AT TIME ZONE slice_zone.name)::date AS last_day) bounds
   CROSS JOIN LATERAL generate_series(0,bounds.last_day - bounds.first_day) offset_day(n)
   CROSS JOIN LATERAL (SELECT bounds.first_day + offset_day.n AS day) d
-  CROSS JOIN LATERAL (SELECT greatest(r.start_at,d.day::timestamp AT TIME ZONE r.tz) AS lo,
-    least(r.end_at,(d.day + 1)::timestamp AT TIME ZONE r.tz) AS hi) seg
+  CROSS JOIN LATERAL (SELECT greatest(r.start_at,d.day::timestamp AT TIME ZONE slice_zone.name) AS lo,
+    least(r.end_at,(d.day + 1)::timestamp AT TIME ZONE slice_zone.name) AS hi) seg
   WHERE seg.lo < seg.hi ORDER BY d.day DESC,seg.lo DESC,r.interval_id;
 $$;
 
@@ -111,7 +114,7 @@ BEGIN
       WHEN 'project' THEN project_id_snapshot WHEN 'member' THEN member_id ELSE team_id_snapshot END AS group_id,
       CASE p_group_by WHEN 'task' THEN task_title_snapshot WHEN 'direction' THEN direction_name_snapshot
         WHEN 'project' THEN project_name_snapshot WHEN 'team' THEN team_name_snapshot END AS group_name
-    FROM public.time_interval_slices(p_member_ids,p_from,p_to,p_filter) d
+    FROM public.time_interval_slices(p_member_ids,p_from,p_to,p_filter || jsonb_build_object('time_zone',v_zone)) d
   ), member_workspaces AS MATERIALIZED (
     SELECT DISTINCT i.workspace_id FROM public.time_work_intervals i JOIN slices s ON s.interval_id = i.id
     WHERE p_group_by = 'member'
