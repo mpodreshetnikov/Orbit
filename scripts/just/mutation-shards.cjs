@@ -158,8 +158,9 @@ function publishDiagnostics(artifact, env, log) {
   const survivors = groups.sort((a, b) => a.length - b.length).flat();
   const annotations = [];
   let published = 0;
-  for (let index = 0; index < survivors.length && annotations.length < 10; ) {
+  for (let index = 0; annotations.length < 10; ) {
     const first = survivors[index];
+    if (!first) break;
     const lines = [];
     let remaining = 3800;
     let previousPath;

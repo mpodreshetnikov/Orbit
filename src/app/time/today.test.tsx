@@ -320,14 +320,25 @@ it("shows the current position and opens a timed creation form directly from the
   await user.click(await screen.findByRole("button", { name: "Day scale" }));
   expect(button("Day scale")).toHaveAttribute("aria-pressed", "true");
   const scale = screen.getByRole("region", { name: "Day scale" });
-  expect(within(scale).getByRole("button", { name: "Overnight watch ↦" })).toBeEnabled();
-  expect(within(scale).getByRole("button", { name: "Task slot" })).toBeVisible();
-  expect(screen.getByLabelText("Now, 12:15")).toBeInTheDocument();
+  expect(screen.getByLabelText("Now, 12:15")).toHaveStyle({ top: "833px" });
+  expect(scale.firstElementChild).toHaveStyle({ height: "1632px" });
+  expect(within(scale).getByText("23:00")).toHaveStyle({ height: "68px" });
+  const schedule = within(scale).getByRole("button", { name: "Schedule at 14:00" });
+  expect(schedule.parentElement).toHaveStyle({ height: "68px" });
+  const cancelled = within(scale).getByRole("button", { name: "Task slot" });
+  expect(cancelled).toBeVisible();
+  expect(cancelled).toHaveClass("line-through");
+  expect(cancelled.parentElement).toHaveClass("border-dashed", "opacity-70");
+  expect(cancelled.parentElement).toHaveStyle({ top: "748px", height: "24px" });
+  const late = within(scale).getByRole("button", { name: "Overnight watch ↦" });
+  expect(late).toBeEnabled();
+  expect(late).not.toHaveClass("line-through");
+  expect(late.parentElement).not.toHaveClass("border-dashed");
   const scrollTo = vi.fn();
   scale.scrollTo = scrollTo;
   await user.click(button("Now"));
   expect(scrollTo).toHaveBeenLastCalledWith({ top: 782 });
-  await user.click(within(scale).getByRole("button", { name: "Schedule at 14:00" }));
+  await user.click(schedule);
   const editor = within(await screen.findByRole("dialog", { name: "Add slot" }));
   expect(await editor.findByLabelText("Start time")).toHaveValue("14:00");
   expect(editor.getByLabelText("Date", { exact: true })).toHaveValue(day);
@@ -857,6 +868,7 @@ it("starts the read-only scale at the earliest recorded work and restores slot c
   });
   const scale = screen.getByRole("region", { name: "Day scale" });
   expect(scale.scrollTop).toBe(442);
+  expect(screen.getByText(messages.time.tracking.actual)).toBeVisible();
   expect(within(scale).getByRole("button", { name: "Morning review" })).toBeDisabled();
   expect(within(scale).getByRole("button", { name: "Early work" })).toBeDisabled();
   expect(screen.queryByRole("button", { name: "Now" })).not.toBeInTheDocument();
@@ -866,6 +878,7 @@ it("starts the read-only scale at the earliest recorded work and restores slot c
   ).not.toBeInTheDocument();
   view.rerender(component({ pending: false, canAdd: true, actual: false }));
   expect(scale.scrollTop).toBe(646);
+  expect(screen.queryByText(messages.time.tracking.actual)).toBeNull();
   fireEvent.click(within(scale).getByRole("button", { name: "Morning review" }));
   fireEvent.click(within(scale).getByRole("button", { name: "Schedule at 10:00" }));
   expect(onOpen.mock.calls).toEqual([

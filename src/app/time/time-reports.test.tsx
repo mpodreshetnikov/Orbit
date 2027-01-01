@@ -11,6 +11,7 @@ import { readReportOptions } from "./time-report-model";
 import { reportQuery } from "./time-report-scope";
 import { ReportChart, ReportSummary, ReportTable } from "./time-report-views";
 import { TimeReports } from "./time-reports";
+import { TimeReportFilters } from "./time-report-filters";
 
 const hooks = vi.hoisted(() => ({
   catalog: vi.fn(),
@@ -831,7 +832,11 @@ it("scales daily bars to the maximum and marks only the selected day", () => {
   expect(first.querySelector("span > span")).toHaveStyle({ height: "25%" });
   expect(second.querySelector("span > span")).toHaveStyle({ height: "100%" });
   fireEvent.click(first);
-  expect(open).toHaveBeenCalledExactlyOnceWith({ from: days[0].day, to: days[0].day, seconds: 900 });
+  expect(open).toHaveBeenCalledExactlyOnceWith({
+    from: days[0].day,
+    to: days[0].day,
+    seconds: 900,
+  });
 });
 
 it("breaks descending ties by name and disambiguates equal names by group ID", () => {
@@ -854,4 +859,67 @@ it("breaks descending ties by name and disambiguates equal names by group ID", (
   expect(headers[1]).toHaveTextContent("From plan");
   expect(headers[2]).toHaveTextContent("Manual");
   expect(headers[3]).toHaveTextContent("Timer");
+});
+
+it("retains dates and filter choices across scope changes and counts only active filters", () => {
+  const period = { from: "2026-03-08", to: "2026-03-09" };
+  const onPeriod = vi.fn();
+  const onOptions = vi.fn();
+  const base = readReportOptions(new URLSearchParams());
+  const text = messages.time.reports;
+  function element(options = base, history = false, data = workspace) {
+    return (
+      <NextIntlClientProvider locale="en" messages={messages} timeZone="UTC">
+        <TimeReportFilters
+          data={data}
+          period={period}
+          preset="custom"
+          options={options}
+          history={history}
+          onPeriod={onPeriod}
+          onPreset={vi.fn()}
+          onOptions={onOptions}
+        />
+      </NextIntlClientProvider>
+    );
+  }
+  const view = render(element());
+  expect(screen.getByText(text.filters)).toBeInTheDocument();
+  expect(screen.queryByLabelText(text.team)).toBeNull();
+  expect(screen.queryByLabelText(text.member)).toBeNull();
+  expect(
+    within(screen.getByLabelText(text.direction)).getAllByRole("option", { hidden: true }),
+  ).toHaveLength(1);
+  fireEvent.change(screen.getByLabelText(text.to), { target: { value: "2026-04-04" } });
+  expect(onPeriod).toHaveBeenCalledWith({ ...period, to: "2026-04-04" });
+  fireEvent.change(select(text.group), { target: { value: "task" } });
+  expect(onOptions).toHaveBeenLastCalledWith({ ...base, group: "task" });
+  const filtered = {
+    ...base,
+    direction: "spring",
+    source: "timer" as const,
+    unplanned: true,
+    review: true,
+    noProject: false,
+    excluded: ["z", "a"],
+    team: "house",
+  };
+  view.rerender(element(filtered, true));
+  expect(screen.getByText(text.filters + " · 7")).toBeInTheDocument();
+  expect(within(select(text.group)).queryByRole("option", { name: text.groups.member })).toBeNull();
+  expect(within(select(text.group)).queryByRole("option", { name: text.groups.team })).toBeNull();
+  fireEvent.change(select(text.scope), { target: { value: "team" } });
+  expect(onOptions).toHaveBeenLastCalledWith({ ...filtered, scope: "team", team: "house" });
+  view.rerender(element({ ...base, scope: "workspace", team: "garden", member: "ben" }));
+  expect(within(select(text.member)).getByText("Ana")).toBeInTheDocument();
+  fireEvent.change(select(text.scope), { target: { value: "me" } });
+  expect(onOptions).toHaveBeenLastCalledWith(base);
+  view.rerender(
+    element(base, false, {
+      ...workspace,
+      settings: { ...workspace.settings, default_team_id: "house" },
+    }),
+  );
+  fireEvent.change(select(text.scope), { target: { value: "team" } });
+  expect(onOptions).toHaveBeenLastCalledWith({ ...base, scope: "team", team: "house" });
 });

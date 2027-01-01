@@ -42,7 +42,7 @@ export function trackingUnionSeconds(
       from: Math.max(Date.parse(interval.start_at), from),
       to: Math.min(interval.end_at ? Date.parse(interval.end_at) : now, to),
     }))
-    .filter((range) => range.to > range.from)
+    .filter((range) => Number.isFinite(range.to - range.from))
     .sort((a, b) => a.from - b.from);
   let edge = -Infinity;
   let milliseconds = 0;

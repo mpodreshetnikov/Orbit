@@ -81,6 +81,7 @@ describe("Time MCP database authority", () => {
   it.each([
     null,
     "not-an-authority",
+    Object.assign(() => undefined, timeAuthority),
     { ...timeAuthority, workspaceId: null },
     { ...timeAuthority, actorId: 5 },
     { ...timeAuthority, teamId: null },
@@ -154,8 +155,4 @@ describe("Time MCP database authority", () => {
       "Time access verification is unavailable.",
     );
   });
-});
-
-it("rejects a callable even if it carries the expected grant properties", () => {
-  expect(asTimeMcpAuthority(Object.assign(() => undefined, timeAuthority))).toBeUndefined();
 });

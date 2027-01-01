@@ -9,6 +9,8 @@ import {
 
 it("unions unsorted and nested time ranges after clipping them to both window bounds", () => {
   const ranges = [
+    { start_at: "unavailable", end_at: null },
+    { start_at: "2026-03-08T09:00:00Z", end_at: "invalid" },
     { start_at: "2026-03-08T10:30:00Z", end_at: null },
     { start_at: "2026-03-08T09:10:00Z", end_at: "2026-03-08T09:20:00Z" },
     { start_at: "2026-03-08T08:00:00Z", end_at: "2026-03-08T10:00:00Z" },

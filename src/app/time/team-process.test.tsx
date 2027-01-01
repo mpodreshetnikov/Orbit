@@ -8,6 +8,9 @@ import type { TimeTeamSettings, TimeWorkflowState } from "@/hooks/use-time-proce
 import type { TimeWorkspace } from "@/hooks/use-time-workspace";
 import messages from "@/messages/en.json";
 import { TeamProcessEntry } from "./team-process";
+import { TimeProcessError, type TimeProcessMutation } from "@/hooks/use-time-process";
+import { TeamProcessSettings } from "./team-process-settings";
+import { TeamProcessWorkflow } from "./team-process-workflow";
 
 type AuthListener = (event: string, session: { user: { id: string } } | null) => void;
 
@@ -500,4 +503,238 @@ it("shows label retry only after failure and distinguishes stale writes from oth
   code = "PT422";
   await user.click(labels.getByRole("button", { name: messages.time.task.create }));
   expect(await labels.findByText(messages.time.task.featureSaveError)).toBeVisible();
+});
+
+describe("Rule form submission", () => {
+  function rules() {
+    const mutateAsync = vi.fn().mockResolvedValue(undefined);
+    const reset = vi.fn();
+    const text = messages.time.process;
+    function element({
+      editable = true,
+      offline = false,
+      isPending = false,
+      code,
+      section = "settings",
+    }: {
+      editable?: boolean;
+      offline?: boolean;
+      isPending?: boolean;
+      code?: string;
+      section?: string;
+    } = {}) {
+      const mutation = {
+        mutateAsync,
+        reset,
+        isPending,
+        isError: !!code,
+        error: code ? new TimeProcessError({ code }) : null,
+        variables: { type: section },
+      } as unknown as TimeProcessMutation;
+      return (
+        <NextIntlClientProvider locale="en" messages={messages} timeZone="UTC">
+          <TeamProcessSettings
+            settings={startingSettings}
+            editable={editable}
+            offline={offline}
+            mutation={mutation}
+          />
+        </NextIntlClientProvider>
+      );
+    }
+    const view = render(element());
+    const depth = screen.getByLabelText(text.subtaskDepth);
+    const submit = () => fireEvent.submit(depth.closest("form")!);
+    return {
+      text,
+      mutateAsync,
+      reset,
+      depth,
+      submit,
+      update: (props: Parameters<typeof element>[0]) => view.rerender(element(props)),
+    };
+  }
+  it("only sends edited rules while online with the original permissions and revision", async () => {
+    const { text, mutateAsync, submit, update } = rules();
+    submit();
+    const policy = screen.getByLabelText(text.closePolicy);
+    expect(
+      within(policy)
+        .getAllByRole("option")
+        .map((item) => item.textContent),
+    ).toEqual([text.policies.ask, text.policies.cascade, text.policies.none]);
+    fireEvent.change(policy, { target: { value: "cascade" } });
+    for (const state of [
+      { editable: false },
+      { offline: true },
+      { isPending: true },
+      { code: "PT409" },
+    ]) {
+      update(state);
+      submit();
+    }
+    expect(mutateAsync).not.toHaveBeenCalled();
+    update({});
+    await act(async () => {
+      submit();
+    });
+    expect(mutateAsync).toHaveBeenCalledExactlyOnceWith({
+      type: "settings",
+      revision: 5,
+      patch: { subtask_close_policy: "cascade" },
+    });
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+  });
+
+  it("shows relevant warnings, preserves conflicts and clears only correctable settings errors on edit", () => {
+    const { text, reset, depth, update } = rules();
+    const changeDepth = (value: string) => fireEvent.change(depth, { target: { value } });
+    expect(screen.queryByText(text.estimateWarning)).toBeNull();
+    expect(screen.queryByText(text.depthWarning)).toBeNull();
+    update({ section: "workflow", code: "PT409" });
+    changeDepth("");
+    expect(screen.queryByText(text.depthWarning)).toBeNull();
+    changeDepth("2");
+    fireEvent.change(screen.getByLabelText(text.estimateUnit), {
+      target: { value: "points_linear" },
+    });
+    expect(screen.getByText(text.estimateWarning)).toBeVisible();
+    expect(screen.getByText(text.depthWarning)).toBeVisible();
+    expect(reset).not.toHaveBeenCalled();
+    update({ code: "PT409" });
+    expect(screen.queryByText(text.estimateWarning)).toBeNull();
+    expect(screen.queryByText(text.depthWarning)).toBeNull();
+    changeDepth("1");
+    expect(reset).not.toHaveBeenCalled();
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+    update({ code: "23514" });
+    expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
+    changeDepth("2");
+    expect(reset).toHaveBeenCalledTimes(1);
+  });
+});
+
+it("only interprets rule constraints reported as check violations", () => {
+  const message = "Clear existing team estimates before changing the unit";
+  expect(new TimeProcessError({ code: "23514", message }).constraint).toBe("estimates");
+  expect(new TimeProcessError({ code: "42501", message }).constraint).toBeUndefined();
+});
+
+describe("Workflow editor", () => {
+  function workflow() {
+    const mutateAsync = vi.fn().mockResolvedValue(undefined);
+    const reset = vi.fn();
+    const text = messages.time.process;
+    function element({
+      offline = false,
+      isPending = false,
+      stale = false,
+      section = "workflow",
+    }: { offline?: boolean; isPending?: boolean; stale?: boolean; section?: string } = {}) {
+      const mutation = {
+        mutateAsync,
+        reset,
+        isPending,
+        isError: stale,
+        error: stale ? new TimeProcessError({ code: "PT409" }) : null,
+        variables: { type: section },
+      } as unknown as TimeProcessMutation;
+      return (
+        <NextIntlClientProvider locale="en" messages={messages} timeZone="UTC">
+          <TeamProcessWorkflow
+            states={[started, review]}
+            editable
+            offline={offline}
+            mutation={mutation}
+          />
+        </NextIntlClientProvider>
+      );
+    }
+    const view = render(element());
+    const button = (name: string) => screen.getByRole("button", { name });
+    return {
+      text,
+      reset,
+      mutateAsync,
+      button,
+      update: (props: Parameters<typeof element>[0]) => view.rerender(element(props)),
+    };
+  }
+  it("distinguishes existing defaults and protects changes during conflicts, saving or disconnection", async () => {
+    const { text, reset, mutateAsync, button, update } = workflow();
+    expect(screen.getAllByText(text.defaultState)).toHaveLength(1);
+    expect(screen.getByText(started.name).previousElementSibling).toHaveStyle({
+      backgroundColor: "rgb(18, 52, 86)",
+    });
+    for (const state of [{ offline: true }, { isPending: true }]) {
+      update(state);
+      expect(button(text.addState)).toBeDisabled();
+      expect(button("Edit In progress")).toBeDisabled();
+    }
+    update({ section: "settings", stale: true });
+    fireEvent.click(button("Edit In progress"));
+    expect(reset).not.toHaveBeenCalled();
+    expect(screen.getByRole("heading", { name: "Edit In progress" })).toBeVisible();
+    expect(screen.getByText(text.changeDefault)).toBeVisible();
+    const toggle = screen.getByRole("switch", { name: text.makeDefault });
+    expect(toggle).toBeChecked();
+    expect(toggle).toBeDisabled();
+    expect(button("Save")).toBeEnabled();
+    const field = screen.getByLabelText(text.stateName);
+    const submit = () => fireEvent.submit(field.closest("form")!);
+    for (const state of [{ offline: true }, { stale: true }, { isPending: true }]) {
+      update(state);
+      expect(button(state.isPending ? messages.time.saving : "Save")).toBeDisabled();
+      submit();
+    }
+    update({});
+    fireEvent.change(field, { target: { value: "  " } });
+    submit();
+    expect(mutateAsync).not.toHaveBeenCalled();
+    fireEvent.change(field, { target: { value: " Working " } });
+    await act(async () => {
+      submit();
+    });
+    expect(mutateAsync).toHaveBeenCalledExactlyOnceWith({
+      type: "workflow",
+      existing: { id: "started", revision: 2 },
+      state: {
+        type: "started",
+        color: "#123456",
+        position: 0,
+        name: "Working",
+        is_type_default: true,
+      },
+    });
+  });
+  it("starts the first state at zero and clears a requested default when changing categories", async () => {
+    const { text, reset, mutateAsync, button } = workflow();
+    fireEvent.click(button(text.addState));
+    expect(reset).toHaveBeenCalledTimes(1);
+    const position = screen.getByLabelText(text.statePosition);
+    expect(position).toHaveValue(0);
+    const select = screen.getByLabelText(text.stateType);
+    const change = (value: string) => fireEvent.change(select, { target: { value } });
+    change("started");
+    expect(screen.getByLabelText(text.statePosition)).toHaveValue(4);
+    expect(screen.queryByText(text.changeDefault)).toBeNull();
+    const toggle = screen.getByRole("switch", { name: text.makeDefault });
+    expect(toggle).not.toBeChecked();
+    fireEvent.click(toggle);
+    const warning = text.replaceDefault.replace("{name}", started.name);
+    expect(screen.getByText(warning)).toBeVisible();
+    change("completed");
+    expect(screen.queryByText(warning)).toBeNull();
+    change("started");
+    expect(toggle).not.toBeChecked();
+    fireEvent.change(screen.getByLabelText(text.stateName), { target: { value: "Check" } });
+    await act(async () => {
+      fireEvent.click(button("Save"));
+    });
+    expect(mutateAsync).toHaveBeenCalledWith(
+      expect.objectContaining({
+        state: expect.objectContaining({ name: "Check", is_type_default: false, position: 4 }),
+      }),
+    );
+  });
 });
