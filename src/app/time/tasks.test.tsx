@@ -4702,6 +4702,69 @@ describe("Task source boundaries", () => {
     expect(screen.getByLabelText(taskText.projectFilter)).toHaveDisplayValue("Orchard");
   });
 
+  it("opens all tasks from the chosen project and keeps exact references within that project", () => {
+    const closed = { ...task, id: "closed", title: "Finished project task", state_id: done.id };
+    const outside = { ...task, id: "outside", title: "Unrelated task", project_id: null };
+    const { refresh } = show(undefined, [closed, outside], {
+      projectContext: { id: task.project_id!, create: false },
+    });
+
+    expect(screen.getByLabelText(taskText.view)).toHaveValue("all");
+    expect(screen.getByText(closed.title, { exact: true })).toBeVisible();
+    hooks.useTimeTaskReference.mockReturnValue({ data: outside.id, isFetching: false });
+    refresh();
+    fireEvent.change(screen.getByRole("searchbox"), { target: { value: "OLD-7" } });
+    expect(screen.queryByText(outside.title, { exact: true })).not.toBeInTheDocument();
+    expect(screen.getByText(taskText.empty)).toBeVisible();
+  });
+
+  it("shows open unassigned tasks including backlog and lets the member filter them by team", () => {
+    const work = { ...workspace.teams[0], id: "work", key: "WORK", name: "Work" };
+    const unassigned = { ...task, project_id: null, direction_id: null };
+    const backlog = {
+      ...unassigned,
+      id: "queued",
+      title: "Unassigned backlog",
+      state_id: "queued",
+    };
+    const active = { ...unassigned, id: "work-active", title: "Work task", team_id: work.id };
+    const closed = { ...unassigned, id: "closed", title: "Finished task", state_id: done.id };
+    const archived = {
+      ...unassigned,
+      id: "archived",
+      title: "Archived task",
+      archived_at: "2027-01-03",
+    };
+    const { refresh } = show(undefined, [task, backlog, active, closed, archived], {
+      projectContext: { id: "", create: false },
+      initialWorkspace: {
+        ...workspace,
+        teams: [...workspace.teams, work],
+        links: [...workspace.links, { ...workspace.links[0], team_id: work.id }],
+      },
+    });
+    const query = hooks.useTimeTasks();
+    hooks.useTimeTasks.mockReturnValue({
+      ...query,
+      data: {
+        ...query.data,
+        states: [...query.data.states, { ...todo, id: "queued", type: "backlog" }],
+      },
+    });
+    refresh();
+
+    expect(screen.getByLabelText(taskText.view)).toHaveValue("noProject");
+    expect(screen.getByText(taskText.assignProjectHint)).toBeVisible();
+    expect(screen.getByText(backlog.title, { exact: true })).toBeVisible();
+    expect(screen.getByText(active.title, { exact: true })).toBeVisible();
+    for (const excluded of [task, closed, archived]) {
+      expect(screen.queryByText(excluded.title, { exact: true })).not.toBeInTheDocument();
+    }
+    fireEvent.change(screen.getByLabelText(taskText.teamFilter), { target: { value: work.id } });
+    expect(screen.queryByText(backlog.title, { exact: true })).not.toBeInTheDocument();
+    expect(screen.getByText(active.title, { exact: true })).toBeVisible();
+  });
+
   it("uses the saved team for a new unplaced task when the team is active", () => {
     const work = { ...workspace.teams[0], id: "work", key: "WORK", name: "Work" };
     show(undefined, [task], {

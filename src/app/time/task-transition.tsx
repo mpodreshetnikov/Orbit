@@ -11,6 +11,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import type { TimeTask, TimeTaskState } from "@/hooks/use-time-tasks";
+import { isClosedTask } from "./task-views";
 
 export type TaskTransition = {
   task: TimeTask;
@@ -19,6 +20,34 @@ export type TaskTransition = {
   openCount: number;
   blockers: string[];
 };
+
+export function taskTransitionIntent({
+  task,
+  state,
+  current,
+  openSubtasks,
+  policy,
+  blockersFor,
+}: {
+  task: TimeTask;
+  state: TimeTaskState;
+  current?: TimeTaskState;
+  openSubtasks: TimeTask[];
+  policy: string;
+  blockersFor: (task: TimeTask) => string[];
+}): TaskTransition {
+  const changed = current?.type !== state.type;
+  const family = changed && isClosedTask(state) && openSubtasks.length > 0 && policy === "ask";
+  const affected =
+    state.type === "completed" && (family || policy === "cascade")
+      ? [task, ...openSubtasks]
+      : [task];
+  const blockers =
+    changed && ["started", "completed"].includes(state.type)
+      ? [...new Set(affected.flatMap(blockersFor))]
+      : [];
+  return { task, state, family, openCount: openSubtasks.length, blockers };
+}
 
 export function TaskTransitionDialog({
   transition,
