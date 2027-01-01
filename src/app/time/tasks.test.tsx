@@ -5786,6 +5786,7 @@ describe("Task dialog save contracts", () => {
         teamId: task.team_id,
         title: "Check soil",
         requestId: "soil",
+        fields: {},
       } as const;
       mutateAsync.mockRejectedValueOnce(new TimeTaskError("PT409"));
       await act(async () => {
