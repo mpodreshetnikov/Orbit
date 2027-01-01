@@ -1,4 +1,5 @@
 import React from "react";
+import { renderToString } from "react-dom/server";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { NextIntlClientProvider } from "next-intl";
@@ -194,6 +195,39 @@ afterEach(() => {
 });
 
 describe("Time reports", () => {
+  it("renders the default local week before browser storage is available", () => {
+    let markup: string;
+    vi.stubGlobal("window", undefined);
+    try {
+      markup = renderToString(
+        <NextIntlClientProvider locale="en" messages={messages} timeZone="UTC">
+          <TimeReports data={workspace} />
+        </NextIntlClientProvider>,
+      );
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    const body = new DOMParser().parseFromString(markup, "text/html").body;
+    const container = document.createElement("div");
+    container.append(...body.childNodes);
+    document.body.append(container);
+    try {
+      const reports = within(container);
+      expect(reports.getByRole("combobox", { name: "Period" })).toHaveValue("this_week");
+      const header = within(reports.getByRole("heading", { name: "Reports" }).closest("header")!);
+      expect(header.getByText("Mar 9, 2026")).toBeInTheDocument();
+      expect(header.getByText("Mar 15, 2026")).toBeInTheDocument();
+    } finally {
+      container.remove();
+    }
+    expect(hooks.report).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        from: "2026-03-09T04:00:00.000Z",
+        to: "2026-03-16T04:00:00.000Z",
+      }),
+    );
+  });
+
   it("uses shared parameters before saved settings and discards missing filter IDs in queries", () => {
     localStorage.setItem(storage, "group=member&sort=name&from=2026-01-01&to=2026-01-02");
     show(workspace, reportUrl + "&direction=missing&exclude=missing");
@@ -269,8 +303,10 @@ describe("Time reports", () => {
     );
 
     const write = vi.spyOn(navigator.clipboard, "writeText").mockResolvedValue(undefined);
+    expect(screen.queryByRole("textbox", { name: "Copy report link" })).not.toBeInTheDocument();
     await user.click(button("Copy report link"));
     expect(await screen.findByRole("status")).toHaveTextContent("Report link copied.");
+    expect(screen.queryByRole("textbox", { name: "Copy report link" })).not.toBeInTheDocument();
     const shared = new URL(write.mock.calls[0][0]);
     expect(shared.pathname).toBe("/time");
     expect(shared.searchParams.get("member")).toBe("ana");
@@ -282,10 +318,15 @@ describe("Time reports", () => {
   it("restores local dates, pauses invalid requests and exposes a link when copying fails", async () => {
     localStorage.setItem(storage, "group=task&from=2026-02-01&to=2026-02-15");
     const { user } = show(workspace, "/time");
+    const heading = screen.getByRole("heading", { name: "Reports" });
+    const dateRange = () =>
+      [...heading.closest("header")!.querySelectorAll("time")].map((date) => date.dateTime);
     expect(select("Period")).toHaveValue("custom");
     expect(select("Group by")).toHaveValue("task");
+    expect(dateRange()).toEqual(["2026-02-01", "2026-02-15"]);
     fireEvent.change(screen.getByLabelText("From"), { target: { value: "2026-02-16" } });
     expect(screen.getByRole("alert")).toHaveTextContent("Choose a start and end date");
+    expect(dateRange()).toEqual([]);
     expect(button("Copy report link")).toBeDisabled();
     expect(hooks.report).toHaveBeenLastCalledWith(undefined);
     expect(new URLSearchParams(localStorage.getItem(storage) ?? "").get("from")).toBe("2026-02-01");
@@ -295,6 +336,10 @@ describe("Time reports", () => {
     expect(hooks.report).toHaveBeenLastCalledWith(
       expect.objectContaining({ from: "2026-03-03T05:00:00.000Z", to: "2026-03-10T04:00:00.000Z" }),
     );
+    fireEvent.change(select("Period"), { target: { value: "custom" } });
+    expect(screen.getByLabelText("From")).toHaveValue("2026-03-03");
+    expect(screen.getByLabelText("Through")).toHaveValue("2026-03-09");
+    expect(dateRange()).toEqual(["2026-03-03", "2026-03-09"]);
     vi.spyOn(navigator.clipboard, "writeText").mockRejectedValue(new Error("denied"));
     await user.click(button("Copy report link"));
     const link = await screen.findByRole("textbox", { name: "Copy report link" });
@@ -337,7 +382,7 @@ describe("Time reports", () => {
     const retryReport = vi.fn(() => hooks.report.mockReturnValue({ data: empty }));
     hooks.catalog.mockReturnValue({ isError: true, refetch: retryCatalog });
     hooks.report.mockReturnValue({});
-    const { rerender } = show();
+    const { rerender } = show(workspace, reportUrl + "&exclude=a");
     const refresh = () =>
       rerender(
         <NextIntlClientProvider locale="en" messages={messages} timeZone="UTC">
@@ -345,6 +390,7 @@ describe("Time reports", () => {
         </NextIntlClientProvider>,
       );
     expect(screen.getByRole("alert")).toHaveTextContent("Could not load time records.");
+    expect(hooks.report).toHaveBeenLastCalledWith(undefined);
     fireEvent.click(button("Retry"));
     expect(retryReport).not.toHaveBeenCalled();
     hooks.report.mockReturnValue({ isPending: true });
@@ -359,20 +405,8 @@ describe("Time reports", () => {
     expect(retryCatalog).toHaveBeenCalledOnce();
   });
 
-  it("sorts group totals and opens chart and project drilldowns with distinct scopes", async () => {
-    const included = {
-      ...slice,
-      project_id_snapshot: null,
-      project_name_snapshot: null,
-      task_title_snapshot: null,
-      title: "Sharpen tools",
-      session_id: "tools",
-      interval_id: "tools-i",
-    };
-    hooks.slices.mockImplementation((input) => ({
-      data: input.filters.project_ids ? [slice] : [slice, included],
-    }));
-    const { user } = show();
+  it("shows group totals with overlap information and supports the three sort orders", () => {
+    show();
     expect(screen.getByText("Parallel work counted once in the total:")).toHaveTextContent(
       "30 min",
     );
@@ -388,39 +422,99 @@ describe("Time reports", () => {
     expect(titles()).toEqual(["No project", "Apple trees", "Zinnias"]);
     fireEvent.change(select("Sort by"), { target: { value: "name" } });
     expect(titles()).toEqual(["Apple trees", "No project", "Zinnias"]);
+  });
 
-    await user.click(button("No project"));
+  it("opens unassigned project records within the report scope", () => {
+    hooks.slices.mockReturnValue({
+      data: [
+        slice,
+        {
+          ...slice,
+          project_id_snapshot: null,
+          project_name_snapshot: null,
+          task_title_snapshot: null,
+          title: "Sharpen tools",
+          session_id: "tools",
+          interval_id: "tools-i",
+        },
+      ],
+    });
+    show();
+    fireEvent.click(button("No project"));
     const unassigned = within(screen.getByRole("dialog", { name: "No project" }));
     expect(unassigned.queryByText("Prune trees")).not.toBeInTheDocument();
     expect(unassigned.getByText("Sharpen tools")).toBeVisible();
-    await user.keyboard("{Escape}");
+    expect(hooks.slices).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        members: ["ana"],
+        group: "project",
+        from: "2026-03-08T05:00:00.000Z",
+        to: "2026-03-10T04:00:00.000Z",
+      }),
+      0,
+      50,
+    );
+  });
 
-    await user.click(button("Apple trees"));
+  it("opens a project's records and preserves the report's filters and local times", () => {
+    hooks.slices.mockReturnValue({ data: [slice] });
+    show(workspace, reportUrl + "&scope=team&team=house&member=ana&direction=spring&source=manual");
+    fireEvent.click(button("Apple trees"));
     const projects = within(screen.getByRole("dialog", { name: "Apple trees" }));
-    await user.click(projects.getByText("Prune trees"));
+    fireEvent.click(projects.getByText("Prune trees"));
     expect(projects.getByText("Before breakfast")).toBeVisible();
     expect(projects.getByText("Manual · House · Apple trees · Needs review")).toBeVisible();
     expect(projects.getByText(/1:30 AM–3:15 AM/)).toBeVisible();
     expect(hooks.slices).toHaveBeenLastCalledWith(
       expect.objectContaining({
-        filters: expect.objectContaining({ project_ids: ["a"], include_no_project: false }),
+        members: ["ana"],
+        group: "project",
+        from: "2026-03-08T05:00:00.000Z",
+        to: "2026-03-10T04:00:00.000Z",
+        filters: expect.objectContaining({
+          team_ids: ["house"],
+          direction_ids: ["spring"],
+          sources: ["manual"],
+          project_ids: ["a"],
+          include_no_project: false,
+        }),
       }),
       0,
       50,
     );
-    await user.keyboard("{Escape}");
+  });
 
-    await user.click(button(/Mar 8 · 2700 sec/));
-    expect(screen.getByRole("dialog", { name: "Time records" })).toBeVisible();
+  it("opens the chart day alone across a daylight-saving boundary and keeps report filters", () => {
+    hooks.slices.mockReturnValue({ data: [slice] });
+    show(workspace, reportUrl + "&scope=team&team=house&member=ana&direction=spring&source=manual");
+    fireEvent.click(button(/Mar 8 · 2700 sec/));
+    const records = within(screen.getByRole("dialog", { name: "Time records" }));
+    expect(records.getByText("Prune trees")).toBeVisible();
     expect(hooks.slices).toHaveBeenLastCalledWith(
-      expect.objectContaining({ from: "2026-03-08T05:00:00.000Z", to: "2026-03-09T04:00:00.000Z" }),
+      expect.objectContaining({
+        workspaceId: "family",
+        members: ["ana"],
+        group: "project",
+        from: "2026-03-08T05:00:00.000Z",
+        to: "2026-03-09T04:00:00.000Z",
+        filters: expect.objectContaining({
+          team_ids: ["house"],
+          direction_ids: ["spring"],
+          sources: ["manual"],
+          include_no_project: true,
+        }),
+      }),
       0,
       50,
     );
   });
 
   it("navigates History in local weeks and opens the real entry form for the active day", async () => {
-    show(workspace, reportUrl + "&group=member");
+    show(
+      workspace,
+      reportUrl +
+        "&group=member&scope=team&team=house&member=ana&direction=spring&source=manual&exclude=z",
+    );
     fireEvent.click(button("History"));
     expect(select("Group by")).toHaveValue("task");
     expect(screen.queryByRole("option", { name: "Members" })).not.toBeInTheDocument();
@@ -430,6 +524,23 @@ describe("Time reports", () => {
     expect(screen.getByLabelText("Day")).toHaveValue("2026-03-02");
     fireEvent.click(button(/Mar 8 · 2700 sec/));
     expect(button(/Mar 8 · 2700 sec/)).toHaveAttribute("aria-current", "date");
+    expect(hooks.slices).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        workspaceId: "family",
+        members: ["ana"],
+        group: "task",
+        from: "2026-03-08T05:00:00.000Z",
+        to: "2026-03-09T04:00:00.000Z",
+        filters: expect.objectContaining({
+          team_ids: ["house"],
+          direction_ids: ["spring"],
+          exclude_project_ids: ["z"],
+          sources: ["manual"],
+        }),
+      }),
+      0,
+      50,
+    );
     let records = screen.getByRole("region", { name: "Time records" });
     fireEvent.click(within(records).getByRole("button", { name: "Add time" }));
     const entry = within(screen.getByRole("dialog", { name: "Add time" }));
@@ -621,6 +732,37 @@ describe("Time report export", () => {
     expect(screen.queryByRole("article", { hidden: true })).not.toBeInTheDocument();
   });
 
+  it("prints only active, available filters and resolves the chosen direction by ID", async () => {
+    hooks.catalog.mockReturnValue({
+      data: {
+        ...catalog,
+        directions: [{ id: "autumn", name: "Autumn", deleted_at: null }, ...catalog.directions],
+      },
+    });
+    hooks.exportSlices.mockResolvedValue([]);
+    vi.spyOn(window, "requestAnimationFrame").mockReturnValue(128);
+    show(workspace, reportUrl + "&direction=spring&exclude=missing&exclude=z");
+    fireEvent.keyDown(button("Export"), { key: "Enter" });
+    await act(async () =>
+      fireEvent.click(screen.getByRole("menuitem", { name: "Print or save as PDF" })),
+    );
+
+    const article = within(screen.getByRole("article", { hidden: true }));
+    expect(article.getByText("Spring · Excluded: Zinnias", { exact: true })).toBeInTheDocument();
+    expect(hooks.audit).toHaveBeenLastCalledWith({
+      input: expect.objectContaining({
+        filters: expect.objectContaining({
+          direction_ids: ["spring"],
+          exclude_project_ids: ["z"],
+        }),
+      }),
+      format: "pdf",
+      rowCount: 0,
+    });
+    fireEvent(window, new Event("afterprint"));
+    expect(screen.queryByRole("article", { hidden: true })).not.toBeInTheDocument();
+  });
+
   it("distinguishes export limits from failed auditing and allows retry", async () => {
     hooks.exportSlices.mockRejectedValueOnce(new TimeExportLimit());
     hooks.audit.mockRejectedValueOnce(new Error("audit unavailable"));
@@ -803,15 +945,21 @@ describe("Report views", () => {
     show(data, reportUrl + "&group=team");
     fireEvent.change(select("Scope"), { target: { value: "team" } });
     expect(select("Team")).toHaveDisplayValue("Garden");
+    fireEvent.click(button("Reports"));
+    expect(select("Group by")).toHaveValue("team");
     fireEvent.click(button("History"));
     expect(button("History")).toHaveAttribute("aria-pressed", "true");
     expect(screen.queryByLabelText("Period")).not.toBeInTheDocument();
     expect(screen.queryByLabelText("From")).not.toBeInTheDocument();
     expect(select("Group by")).toHaveValue("task");
+    fireEvent.change(select("Group by"), { target: { value: "direction" } });
+    fireEvent.click(button("History"));
+    expect(select("Group by")).toHaveValue("direction");
     fireEvent.click(button("Reports"));
     expect(button("Reports")).toHaveAttribute("aria-pressed", "true");
     expect(screen.getByLabelText("From")).toHaveValue(period.from);
     expect(screen.getByLabelText("Through")).toHaveValue(period.to);
+    expect(select("Group by")).toHaveValue("direction");
   });
 
   it("shows a rounded average and only displays relevant time summary notices", () => {

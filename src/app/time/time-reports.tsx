@@ -67,20 +67,13 @@ export function TimeReports({ data }: { data: TimeWorkspace }) {
     ),
   };
   const tracking = data.settings.show_time_tracking;
-  const input =
-    catalog.data && tracking ? reportQuery(data, actualPeriod, zone, visibleOptions) : undefined;
+  const request =
+    catalog.data && tracking
+      ? { catalog: catalog.data, input: reportQuery(data, actualPeriod, zone, visibleOptions) }
+      : undefined;
+  const input = request?.input;
   const query = useTimeWorkReport(input);
   const stateSearch = reportSearch(period, options);
-  const filterLabels = [
-    visibleOptions.source && t(`sources.${visibleOptions.source}`),
-    visibleOptions.unplanned && t("unplannedOnly"),
-    visibleOptions.review && t("reviewOnly"),
-    !visibleOptions.noProject && t("export.withoutNoProject"),
-    catalog.data?.directions.find((direction) => direction.id === visibleOptions.direction)?.name,
-    ...(catalog.data?.projects
-      .filter((project) => visibleOptions.excluded.includes(project.id))
-      .map((project) => t("export.excluded", { title: project.name })) ?? []),
-  ].filter((label): label is string => Boolean(label));
   useEffect(() => {
     if (!validReportPeriod(period)) return;
     try {
@@ -141,15 +134,26 @@ export function TimeReports({ data }: { data: TimeWorkspace }) {
               {t("history")}
             </Button>
           </div>
-          {!history && data.me.role !== "guest" && input && query.data && (
+          {!history && data.me.role !== "guest" && request?.input && query.data && (
             <TimeReportExport
               data={data}
-              input={input}
+              input={request.input}
               period={period}
               options={options}
               report={query.data}
               zone={zone}
-              filterLabels={filterLabels}
+              filterLabels={[
+                visibleOptions.source && t(`sources.${visibleOptions.source}`),
+                visibleOptions.unplanned && t("unplannedOnly"),
+                visibleOptions.review && t("reviewOnly"),
+                !visibleOptions.noProject && t("export.withoutNoProject"),
+                request.catalog.directions.find(
+                  (direction) => direction.id === visibleOptions.direction,
+                )?.name,
+                ...request.catalog.projects
+                  .filter((project) => visibleOptions.excluded.includes(project.id))
+                  .map((project) => t("export.excluded", { title: project.name })),
+              ].filter((label): label is string => Boolean(label))}
             />
           )}
           {!history && (
