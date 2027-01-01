@@ -91,6 +91,7 @@ function show({
   workspace = data,
   tasks = [parent, child],
   provider = true,
+  withinList = true,
   canCreateInPlacement,
   leaveGuard,
   visibleTaskIds,
@@ -100,6 +101,7 @@ function show({
   workspace?: TimeWorkspace;
   tasks?: TimeTask[];
   provider?: boolean;
+  withinList?: boolean;
   canCreateInPlacement?: (task: TimeTask) => boolean;
   leaveGuard?: React.RefObject<LeaveInlineTask | null>;
   visibleTaskIds?: Set<string>;
@@ -130,7 +132,7 @@ function show({
 
   function rows() {
     return (
-      <div data-project-task-list>
+      <div data-project-task-list={withinList ? "" : undefined}>
         {tasks
           .filter((task) => !visibleTaskIds || visibleTaskIds.has(task.id))
           .map((task) => (
@@ -510,6 +512,7 @@ describe("project task rows", () => {
     fireEvent.change(row().getByRole("textbox", { name: labels.title }), {
       target: { value: "A draft outside the filter" },
     });
+    expect(screen.getAllByRole("textbox", { name: labels.title })).toHaveLength(1);
     visibleTaskIds.delete(parent.id);
     refresh();
     expect(screen.queryByRole("group", { name: parent.id })).not.toBeInTheDocument();
@@ -547,13 +550,89 @@ describe("project task rows", () => {
     },
   );
 
-  it("uses arrow navigation without intercepting F2 on a busy or read-only row", () => {
+  it("allows siblings at the default depth limit when team settings are absent", async () => {
+    const tasks = [parent, child].map((task) => ({ ...task, project_id: "project" }));
+    hooks.tasks.mockReturnValue({ data: { ...fixture, tasks, teams: [] } });
+    show({ tasks, canCreateInPlacement: () => true });
+    const title = () => row(child).getByRole("button", { name: `HOME-2 ${child.title}` });
+    const rename = () => row(child).getByRole("textbox", { name: labels.title });
+    fireEvent.keyDown(title(), { key: "F2" });
+    await act(async () => fireEvent.keyDown(rename(), { key: "Enter", shiftKey: true }));
+    expect(title()).toBeVisible();
+    expect(row(child).queryByRole("textbox")).not.toBeInTheDocument();
+
+    fireEvent.keyDown(title(), { key: "F2" });
+    await act(async () => fireEvent.keyDown(rename(), { key: "Enter" }));
+    const sibling = row(child).getByRole("textbox", { name: labels.newSubtask });
+    fireEvent.change(sibling, { target: { value: "Pack spare brushes" } });
+    await act(async () =>
+      fireEvent.click(row(child).getByRole("button", { name: messages.common.save })),
+    );
+    expect(hooks.update).toHaveBeenCalledExactlyOnceWith({
+      type: "create",
+      title: "Pack spare brushes",
+      teamId: child.team_id,
+      requestId: expect.any(String),
+      fields: { parent_task_id: parent.id },
+      requireLinkedProjectTeam: true,
+    });
+  });
+
+  it.each([true, false])(
+    "moves between titles without capturing arrows at the ends (provider = %s)",
+    async (provider) => {
+      show({ provider });
+      const first = row().getByRole("button", { name: `HOME-1 ${parent.title}` });
+      const last = row(child).getByRole("button", { name: `HOME-2 ${child.title}` });
+      act(() => first.focus());
+      expect(fireEvent.keyDown(first, { key: "ArrowUp" })).toBe(true);
+      expect(first).toHaveFocus();
+      expect(fireEvent.keyDown(first, { key: "ArrowDown" })).toBe(false);
+      await waitFor(() => expect(last).toHaveFocus());
+      expect(fireEvent.keyDown(last, { key: "ArrowDown" })).toBe(true);
+      expect(last).toHaveFocus();
+      expect(fireEvent.keyDown(last, { key: "ArrowUp" })).toBe(false);
+      await waitFor(() => expect(first).toHaveFocus());
+    },
+  );
+
+  it("leaves arrow keys and F2 alone for a standalone task outside any list", () => {
+    show({ provider: false, withinList: false, tasks: [parent] });
+    const title = row().getByRole("button", { name: `HOME-1 ${parent.title}` });
+    act(() => title.focus());
+    expect(fireEvent.keyDown(title, { key: "F2" })).toBe(true);
+    expect(fireEvent.keyDown(title, { key: "ArrowDown" })).toBe(true);
+    expect(title).toHaveFocus();
+    expect(row().queryByRole("textbox")).not.toBeInTheDocument();
+  });
+
+  it("guards moving focus by arrow keys while another task has an unsaved rename", async () => {
+    const third = { ...child, id: "third", number: 3, title: "Pack markers" };
+    hooks.tasks.mockReturnValue({ data: { ...fixture, tasks: [parent, child, third] } });
+    show({ tasks: [parent, child, third] });
+    fireEvent.keyDown(row().getByRole("button", { name: `HOME-1 ${parent.title}` }), { key: "F2" });
+    fireEvent.change(row().getByRole("textbox", { name: labels.title }), {
+      target: { value: "Updated workshop props" },
+    });
+    const from = row(child).getByRole("button", { name: `HOME-2 ${child.title}` });
+    const next = row(third).getByRole("button", { name: `HOME-3 ${third.title}` });
+    act(() => from.focus());
+    fireEvent.keyDown(from, { key: "ArrowDown" });
+    const prompt = within(screen.getByRole("dialog", { name: labels.inlineUnsaved }));
+    expect(next).not.toHaveFocus();
+    expect(hooks.update).not.toHaveBeenCalled();
+    fireEvent.click(prompt.getByRole("button", { name: labels.discardInline }));
+    await waitFor(() => expect(next).toHaveFocus());
+    expect(row().queryByRole("textbox")).not.toBeInTheDocument();
+  });
+
+  it("uses arrow navigation without intercepting F2 on a busy or read-only row", async () => {
     const { refresh } = show();
     const parentTitle = row().getByRole("button", { name: `HOME-1 ${parent.title}` });
     const childTitle = row(child).getByRole("button", { name: `HOME-2 ${child.title}` });
     act(() => parentTitle.focus());
     fireEvent.keyDown(parentTitle, { key: "ArrowDown" });
-    expect(childTitle).toHaveFocus();
+    await waitFor(() => expect(childTitle).toHaveFocus());
     hooks.taskMutation.mockReturnValue({ ...hooks.taskMutation(), isPending: true });
     refresh();
     expect(fireEvent.keyDown(childTitle, { key: "F2" })).toBe(true);
@@ -770,6 +849,7 @@ describe("project task rows", () => {
 
   it("shows a blocked transition, ignores invisible or closed blockers and waits for confirmation", async () => {
     const blocking = { ...child, id: "blocking", parent_task_id: null };
+    const second = { ...blocking, id: "second", title: "Check the hinges", number: 3 };
     const hidden = { ...blocking, id: "archived", title: "Archived blocker", archived_at: today };
     const closed = {
       ...blocking,
@@ -778,7 +858,7 @@ describe("project task rows", () => {
       state_id: doneState.id,
     };
     const related = { ...blocking, id: "related", title: "Related reference" };
-    const blockers = [blocking.id, hidden.id, closed.id, "missing"];
+    const blockers = [blocking.id, hidden.id, second.id, closed.id, "missing"];
     hooks.features.mockReturnValue({
       data: {
         relations: [
@@ -788,13 +868,15 @@ describe("project task rows", () => {
       },
     });
     hooks.tasks.mockReturnValue({
-      data: { ...fixture, tasks: [parent, blocking, hidden, closed, related] },
+      data: { ...fixture, tasks: [parent, blocking, hidden, second, closed, related] },
     });
     show({ tasks: [parent] });
     fireEvent.click(statusButton());
     const blocked = within(screen.getByRole("dialog", { name: labels.taskBlocked }));
-    expect(blocked.getAllByRole("listitem")).toHaveLength(1);
-    expect(blocked.getByRole("listitem")).toHaveTextContent("HOME-2 · Pack brushes");
+    expect(blocked.getAllByRole("listitem").map(({ textContent }) => textContent)).toEqual([
+      "HOME-2 · Pack brushes",
+      "HOME-3 · Check the hinges",
+    ]);
     expect(hooks.complete).not.toHaveBeenCalled();
     fireEvent.click(blocked.getByRole("button", { name: messages.common.cancel }));
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();

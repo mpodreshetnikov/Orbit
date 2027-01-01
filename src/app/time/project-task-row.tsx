@@ -149,7 +149,7 @@ export function ProjectTaskRowsProvider({
     error: mutation.error ? errorText : null,
   };
   const editor = inline.editor(inlineActions);
-  const editorInRow = editingRowId !== undefined && visible(editingRowId);
+  const editorInRow = visible(editingRowId ?? "");
 
   function identifier(task: TimeTask) {
     return taskIdentifier(task, teamKeys.get(task.team_id), identifiers.get(task.id));
@@ -313,7 +313,8 @@ export function ProjectTaskRow({
     const next = titles[titles.indexOf(event.currentTarget) + (event.key === "ArrowDown" ? 1 : -1)];
     if (next) {
       event.preventDefault();
-      const focus = () => next.focus();
+      // Wait until the unsaved-changes dialog has released focus.
+      const focus = () => requestAnimationFrame(() => next.focus());
       if (projectRows) projectRows.beforeLeaving(focus);
       else focus();
     }
