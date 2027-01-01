@@ -468,6 +468,7 @@ describe("Time workspace", () => {
     const { user } = show();
     expect(screen.queryByLabelText("Project query")).not.toBeInTheDocument();
     await user.click(screen.getByRole("tab", { name: "Tasks" }));
+    expect(screen.queryByLabelText("Project query")).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Select my tasks" }));
     await user.click(screen.getByRole("tab", { name: "Projects" }));
     await user.type(screen.getByLabelText("Project query"), "Orchard");
@@ -475,6 +476,7 @@ describe("Time workspace", () => {
 
     expect(screen.getByText("project-1 list undefined")).toBeVisible();
     expect(screen.getByLabelText("Project query")).not.toBeVisible();
+    expect(screen.getByLabelText("Project query")).toBeDisabled();
     expect(screen.queryByRole("button", { name: "My tasks selected" })).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: messages.time.catalog.back }));
     expect(screen.getByLabelText("Project query")).toHaveValue("Orchard");
