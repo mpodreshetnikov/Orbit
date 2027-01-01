@@ -70,13 +70,15 @@ export function effortMinutes(plan: TimePlan) {
 }
 
 export function planTotals(plans: TimePlan[]) {
+  const counted = new Set<string>();
   return plans.reduce(
     (total, plan) => {
-      if (plan.canceled_at) return total;
+      if (plan.canceled_at || plan.deleted_at || counted.has(plan.id)) return total;
+      counted.add(plan.id);
       total.total++;
       total.done += Number(Boolean(plan.completed_at));
       total.minutes += effortMinutes(plan);
-      if (!plan.duration_minutes && !plan.estimate_minutes) total.unestimated++;
+      if (plan.duration_minutes == null && plan.estimate_minutes == null) total.unestimated++;
       return total;
     },
     { minutes: 0, unestimated: 0, done: 0, total: 0 },
@@ -88,24 +90,39 @@ type Positioned = {
   start: number;
   end: number;
   continues: boolean;
+  continuation?: boolean;
   lane: number;
   lanes: number;
 };
 
-export function packTimedSlots(plans: TimePlan[], timeZone?: string) {
+export function packTimedSlots(plans: TimePlan[], timeZone?: string, date?: string) {
   const positioned = plans.flatMap<Positioned>((plan) => {
-    if (!plan.starts_at || !plan.duration_minutes) return [];
+    const day = date ?? plan.plan_date;
+    if (!plan.starts_at || !plan.duration_minutes || day < plan.plan_date) return [];
     const zone = timeZone ?? plan.time_zone;
-    const start = planMinute(planClock(plan.starts_at, zone));
+    const continuation = day > plan.plan_date;
+    const start = continuation ? 0 : planMinute(planClock(plan.starts_at, zone));
     const endInstant = Date.parse(plan.starts_at) + plan.duration_minutes * 60_000;
     const endClock = planMinute(planClock(endInstant, zone));
-    const nextDay = localDay(new Date(endInstant), zone) > plan.plan_date;
+    const endDay = localDay(new Date(endInstant), zone);
+    if (day > endDay || (continuation && day === endDay && endClock === 0)) return [];
+    const nextDay = endDay > day;
     const end = nextDay
       ? 1440
       : endClock > start
         ? endClock
         : Math.min(1440, start + plan.duration_minutes);
-    return [{ id: plan.id, start, end, continues: nextDay && endClock > 0, lane: 0, lanes: 1 }];
+    return [
+      {
+        id: plan.id,
+        start,
+        end,
+        continues: nextDay && (endClock > 0 || shiftPlanDate(day, 1) < endDay),
+        ...(continuation && { continuation }),
+        lane: 0,
+        lanes: 1,
+      },
+    ];
   });
   positioned.sort((a, b) => a.start - b.start || b.end - a.end);
   const laneEnds: number[] = [];
@@ -135,6 +152,7 @@ export type PlanSlot = {
   title?: string;
   teamName?: string;
   projectName?: string;
+  directionName?: string;
   identifier?: string;
   color?: number;
   editable: boolean;
@@ -149,6 +167,9 @@ export function makePlanSlots(
 ): PlanSlot[] {
   const tasksById = new Map(tasks?.tasks.map((task) => [task.id, task]));
   const projects = new Map(catalog?.projects.map((project) => [project.id, project]));
+  const directions = new Map(
+    catalog?.directions.map((direction) => [direction.id, direction.name]),
+  );
   const teams = new Map(data.teams.map((team) => [team.id, team]));
   const adminTeams = new Set(
     data.links
@@ -165,9 +186,12 @@ export function makePlanSlots(
       title: plan.calendarMasked ? busyTitle : plan.title || task?.title,
       teamName: team?.name,
       projectName: project?.name,
+      directionName: directions.get(task?.direction_id ?? ""),
       identifier: task && taskIdentifier(task, team?.key),
       color: project?.color_index ?? team?.color_index,
       editable:
+        !!team &&
+        !team.archived_at &&
         !plan.is_read_only &&
         !plan.calendarMasked &&
         !(plan.source === "calendar" && plan.calendar?.can_write === false) &&

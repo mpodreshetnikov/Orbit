@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { plannerDefaults, type TimePlan } from "@/hooks/use-time-plans";
 import type { TimeWorkspace } from "@/hooks/use-time-workspace";
 import messages from "@/messages/en.json";
+import * as trackingTimer from "./tracking-timer";
 import { WeekPlanner } from "./week-plan";
 import { plannerMembers } from "./week-plan-model";
 import type { CalendarView } from "./week-calendar-model";
@@ -1108,6 +1109,174 @@ it.each(["time_planner_preferences", "time_calendar_range", "time_tasks", "time_
       expect(requests(endpoint)).toHaveLength(2);
   },
 );
+
+it("loads slot resize controls with the grid and reports a stale resize without moving the slot", async () => {
+  const loading = Promise.withResolvers<Response>();
+  const write = Promise.withResolvers<Response>();
+  const slot = plan("timed", "Timed slot", {
+    time_mode: "timed",
+    starts_at: `${today}T09:00:00Z`,
+    duration_minutes: 60,
+  });
+  let awaitingInitialPlans = true;
+  const requests = backend({
+    plans: [slot],
+    respond: ({ endpoint }) => {
+      if (endpoint === "time_calendar_range" && awaitingInitialPlans) return loading.promise;
+      if (endpoint === "time_apply_plan_action") return write.promise;
+    },
+  });
+  show({ view: "day" });
+  const startName = "Adjust start of Timed slot";
+  expect(screen.getByText(messages.common.loading)).toBeVisible();
+  expect(screen.queryByRole("button", { name: startName })).not.toBeInTheDocument();
+  awaitingInitialPlans = false;
+  loading.resolve(Response.json([slot]));
+  const start = await screen.findByRole("button", { name: startName });
+  fireEvent.keyDown(start, { key: "ArrowUp" });
+  await waitFor(() =>
+    expect(requests("time_apply_plan_action")).toEqual([
+      {
+        p_workspace_id: "w",
+        p_plan_id: slot.id,
+        p_expected_revision: slot.revision,
+        p_action: {
+          type: "update",
+          plan_date: today,
+          time_mode: "timed",
+          start_time: "08:45",
+          duration_minutes: 75,
+        },
+      },
+    ]),
+  );
+  expect(screen.queryByRole("button", { name: startName })).not.toBeInTheDocument();
+  write.resolve(failure("PT409", 409));
+  expect(await screen.findByRole("alert")).toHaveTextContent(messages.time.planner.stale);
+  const grid = within(screen.getByRole("region", { name: messages.time.planner.dayGrid }));
+  expect(grid.getByRole("button", { name: slot.title! })).toHaveAccessibleDescription(
+    "09:00–10:00",
+  );
+  expect(grid.getByRole("button", { name: startName })).toBeVisible();
+});
+
+it("extends a timed slot to midnight while keeping the original start time", async () => {
+  const slot = plan("late", "Late slot", {
+    time_mode: "timed",
+    starts_at: `${today}T23:00:00Z`,
+    duration_minutes: 45,
+  });
+  const requests = backend({ plans: [slot] });
+  show({ view: "day" });
+  fireEvent.keyDown(await screen.findByRole("button", { name: "Adjust end of Late slot" }), {
+    key: "ArrowDown",
+  });
+  await waitFor(() =>
+    expect(requests("time_apply_plan_action")).toEqual([
+      {
+        p_workspace_id: "w",
+        p_plan_id: slot.id,
+        p_expected_revision: 5,
+        p_action: {
+          type: "update",
+          plan_date: today,
+          time_mode: "timed",
+          start_time: "23:00",
+          duration_minutes: 60,
+        },
+      },
+    ]),
+  );
+});
+
+it.each([
+  {
+    day: "2028-03-12",
+    zone: "America/New_York",
+    start: "06:45",
+    duration: 60,
+    handle: "start",
+    error: messages.time.planner.invalidTime,
+  },
+  {
+    day: today,
+    zone: "UTC",
+    start: "23:45",
+    duration: 1440,
+    handle: "end",
+    error: messages.time.planner.invalidDuration,
+  },
+])(
+  "avoids a resize write for an invalid $handle",
+  async ({ day, zone, start, duration, handle, error }) => {
+    const requests = backend({
+      plans: [
+        plan("timed", "Timed slot", {
+          plan_date: day,
+          time_mode: "timed",
+          time_zone: zone,
+          starts_at: `${day}T${start}:00Z`,
+          duration_minutes: duration,
+        }),
+      ],
+    });
+    show({ date: day, view: "week" });
+    fireEvent.keyDown(
+      await screen.findByRole("button", { name: `Adjust ${handle} of Timed slot` }),
+      {
+        key: "ArrowDown",
+      },
+    );
+    expect(screen.getByRole("alert")).toHaveTextContent(error);
+    expect(requests("time_apply_plan_action")).toEqual([]);
+  },
+);
+
+it("protects the running slot from resizing or moving without locking a finished slot", async () => {
+  const active = plan("active", "Running slot", {
+    time_mode: "timed",
+    starts_at: `${today}T09:00:00Z`,
+    duration_minutes: 60,
+  });
+  const finished = plan("finished", "Finished slot", {
+    time_mode: "timed",
+    starts_at: `${today}T11:00:00Z`,
+    duration_minutes: 60,
+  });
+  vi.spyOn(trackingTimer, "useTrackingTimer").mockReturnValue({
+    query: {
+      data: {
+        state: { status: "running" },
+        sessions: [
+          { plan_id: active.id, finished_at: null },
+          { plan_id: finished.id, finished_at: `${today}T12:00:00Z` },
+        ],
+      },
+    },
+  } as unknown as ReturnType<typeof trackingTimer.useTrackingTimer>);
+  const requests = backend({ plans: [active, finished] });
+  show({ view: "week" });
+  const activeTitle = await screen.findByRole("button", { name: "Running slot" });
+  const activeCard = activeTitle.closest<HTMLElement>("[data-plan-id]")!;
+  expect(activeCard).toHaveAttribute("draggable", "false");
+  expect(
+    screen.queryByRole("button", { name: "Adjust start of Running slot" }),
+  ).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Adjust start of Finished slot" })).toBeVisible();
+  const following = screen.getByRole("heading", { name: /16 Thu/ });
+  fireEvent.keyDown(within(activeCard).getByRole("button", { name: "Actions for Running slot" }), {
+    key: "Enter",
+  });
+  expect(screen.getByRole("menuitem", { name: "Edit slot" })).toBeVisible();
+  expect(screen.queryByRole("menuitem", { name: "Move to a day" })).not.toBeInTheDocument();
+  const transfer = { setData: vi.fn(), getData: () => active.id };
+  await act(async () => {
+    fireEvent.dragStart(activeCard, { dataTransfer: transfer });
+    fireEvent.drop(following, { dataTransfer: transfer });
+  });
+  expect(transfer.setData).not.toHaveBeenCalled();
+  expect(requests("time_apply_plan_action")).toEqual([]);
+});
 
 it("keeps the day calendar in a loading state until the task catalog arrives", async () => {
   const tasks = Promise.withResolvers<Response>();

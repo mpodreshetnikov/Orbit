@@ -44,6 +44,7 @@ type SlotControls = {
   onReorder?: (plan: TimePlan, by: -1 | 1) => void;
   onDragStart?: (event: DragEvent, slot: PlanSlot) => void;
   pending?: boolean;
+  canMove?: boolean;
 };
 
 const slotColors = [
@@ -105,6 +106,7 @@ export function PlanSlotMenu({
   onCompleteTask,
   onReorder,
   pending,
+  canMove = true,
   compact,
   triggerClassName,
 }: SlotControls & { slot: PlanSlot; compact?: boolean; triggerClassName?: string }) {
@@ -191,7 +193,7 @@ export function PlanSlotMenu({
                   ? repeatText("editOne")
                   : t("edit")}
             </DropdownMenuItem>
-            {editable && (
+            {editable && canMove && (
               <>
                 <DropdownMenuItem
                   onSelect={() => onOpen({ plan, date: plan.plan_date, intent: "move" })}

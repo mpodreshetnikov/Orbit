@@ -229,10 +229,7 @@ function PlanForm({
       : null;
   const durationValue =
     duration ??
-    (taskEstimate && taskEstimate <= 1440
-      ? taskEstimate
-      : preferences.default_slot_minutes
-    ).toString();
+    (taskEstimate ? Math.min(taskEstimate, 1440) : preferences.default_slot_minutes).toString();
   const estimateValue = estimate ?? (taskEstimate ? String(taskEstimate) : "");
   const identifiers = new Map(
     tasks.identifiers

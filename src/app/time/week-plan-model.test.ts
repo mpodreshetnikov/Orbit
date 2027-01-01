@@ -67,14 +67,17 @@ describe("week planner", () => {
   it("counts date-only estimates and timed duration while excluding canceled and all-day effort", () => {
     expect(
       planTotals([
-        slot({ duration_minutes: 60, estimate_minutes: 120, completed_at: "done" }),
-        slot({ time_mode: "date_only", estimate_minutes: 45 }),
-        slot({ time_mode: "date_only", estimate_minutes: null }),
-        slot({ time_mode: "all_day", estimate_minutes: null }),
-        slot({ time_mode: "all_day", estimate_minutes: 75 }),
-        slot({ duration_minutes: 90, canceled_at: "canceled" }),
+        slot({ id: "timed", duration_minutes: 60, estimate_minutes: 120, completed_at: "done" }),
+        slot({ id: "timed", duration_minutes: 60, estimate_minutes: 120, completed_at: "done" }),
+        slot({ id: "estimated", time_mode: "date_only", estimate_minutes: 45 }),
+        slot({ id: "without-estimate", time_mode: "date_only", estimate_minutes: null }),
+        slot({ id: "all-day", time_mode: "all_day", estimate_minutes: null }),
+        slot({ id: "all-day-estimate", time_mode: "all_day", estimate_minutes: 75 }),
+        slot({ id: "estimated-zero", time_mode: "date_only", estimate_minutes: 0 }),
+        slot({ id: "canceled", duration_minutes: 90, canceled_at: "canceled" }),
+        slot({ id: "trashed", duration_minutes: 90, deleted_at: "removed" }),
       ]),
-    ).toEqual({ minutes: 105, unestimated: 2, done: 1, total: 5 });
+    ).toEqual({ minutes: 105, unestimated: 2, done: 1, total: 6 });
   });
 
   it("reuses a lane when a simultaneous event has ended without affecting a later group", () => {
@@ -131,6 +134,24 @@ describe("week planner", () => {
       { start: 425, end: 455, continues: false, lane: 0, lanes: 1 },
       { start: 1410, end: 1440, continues: false, lane: 0, lanes: 1 },
     ]);
+    expect(packTimedSlots([late], "UTC", "2028-03-01")).toEqual([]);
+    expect(packTimedSlots([late], "UTC", "2028-02-28")).toEqual([]);
+  });
+
+  it("only continues a slot through each day actually crossed during a spring-forward", () => {
+    const plan = slot({
+      plan_date: "2028-03-11",
+      starts_at: "2028-03-12T04:00:00Z",
+      duration_minutes: 1440,
+      time_zone: "America/New_York",
+    });
+    expect(packTimedSlots([plan], undefined, "2028-03-11")).toMatchObject([
+      { start: 1380, end: 1440, continues: true },
+    ]);
+    expect(packTimedSlots([plan], undefined, "2028-03-12")).toMatchObject([
+      { start: 0, end: 1440, continues: false, continuation: true },
+    ]);
+    expect(packTimedSlots([plan], undefined, "2028-03-13")).toEqual([]);
   });
 
   it("keeps a short event legible and reuses the first free column within its group", () => {
@@ -179,7 +200,10 @@ describe("week planner", () => {
 describe("agenda slot presentation", () => {
   const workspace = {
     me: { id: "me" },
-    teams: [{ id: "a", name: "Athletics", key: "RUN", color_index: 2 }],
+    teams: [
+      { id: "a", name: "Athletics", key: "RUN", color_index: 2, archived_at: null },
+      { id: "b", name: "Studio", key: "ART", color_index: 1, archived_at: null },
+    ],
     links: [
       { member_id: "me", team_role: "team_admin", team_id: "a" },
       { member_id: "me", team_role: "member", team_id: "b" },
@@ -187,11 +211,14 @@ describe("agenda slot presentation", () => {
     ],
   } as Parameters<typeof makePlanSlots>[1];
   const tasks = {
-    tasks: [{ id: "t", number: 3, title: "Stretch", project_id: "p", priority: 2 }],
+    tasks: [
+      { id: "t", number: 3, title: "Stretch", project_id: "p", direction_id: "d", priority: 2 },
+    ],
   } as Parameters<typeof makePlanSlots>[2];
-  const catalog = { projects: [{ id: "p", name: "Fitness", color_index: 0 }] } as Parameters<
-    typeof makePlanSlots
-  >[3];
+  const catalog = {
+    projects: [{ id: "p", name: "Fitness", color_index: 0 }],
+    directions: [{ id: "d", name: "Recovery" }],
+  } as Parameters<typeof makePlanSlots>[3];
 
   it("uses the current member's team rights and respects read-only overrides", () => {
     const [admin, mine, member, locked] = makePlanSlots(
@@ -211,18 +238,19 @@ describe("agenda slot presentation", () => {
       title: "Stretch",
       teamName: "Athletics",
       projectName: "Fitness",
+      directionName: "Recovery",
       color: 0,
       task: tasks!.tasks[0],
     });
     expect(mine).toMatchObject({
       editable: true,
       title: "Personal note",
-      identifier: "t",
-      teamName: undefined,
+      identifier: "ART-3",
+      teamName: "Studio",
     });
     expect(member).toMatchObject({
       editable: false,
-      color: undefined,
+      color: 1,
       identifier: undefined,
       projectName: undefined,
       title: undefined,
@@ -235,6 +263,18 @@ describe("agenda slot presentation", () => {
       color: 2,
       projectName: undefined,
     });
+  });
+
+  it("does not allow modifying slots from an absent or archived team", () => {
+    const [missing, archived] = makePlanSlots(
+      [slot({ team_id: "missing", member_id: "me" }), slot({ team_id: "a", member_id: "me" })],
+      {
+        ...workspace,
+        teams: [{ ...workspace.teams[0], archived_at: "2028-02-01T00:00:00Z" }],
+      },
+    );
+    expect(missing.editable).toBe(false);
+    expect(archived.editable).toBe(false);
   });
 
   it("masks private calendar titles and applies calendar write permissions", () => {

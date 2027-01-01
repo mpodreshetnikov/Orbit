@@ -62,13 +62,15 @@ import { useTimeRecurrenceBackfill } from "@/hooks/use-time-recurrences";
 import { useTimePlannerMemberZone } from "@/hooks/use-time-planner-member-zone";
 import { useTimeTasks } from "@/hooks/use-time-tasks";
 import type { TimeWorkspace } from "@/hooks/use-time-workspace";
+import { localDateTimeUtc } from "@/lib/mcp/local-day";
 import { cn } from "@/lib/utils";
 import { CalendarSettingsDialog, calendarFeedback } from "./calendar-settings";
 import { localDay } from "./task-views";
 import { isCalendarDay } from "./time-day";
+import { useTrackingTimer } from "./tracking-timer";
 import { PlanDayList, type PlanCommand } from "./week-plan-day";
 import { WeekPlanEditor, plannerSelectClass, type PlanEditorTarget } from "./week-plan-editor";
-import { PlanWeekGrid } from "./week-plan-grid";
+import { gridClock, PlanWeekGrid } from "./week-plan-grid";
 import { CalendarAgenda, CalendarMonth } from "./week-calendar";
 import { WeekCalendarDate } from "./week-calendar-date";
 import {
@@ -86,6 +88,7 @@ import {
   makePlanSlots,
   plannerMembers,
   planAppearsOn,
+  planClock,
   planTotals,
   planWeekday,
   shiftPlanDate,
@@ -161,6 +164,7 @@ export function WeekPlanner({
   const [source, setSource] = useState("all");
   const [projectId, setProjectId] = useState("");
   const [teamId, setTeamId] = useState("");
+  const tracking = useTrackingTimer()?.query.data;
   const workspaceId = data.workspace.id;
   const calendarEligible =
     data.me.kind === "human" && ["member", "admin", "owner"].includes(data.me.role);
@@ -181,7 +185,9 @@ export function WeekPlanner({
   const [extended, setExtended] = useState({ earlier: 0, later: 0 });
   const weekendsKey = `time:calendar:hide-weekends:${workspaceId}:${data.me.id}`;
   const [hideWeekends, setHideWeekends] = useState(() => readPlannerStorage(weekendsKey) === "1");
-  const [notice, setNotice] = useState<"saveError" | "stale" | "removed">();
+  const [notice, setNotice] = useState<
+    "saveError" | "stale" | "removed" | "invalidTime" | "invalidDuration"
+  >();
   const own = memberId === data.me.id;
   const memberZone = useTimePlannerMemberZone(workspaceId, own ? undefined : memberId);
   const today = localDay(new Date(), memberZone.data ?? myZone);
@@ -315,6 +321,13 @@ export function WeekPlanner({
     plans.isPending || tasks.isPending || catalog.isPending || preferenceQuery.isPending;
   const failed = plans.isError || tasks.isError || catalog.isError || preferenceQuery.isError;
 
+  function canMove(plan: TimePlan) {
+    return (
+      !tracking?.state ||
+      !tracking.sessions.some((session) => session.plan_id === plan.id && !session.finished_at)
+    );
+  }
+
   async function save(action: TimePlanAction) {
     setNotice(undefined);
     try {
@@ -349,7 +362,7 @@ export function WeekPlanner({
   }
 
   function drag(event: DragEvent, slot: PlanSlot) {
-    if (!slot.editable || mutation.isPending) return;
+    if (!slot.editable || !canMove(slot.plan) || mutation.isPending) return;
     event.dataTransfer.effectAllowed = "move";
     event.dataTransfer.setData("application/x-orbit-plan", slot.plan.id);
   }
@@ -358,7 +371,13 @@ export function WeekPlanner({
     const slot = sorted.find(
       ({ plan }) => plan.id === event.dataTransfer.getData("application/x-orbit-plan"),
     );
-    if (!slot?.editable || mutation.isPending || slot.plan.plan_date === date) return;
+    if (
+      !slot?.editable ||
+      !canMove(slot.plan) ||
+      mutation.isPending ||
+      slot.plan.plan_date === date
+    )
+      return;
     event.preventDefault();
     if (
       date < today ||
@@ -369,6 +388,40 @@ export function WeekPlanner({
     } else {
       void save({ type: "apply", plan: slot.plan, change: { type: "move", plan_date: date } });
     }
+  }
+
+  function resizeSlot(slot: PlanSlot, date: string, edge: "start" | "end", minute: number) {
+    const { plan } = slot;
+    if (!plan.starts_at || !plan.duration_minutes || mutation.isPending || !canMove(plan)) return;
+    const time = gridClock(minute);
+    const changedAt = localDateTimeUtc(
+      `${minute === 1440 ? shiftPlanDate(date, 1) : date}T${time}`,
+      plan.time_zone,
+    );
+    if (!changedAt) {
+      setNotice("invalidTime");
+      return;
+    }
+    const previousStart = Date.parse(plan.starts_at);
+    const start = edge === "start" ? Date.parse(changedAt) : previousStart;
+    const end =
+      edge === "end" ? Date.parse(changedAt) : previousStart + plan.duration_minutes * 60_000;
+    const duration = (end - start) / 60_000;
+    if (duration < 1 || duration > 1440) {
+      setNotice("invalidDuration");
+      return;
+    }
+    void save({
+      type: "apply",
+      plan,
+      change: {
+        type: "update",
+        plan_date: plan.plan_date,
+        time_mode: "timed",
+        start_time: edge === "start" ? time : planClock(plan.starts_at, plan.time_zone),
+        duration_minutes: duration,
+      },
+    });
   }
 
   function updateAddress(date: string, view: CalendarView) {
@@ -755,7 +808,11 @@ export function WeekPlanner({
             canAdd={canAdd}
             onDrop={drop}
             onDragStart={drag}
+            canMove={canMove}
             pending={mutation.isPending}
+            zone={memberZone.data ?? myZone}
+            scrollTarget={initialPlanId}
+            onResize={resizeSlot}
           />
           {dayView && (
             <section className="min-w-0 space-y-2">
