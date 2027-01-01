@@ -161,11 +161,10 @@ function RepeatTemplate({
   );
   const currentZone = data.settings.time_zone ?? data.workspace.time_zone;
   const zone = series?.time_zone ?? plan?.time_zone ?? currentZone;
-  const estimate = tasks.teams.some(
-    (team) => team.id === task?.team_id && team.estimate_unit === "minutes",
-  )
-    ? task?.estimate
-    : null;
+  const estimate =
+    task && tasks.teams.some((team) => team.id === task.team_id && team.estimate_unit === "minutes")
+      ? task.estimate
+      : null;
   const [template, setTemplate] = useState({
     kind: (series?.kind ?? plan?.kind ?? "task") as "task" | "meeting",
     title: series?.title ?? plan?.title ?? task?.title ?? "",

@@ -161,6 +161,41 @@ it("keeps a direction with a closed ancestor visible until the user removes it",
   });
 });
 
+it("keeps another team's recurrence tied to its saved team and estimate", () => {
+  const workspace = {
+    ...data,
+    settings: { ...data.settings, default_team_id: "team" },
+    teams: [...data.teams, { ...data.teams[0], id: "linked-team" }],
+    links: [...data.links, { ...data.links[0], team_id: "linked-team" }],
+  };
+  hooks.series.mockReturnValue({
+    data: [{ ...taskSeries, team_id: "linked-team", project_id: null, estimate_minutes: 50 }],
+  });
+  const { rerender, tree } = show({ seriesId: "series", date: "2028-03-01" }, workspace);
+  expect(screen.getByLabelText("First occurrence")).toHaveAttribute("readonly");
+  expect(screen.getByLabelText("Estimate in minutes")).toHaveValue(50);
+  expect(button("Review changes")).toBeEnabled();
+  rerender(tree({ ...workspace, links: [data.links[0]] }));
+  expect(screen.getByRole("alert")).toHaveTextContent(
+    messages.time.repeat.unavailableInheritedTeam,
+  );
+  expect(button("Review changes")).toBeDisabled();
+  expect(screen.queryByRole("combobox", { name: "Team" })).not.toBeInTheDocument();
+});
+
+it("requires team access before a new recurrence can be created", () => {
+  show({ date: "2028-03-01" }, { ...data, links: [] });
+  const teamSelect = screen.getByRole("combobox", { name: "Team" });
+  expect(teamSelect).toHaveValue("");
+  expect(within(teamSelect).getAllByRole("option")).toHaveLength(1);
+  expect(screen.getByRole("alert")).toHaveTextContent(messages.time.repeat.unavailablePlacement);
+  change("Title", "Planning review");
+  const create = button("Create recurrence");
+  expect(create).toBeDisabled();
+  fireEvent.submit(create.closest("form")!);
+  expect(hooks.write).not.toHaveBeenCalled();
+});
+
 it("offers a way out when the inherited team is archived and cannot be changed here", () => {
   const plan = {
     id: "slot",
@@ -244,13 +279,113 @@ it("inherits a task's minutes and priority without asking for a second team sele
   });
 });
 
+it("creates a weekly task recurrence with an available nested direction and a nonempty weekday selection", async () => {
+  hooks.tasks.mockReturnValue({
+    data: {
+      tasks: [{ id: "other", team_id: "team", title: "Existing task", estimate: 45 }],
+      teams: [],
+    },
+  });
+  hooks.catalog.mockReturnValue({
+    data: {
+      projects: [openProject],
+      directions: [
+        { id: "parent", parent_id: null, project_id: openProject.id, name: "Finance" },
+        { id: "child", parent_id: "parent", project_id: openProject.id, name: "Invoices" },
+      ],
+    },
+  });
+  const { close } = show({ date: "2028-03-01" });
+  const title = screen.getByRole("textbox", { name: "Title" });
+  expect(title).toHaveValue("");
+  expect(screen.getByLabelText("First occurrence")).not.toHaveAttribute("readonly");
+  const create = button("Create recurrence");
+  change("Title", "   ");
+  fireEvent.submit(create.closest("form")!);
+  expect(hooks.write).not.toHaveBeenCalled();
+  change("Title", "Review invoices");
+  const direction = screen.getByRole("combobox", { name: "Direction" });
+  expect(direction).toBeDisabled();
+  change("Project", openProject.id);
+  expect(direction).toBeEnabled();
+  expect(within(direction).getByRole("option", { name: "Invoices" })).toBeEnabled();
+  change("Direction", "child");
+  expect(direction).toHaveValue("child");
+  expect(screen.queryByLabelText("Monthly rule")).not.toBeInTheDocument();
+  expect(button("Wednesday")).toHaveAttribute("aria-pressed", "true");
+  fireEvent.click(button("Wednesday"));
+  expect(button("Wednesday")).toHaveAttribute("aria-pressed", "true");
+  fireEvent.click(button("Friday"));
+  expect(button("Friday")).toHaveAttribute("aria-pressed", "true");
+  fireEvent.click(button("Wednesday"));
+  expect(button("Wednesday")).toHaveAttribute("aria-pressed", "false");
+  fireEvent.click(button("Friday"));
+  expect(button("Friday")).toHaveAttribute("aria-pressed", "true");
+  change("Repeats", "daily");
+  expect(screen.queryByRole("button", { name: "Friday" })).not.toBeInTheDocument();
+  expect(screen.queryByLabelText("Monthly rule")).not.toBeInTheDocument();
+  change("Repeats", "weekly");
+  expect(button("Friday")).toHaveAttribute("aria-pressed", "true");
+  fireEvent.click(create);
+  await vi.waitFor(() => expect(close).toHaveBeenCalledOnce());
+  expect(hooks.write).toHaveBeenCalledExactlyOnceWith({
+    type: "create",
+    requestId: expect.any(String),
+    fields: expect.objectContaining({
+      kind: "task",
+      title: "Review invoices",
+      team_id: "team",
+      project_id: openProject.id,
+      direction_id: "child",
+      preset: "weekly",
+      frequency: "week",
+      weekdays: [5],
+    }),
+  });
+});
+
 it.each([
-  { estimate: 1440, unit: "minutes", duration: 1440, inputEstimate: 1440 },
-  { estimate: 1441, unit: "minutes", duration: 30, inputEstimate: 1441 },
-  { estimate: 45, unit: "points", duration: 30, inputEstimate: null },
+  { scope: "workspace fallback", workspaceZone: "America/New_York", memberZone: null },
+  { scope: "member override", workspaceZone: "UTC", memberZone: "America/New_York" },
+])("validates timed recurrence starts using the $scope", async ({ workspaceZone, memberZone }) => {
+  const workspace = {
+    ...data,
+    workspace: { ...data.workspace, time_zone: workspaceZone },
+    settings: { ...data.settings, time_zone: memberZone },
+  };
+  const { close } = show({ date: "2028-03-12" }, workspace);
+  change("Title", "Planning review");
+  change("Time", "timed");
+  change("Start time", "02:30");
+  fireEvent.click(button("Create recurrence"));
+  expect(screen.getByRole("alert")).toHaveTextContent(messages.time.repeat.invalidTime);
+  expect(hooks.write).not.toHaveBeenCalled();
+  change("Time", "all_day");
+  expect(screen.queryByLabelText("Start time")).not.toBeInTheDocument();
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  fireEvent.click(button("Create recurrence"));
+  await vi.waitFor(() => expect(close).toHaveBeenCalledOnce());
+  expect(hooks.write).toHaveBeenCalledExactlyOnceWith({
+    type: "create",
+    requestId: expect.any(String),
+    fields: expect.objectContaining({
+      anchor_date: "2028-03-12",
+      time_mode: "all_day",
+      start_time: null,
+      duration_minutes: null,
+      estimate_minutes: null,
+    }),
+  });
+});
+
+it.each([
+  { estimate: 1440, unit: "minutes", slotEstimate: null, duration: 1440, inputEstimate: 1440 },
+  { estimate: 1441, unit: "minutes", slotEstimate: null, duration: 30, inputEstimate: 1441 },
+  { estimate: 45, unit: "points", slotEstimate: null, duration: 30, inputEstimate: null },
+  { estimate: 75, unit: "minutes", slotEstimate: 25, duration: 75, inputEstimate: 25 },
 ])(
   "uses linked task estimates in $unit for a converted plan ($estimate)",
-  ({ estimate, unit, duration, inputEstimate }) => {
+  ({ estimate, unit, slotEstimate, duration, inputEstimate }) => {
     const plan = {
       id: "slot",
       task_id: "target",
@@ -258,7 +393,7 @@ it.each([
       kind: "task",
       time_mode: "date_only",
       title: "Slot title",
-      estimate_minutes: null,
+      estimate_minutes: slotEstimate,
     } as TimePlan;
     hooks.tasks.mockReturnValue({
       data: {
@@ -296,7 +431,9 @@ it("keeps a removed default team visible until a member selects a valid team and
   hooks.catalog.mockReturnValue({
     data: {
       projects: [openProject],
-      directions: [{ id: "direction", project_id: openProject.id, name: "Invoices" }],
+      directions: [
+        { id: "direction", parent_id: null, project_id: openProject.id, name: "Invoices" },
+      ],
     },
   });
   const { close, rerender, tree } = show({ date: "2028-03-01" }, workspace);
@@ -314,7 +451,8 @@ it("keeps a removed default team visible until a member selects a valid team and
   expect(button("Wednesday")).toHaveAttribute("aria-pressed", "true");
   fireEvent.submit(button("Create recurrence").closest("form")!);
   expect(hooks.write).not.toHaveBeenCalled();
-  rerender(tree({ ...workspace, links: [data.links[0]] }));
+  const updatedWorkspace = { ...workspace, links: [data.links[0]] };
+  rerender(tree(updatedWorkspace));
   expect(teamSelect).toHaveValue("preferred");
   expect(within(teamSelect).getByRole("option", { name: "Unavailable team" })).toBeDisabled();
   expect(button("Create recurrence")).toBeDisabled();
@@ -329,12 +467,21 @@ it("keeps a removed default team visible until a member selects a valid team and
   expect(screen.queryByLabelText("Week of the month")).toBeNull();
   change("Project", openProject.id);
   change("Direction", "direction");
+  expect(screen.getByRole("combobox", { name: "Direction" })).toHaveValue("direction");
   change("Estimate in minutes", "44");
   fireEvent.click(screen.getByText("Slot details"));
   change("Priority", "2");
   change("Place or link", "  Desk  ");
+  hooks.catalog.mockReturnValue({ data: { projects: [openProject], directions: [] } });
+  rerender(tree(updatedWorkspace));
+  expect(screen.getByRole("combobox", { name: "Direction" })).toHaveDisplayValue(
+    "Unavailable direction",
+  );
+  expect(button("Create recurrence")).toBeDisabled();
   change("Add", "meeting");
   expect(screen.queryByRole("combobox", { name: "Priority" })).toBeNull();
+  expect(screen.queryByRole("combobox", { name: "Direction" })).not.toBeInTheDocument();
+  expect(button("Create recurrence")).toBeEnabled();
   change("Time", "all_day");
   expect(screen.queryByLabelText("Estimate in minutes")).toBeNull();
   fireEvent.click(button("Create recurrence"));
