@@ -253,6 +253,7 @@ it("dismisses a parent choice on Escape without moving the task", () => {
     />,
   );
   click(/Prepare release/);
+  expect(screen.getByRole("button", { name: t.confirmParent })).toBeEnabled();
   fireEvent.keyDown(document, { key: "Escape" });
   expect(close).toHaveBeenCalledOnce();
   expect(save).not.toHaveBeenCalled();

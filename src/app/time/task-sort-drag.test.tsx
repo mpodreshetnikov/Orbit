@@ -277,8 +277,10 @@ describe("task pointer sorting", () => {
       expect(previewChanged).toHaveBeenLastCalledWith(
         expect.objectContaining({ drop: destination }),
       );
+      expect(screen.getByText("Source task")).toHaveStyle({ left: "36px", top: "188px" });
     }
     fireEvent.pointerCancel(handle, mouse);
+    expect(screen.queryByText("Source task")).not.toBeInTheDocument();
   });
 
   it("uses the latest destination and callback and drops nothing over a gap", () => {
