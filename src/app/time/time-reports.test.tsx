@@ -194,9 +194,9 @@ afterEach(() => {
 });
 
 describe("Time reports", () => {
-  it("uses shared parameters before saved settings and submits valid scope and filters", async () => {
+  it("uses shared parameters before saved settings and discards missing filter IDs in queries", () => {
     localStorage.setItem(storage, "group=member&sort=name&from=2026-01-01&to=2026-01-02");
-    const { user } = show(workspace, reportUrl + "&direction=missing&exclude=missing");
+    show(workspace, reportUrl + "&direction=missing&exclude=missing");
     expect(select("Group by")).toHaveValue("project");
     expect(screen.getByLabelText("From")).toHaveValue("2026-03-08");
     expect(hooks.report).toHaveBeenLastCalledWith({
@@ -213,7 +213,10 @@ describe("Time reports", () => {
         needs_review_only: false,
       },
     });
+  });
 
+  it("limits people to the chosen team and resets the previous team member", () => {
+    show();
     fireEvent.change(select("Scope"), { target: { value: "team" } });
     const team = select("Team");
     const member = select("Member");
@@ -226,6 +229,19 @@ describe("Time reports", () => {
     expect(member).toHaveValue("");
     fireEvent.change(member, { target: { value: "ana" } });
 
+    expect(hooks.report).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        members: ["ana"],
+        filters: expect.objectContaining({ team_ids: ["house"] }),
+      }),
+    );
+  });
+
+  it("applies filters to the team query and preserves them in the shared link", async () => {
+    const { user } = show(
+      workspace,
+      reportUrl + "&scope=team&team=house&member=ana&direction=missing&exclude=missing",
+    );
     fireEvent.click(screen.getByText("Filters · 2"));
     expect(within(select("Direction")).queryByText("Summer")).not.toBeInTheDocument();
     fireEvent.change(select("Direction"), { target: { value: "spring" } });
