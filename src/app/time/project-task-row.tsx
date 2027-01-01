@@ -79,10 +79,14 @@ export function ProjectTaskRowsProvider({
   const [transition, setTransition] = useState<TaskTransition>();
   const [completionId, setCompletionId] = useState<string>();
   const [now, setNow] = useState(Date.now);
-  useEffect(() => {
-    const timer = window.setInterval(() => setNow(Date.now()), 30_000);
-    return () => window.clearInterval(timer);
-  }, []);
+  useEffect(
+    () => {
+      const timer = window.setInterval(() => setNow(Date.now()), 30_000);
+      return () => window.clearInterval(timer);
+    },
+    // Stryker disable next-line ArrayDeclaration: a constant dependency leaves the effect and its cleanup tied to the same mounts.
+    [],
+  );
   const today = localDay(new Date(now), data.settings.time_zone ?? data.workspace.time_zone);
   const plans = useTimePlans(workspaceId, { memberId: data.me.id, openOnly: true });
   const work = useTrackingToday(tracking?.show ? workspaceId : undefined, data.me.id, today);
@@ -392,15 +396,17 @@ export function ProjectTaskRow({
         data-project-task-title={task.id}
         aria-label={`${row.identifier} ${task.title}`}
         onClick={onOpen}
-        className="flex min-w-0 flex-wrap items-baseline gap-x-2 rounded px-1 py-2 text-left hover:bg-muted/70 focus-visible:outline-2 focus-visible:outline-ring"
+        className="flex min-w-0 flex-wrap items-baseline gap-x-2 rounded px-1 py-1 sm:py-2 text-left hover:bg-muted/70 focus-visible:outline-2 focus-visible:outline-ring"
       >
-        <span className="break-all font-mono text-xs text-muted-foreground">{row.identifier}</span>
+        <span className="order-last break-all font-mono text-xs text-muted-foreground sm:order-none">
+          {row.identifier}
+        </span>
         <span className={cn("min-w-0 break-words text-sm font-medium", closed && "line-through")}>
           {task.title}
         </span>
         {closed && <span className="text-xs text-muted-foreground">{statusLabel}</span>}
       </button>
-      <div className="col-span-2 col-start-3 row-start-2 flex min-w-0 flex-wrap items-center gap-x-2 px-1 text-xs text-muted-foreground sm:col-span-1 sm:col-start-4 sm:row-start-1 sm:justify-end">
+      <div className="col-span-3 col-start-1 row-start-2 flex min-w-0 flex-wrap items-center gap-x-2 px-1 text-xs text-muted-foreground sm:col-span-1 sm:col-start-4 sm:row-start-1 sm:justify-end">
         {task.due_date && (
           <span>
             {t("dueDate")} <TaskDate date={task.due_date} />
@@ -432,7 +438,7 @@ export function ProjectTaskRow({
         )}
       </div>
       {tracking?.show && (
-        <div className="col-span-2 col-start-3 row-start-3 px-1 text-xs tabular-nums text-muted-foreground sm:col-span-1 sm:col-start-5 sm:row-start-1 sm:text-right">
+        <div className="col-start-4 row-start-2 px-1 text-right text-xs tabular-nums text-muted-foreground sm:col-span-1 sm:col-start-5 sm:row-start-1">
           {row.workUnavailable ? (
             <span className="text-destructive">{trackingText("recordUnavailable")}</span>
           ) : row.work === undefined ? (
@@ -454,7 +460,7 @@ export function ProjectTaskRow({
             type="button"
             size="icon"
             variant="ghost"
-            className="size-11 sm:size-9"
+            className="hidden sm:inline-flex sm:size-9"
             disabled={row.busy}
             aria-label={`${t("edit")} ${task.title}`}
             onClick={edit}

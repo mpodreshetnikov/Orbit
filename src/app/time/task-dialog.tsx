@@ -138,8 +138,8 @@ export function TaskCreateDialog({
   const defaultTeam = !fixedProject || teams.length === 1 ? teams[0]?.id : undefined;
   const preferredTeam = selectedTeam ?? defaultTeam ?? "";
   const teamId =
-    fixedProject &&
-    (projectScope?.chooseTeamAgain || !teams.some((team) => team.id === preferredTeam))
+    projectScope &&
+    (projectScope.chooseTeamAgain || !teams.some((team) => team.id === preferredTeam))
       ? ""
       : preferredTeam;
   const locked = Boolean(initial.parent);
