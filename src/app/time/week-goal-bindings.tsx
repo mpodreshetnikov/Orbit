@@ -24,7 +24,7 @@ export function GoalBindings({
 }) {
   const t = useTranslations("time.goals");
   const [query, setQuery] = useState("");
-  const [selected, setSelected] = useState<string[]>([]);
+  const [selected, setSelected] = useState(() => new Set<string>());
   const taskModes = new Map(goal.taskBindings.map((binding) => [binding.task_id, binding.mode]));
   const directionModes = new Map(
     goal.directionBindings.map((binding) => [binding.direction_id, binding.mode]),
@@ -81,7 +81,7 @@ export function GoalBindings({
       taskIds: projectTasks
         .filter(
           (task) =>
-            selected.includes(task.id) &&
+            selected.has(task.id) &&
             (action === "clear"
               ? taskModes.has(task.id)
               : task.project_id === goal.project_id &&
@@ -91,7 +91,7 @@ export function GoalBindings({
       directionIds: projectDirections
         .filter(
           (direction) =>
-            selected.includes(direction.id) &&
+            selected.has(direction.id) &&
             (action === "clear"
               ? directionModes.has(direction.id)
               : direction.project_id === goal.project_id && !direction.deleted_at),
@@ -100,7 +100,7 @@ export function GoalBindings({
     };
     const targetCount = (target.taskIds?.length ?? 0) + (target.directionIds?.length ?? 0);
     if (targetCount > 0 && (await apply({ action, ...target }))) {
-      setSelected([]);
+      setSelected(new Set<string>());
     }
   }
 
@@ -127,12 +127,15 @@ export function GoalBindings({
           <input
             type="checkbox"
             className="size-4 shrink-0 accent-teal-700"
-            checked={selected.includes(id)}
+            checked={selected.has(id)}
             onChange={(event) => {
               const checked = event.target.checked;
-              setSelected((previous) =>
-                checked ? [...previous, id] : previous.filter((item) => item !== id),
-              );
+              setSelected((previous) => {
+                const next = new Set(previous);
+                if (checked) next.add(id);
+                else next.delete(id);
+                return next;
+              });
             }}
           />
           {!task && <Folder className="size-4 shrink-0 text-muted-foreground" aria-hidden />}
@@ -163,21 +166,21 @@ export function GoalBindings({
   const selectable = {
     include: projectTasks.some(
       (task) =>
-        selected.includes(task.id) &&
+        selected.has(task.id) &&
         task.project_id === goal.project_id &&
         !task.completed_at &&
         !task.canceled_at,
     ),
     exclude: projectTasks.some(
-      (task) => selected.includes(task.id) && task.project_id === goal.project_id,
+      (task) => selected.has(task.id) && task.project_id === goal.project_id,
     ),
     direction: projectDirections.some(
       (direction) =>
-        selected.includes(direction.id) &&
+        selected.has(direction.id) &&
         direction.project_id === goal.project_id &&
         !direction.deleted_at,
     ),
-    clear: selected.some((id) => taskModes.has(id) || directionModes.has(id)),
+    clear: Array.from(selected).some((id) => taskModes.has(id) || directionModes.has(id)),
   };
 
   return (

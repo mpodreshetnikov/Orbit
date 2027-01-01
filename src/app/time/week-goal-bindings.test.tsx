@@ -429,6 +429,30 @@ it("only submits eligible selected tasks and directions after the pending write 
   expect(checked("Invoices")).not.toBeChecked();
 });
 
+it("keeps a stale saved binding selected without issuing an empty clear request", async () => {
+  const apply = vi.fn().mockResolvedValue(true);
+  const component = (availableTasks: TimeTask[]) => (
+    <NextIntlClientProvider locale="en" timeZone="UTC" messages={messages}>
+      <GoalBindings
+        goal={goal}
+        tasks={availableTasks}
+        directions={directions}
+        pending={false}
+        apply={apply}
+      />
+    </NextIntlClientProvider>
+  );
+  const { rerender } = render(component(tasks));
+  fireEvent.click(screen.getByText("Choose tasks and directions"));
+  fireEvent.click(checked("Train staffInclude"));
+  rerender(component(tasks.filter(({ id }) => id !== "foreign")));
+  expect(screen.queryByRole("checkbox", { name: /Train staff/ })).toBeNull();
+  await act(async () => fireEvent.click(button("Clear binding")));
+  expect(apply).not.toHaveBeenCalled();
+  rerender(component(tasks));
+  expect(checked("Train staffInclude")).toBeChecked();
+});
+
 it.each([100, 101])(
   "loads %i task-linked goals in batches and omits the missing detail",
   async (length) => {

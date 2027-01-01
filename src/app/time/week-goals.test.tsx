@@ -312,13 +312,14 @@ describe("Weekly goal navigation and permissions", () => {
     expect(screen.getByRole("checkbox", { name: "Release verification" })).toBeEnabled();
   });
 
-  it("keeps the existing grouping read-only for an agent", () => {
+  it.each(["agent", "member"])("keeps goals read-only for an agent with role %s", (role) => {
     mock.usePreferences.mockReturnValue({ data: { goals_grouping: "manual" } });
-    render(view({ data: { ...data, me: { ...data.me, kind: "agent", role: "agent" } } }));
+    render(view({ data: { ...data, me: { ...data.me, kind: "agent", role } } }));
     const grouping = screen.getByRole("combobox", { name: "Goal grouping" });
     expect(grouping).toHaveValue("manual");
     expect(grouping).toBeDisabled();
     expect(screen.queryByRole("button", { name: "New goal" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Week summary" })).toBeNull();
   });
 
   it("retries both sources after loading failure and persists the requested grouping", () => {
@@ -333,6 +334,11 @@ describe("Weekly goal navigation and permissions", () => {
     page.rerender(view());
     expect(screen.getByRole("status")).toHaveTextContent("Loading");
     expect(screen.getByText("0 of 0 goals achieved")).toBeVisible();
+    expect(
+      within(screen.getByLabelText("Filter by project"))
+        .getAllByRole("option")
+        .map((option) => option.textContent),
+    ).toEqual(["All projects"]);
     const grouping = screen.getByRole("combobox", { name: "Goal grouping" });
     expect(grouping).toHaveValue("project");
     expect(grouping).toBeDisabled();

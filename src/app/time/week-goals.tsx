@@ -69,6 +69,10 @@ export function WeekGoals({
   const grouping = preferences.data?.goals_grouping ?? "project";
   const goals = goalsQuery.data ?? [];
   const projects = (catalog.data?.projects ?? []).filter((project) => !project.deleted_at);
+  // Stryker disable next-line ArrayDeclaration: a fallback string cannot match a saved task ID or qualify as a project task.
+  const tasks = taskData.data?.tasks ?? [];
+  // Stryker disable next-line ArrayDeclaration: without catalog data, the goal is read-only and its direction picker is hidden.
+  const directions = catalog.data?.directions ?? [];
   const projectNames = new Map(projects.map((project) => [project.id, project.name]));
   const joined = new Set(
     data.links.filter((link) => link.member_id === me.id).map((link) => link.team_id),
@@ -373,8 +377,8 @@ export function WeekGoals({
               key={detail.id}
               workspaceId={workspace.id}
               goal={detail}
-              tasks={taskData.data?.tasks ?? []}
-              directions={catalog.data?.directions ?? []}
+              tasks={tasks}
+              directions={directions}
               writable={writableProjects.has(detail.project_id)}
               reviewing={Boolean(review)}
               onReviewed={reviewNext}
