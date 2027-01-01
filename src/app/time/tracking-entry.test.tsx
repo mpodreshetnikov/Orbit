@@ -724,7 +724,7 @@ describe("Time entry corrections", () => {
   it("keeps a planned task visible while loading and offers creation only once", async () => {
     const garden = { id: "garden", name: "Garden", status: "active" };
     mock.tasks.mockReturnValue({ data: {} });
-    mock.catalog.mockReturnValue({ data: { projects: [garden] } });
+    mock.catalog.mockReturnValue({ isPending: true });
     const { dialog, user, refresh } = open({
       kind: "create",
       taskId: "unloaded",
@@ -740,6 +740,10 @@ describe("Time entry corrections", () => {
         .getAllByRole("option")
         .map((option) => option.textContent),
     ).toEqual(["No project"]);
+    mock.catalog.mockReturnValue({ data: { projects: [garden] } });
+    refresh();
+    expect(project).toHaveDisplayValue("No project");
+    expect(within(project).queryByRole("option", { name: "Garden" })).toBeNull();
     mock.catalog.mockReturnValue({
       data: {
         teams: [{ team_id: "a", project_id: "garden" }],
