@@ -401,7 +401,10 @@ it.each([
           { id: "other", team_id: "team", estimate: 15 },
           { id: "target", team_id: "team", estimate, project_id: "project", priority: 2 },
         ],
-        teams: [{ id: "team", estimate_unit: unit }],
+        teams: [
+          { id: "other", estimate_unit: "minutes" },
+          { id: "team", estimate_unit: unit },
+        ],
       },
     });
     hooks.catalog.mockReturnValue({ data: { projects: [openProject], directions: [] } });
@@ -472,7 +475,12 @@ it("keeps a removed default team visible until a member selects a valid team and
   fireEvent.click(screen.getByText("Slot details"));
   change("Priority", "2");
   change("Place or link", "  Desk  ");
-  hooks.catalog.mockReturnValue({ data: { projects: [openProject], directions: [] } });
+  hooks.catalog.mockReturnValue({
+    data: {
+      projects: [openProject],
+      directions: [{ id: "other", parent_id: null, project_id: openProject.id, name: "Receipts" }],
+    },
+  });
   rerender(tree(updatedWorkspace));
   expect(screen.getByRole("combobox", { name: "Direction" })).toHaveDisplayValue(
     "Unavailable direction",

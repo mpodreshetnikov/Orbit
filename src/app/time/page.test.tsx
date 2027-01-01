@@ -1,3 +1,5 @@
+import { renderToString } from "react-dom/server";
+import * as navigation from "./time-navigation";
 import React, { useState } from "react";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -168,7 +170,7 @@ const links = [
   { member_id: "past", team_id: "t" },
 ];
 
-function show(role = "owner", overrides = {}, state = {}) {
+function setupWorkspace(role = "owner", overrides = {}, state = {}) {
   const me = { ...ana, role };
   const data = {
     workspace: {
@@ -196,6 +198,11 @@ function show(role = "owner", overrides = {}, state = {}) {
   const reset = vi.fn();
   hooks.useTimeWorkspace.mockReturnValue({ data: { ...data, ...overrides }, ...state });
   hooks.useTimeMutation.mockReturnValue({ mutate, reset });
+  return { data, mutate, reset };
+}
+
+function show(role = "owner", overrides = {}, state = {}) {
+  const { data, mutate, reset } = setupWorkspace(role, overrides, state);
   const { unmount, rerender } = render(
     <NextIntlClientProvider locale="en" messages={messages} timeZone="UTC">
       <TimePage />
@@ -230,6 +237,34 @@ function popTo(query: string) {
 }
 
 describe("Time workspace", () => {
+  it("renders the member's default section before the browser location is available", () => {
+    setupWorkspace();
+    vi.stubGlobal("window", undefined);
+    try {
+      const markup = renderToString(
+        <NextIntlClientProvider locale="en" messages={messages} timeZone="UTC">
+          <TimePage />
+        </NextIntlClientProvider>,
+      );
+      expect(markup).toContain("Day plan");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("ignores a stale navigation request for disabled reports", () => {
+    const menu = vi.spyOn(navigation, "TimeNavigation");
+    try {
+      show("member", { settings: { show_time_tracking: false } });
+      const { onChange } = menu.mock.calls.at(-1)![0];
+      act(() => onChange("reports"));
+      expect(screen.getByRole("tab", { name: "Today" })).toHaveAttribute("aria-selected", "true");
+      expect(screen.getByRole("heading", { name: "Day plan" })).toBeVisible();
+    } finally {
+      menu.mockRestore();
+    }
+  });
+
   it.each([
     ["guest with a team", "guest", [home], links, "Teams"],
     [
