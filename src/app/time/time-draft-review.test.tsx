@@ -384,7 +384,10 @@ it("formats proposed changes as the relationships and values being reviewed", ()
   });
   hooks.tasks.mockReturnValue({
     data: {
-      tasks: [{ id: "prune", team_id: "garden", title: "Prune apples", number: 9 }],
+      tasks: [
+        { id: "prune", team_id: "garden", title: "Prune apples", number: 9 },
+        { id: "archived", team_id: "removed-team", title: "Past cleanup", number: 11 },
+      ],
       states: [{ id: "ready", name: "Ready" }],
     },
   });
@@ -412,6 +415,11 @@ it("formats proposed changes as the relationships and values being reviewed", ()
       direction_id: "missing",
       state_id: "missing",
       task_id: "missing",
+      parent_task_id: "archived",
+      due_date: 2026,
+      estimate: 2,
+      start_at: 2026,
+      end_at: "2026-03-08T08:15:00Z",
     },
     base_snapshot: { note: "Earlier", priority_override: 5, time_mode: "all_day" },
     args: {
@@ -435,6 +443,8 @@ it("formats proposed changes as the relationships and values being reviewed", ()
         starts_at: "2026-03-08T07:45:00Z",
         estimate: 45,
         note: null,
+        notes: "2026-03-08T07:15:00Z",
+        location: "",
         custom_metadata: { location: "Garden" },
         flags: [true, false],
       },
@@ -456,12 +466,20 @@ it("formats proposed changes as the relationships and values being reviewed", ()
   expect(created.getByText("1.")).toBeVisible();
   expect(created.queryByText(/^Before$|^After$|^Requires:/)).toBeNull();
   expect(created.queryByText("Review carefully")).toBeNull();
-  expect(edited.getByText("Walkthrough · 2026-03-08")).toBeVisible();
+  expect(edited.getByText("Walkthrough · 2026-03-08", { selector: "p" })).toBeVisible();
   expect(edited.getByText("2.")).toBeVisible();
   expect(edited.getByText("Requires: 1. Create task")).toBeVisible();
+  expect(edited.queryByText("Pending", { exact: true })).toBeNull();
   expect(removed.getByText("Review carefully")).toBeVisible();
   expect(removed.getByText("Existing record")).toBeVisible();
-  const field = (name: string) => within(edited.getByText(name, { selector: "dt" }).parentElement!);
+  const fields = new Map(
+    edited
+      .getAllByText(/./, { selector: "dt" })
+      .map((label) => [label.textContent, label.parentElement!]),
+  );
+  const field = (name: string) => within(fields.get(name)!);
+  const side = (name: string, label: "Before" | "After") =>
+    within(field(name).getByText(label, { exact: true }).parentElement!);
   for (const [label, expected] of [
     ["Team", "Garden"],
     ["Project", "Orchard"],
@@ -479,27 +497,63 @@ it("formats proposed changes as the relationships and values being reviewed", ()
     ["custom metadata", /"location": "Garden"/],
     ["flags", "Yes, No"],
   ] as const) {
-    expect(field(label).getByText(expected)).toBeVisible();
+    expect(side(label, "After").getByText(expected)).toBeInTheDocument();
   }
-  expect(field("Type").getByText("Task")).toBeVisible();
-  expect(field("Type").getByText("Meeting")).toBeVisible();
-  expect(field("Time mode").getByText("No time")).toBeVisible();
-  expect(field("Time mode").getByText("At a time")).toBeVisible();
-  expect(field("Time mode").getByText("Assistant saw: All day")).toBeVisible();
-  expect(field("Priority").getByText("-1")).toBeVisible();
-  expect(field("Slot priority").getByText("None")).toBeVisible();
-  expect(field("Slot priority").getByText("Low")).toBeVisible();
-  expect(field("Slot priority").getByText("Assistant saw: 5")).toBeVisible();
-  expect(field("Planned date").getByText("unrecognized date")).toBeVisible();
-  expect(field("Planned date").getByText("Mar 8, 2026")).toBeVisible();
-  expect(field("starts at").getByText("Mar 8, 2026, 3:45 AM")).toBeVisible();
+  expect(side("Type", "Before").getByText("Task")).toBeInTheDocument();
+  expect(side("Type", "After").getByText("Meeting")).toBeInTheDocument();
+  expect(side("Parent task", "Before").getByText("archived · Past cleanup")).toBeInTheDocument();
+  expect(side("Estimate", "Before").getByText("2")).toBeInTheDocument();
+  expect(side("Due date", "Before").getByText("2026")).toBeInTheDocument();
+  expect(side("Start", "Before").getByText("2026")).toBeInTheDocument();
+  expect(side("End", "Before").getByText("Mar 8, 2026, 4:15 AM")).toBeInTheDocument();
+  expect(side("Notes", "After").getByText("2026-03-08T07:15:00Z")).toBeInTheDocument();
+  expect(side("Place or link", "Before").getByText("Empty")).toBeInTheDocument();
+  expect(side("Place or link", "After").getByText("Empty")).toBeInTheDocument();
+  expect(field("Time mode").getByText("No time")).toBeInTheDocument();
+  expect(field("Time mode").getByText("At a time")).toBeInTheDocument();
+  expect(field("Time mode").getByText("Assistant saw: All day")).toBeInTheDocument();
+  expect(field("Priority").getByText("-1")).toBeInTheDocument();
+  expect(field("Slot priority").getByText("None")).toBeInTheDocument();
+  expect(field("Slot priority").getByText("Low")).toBeInTheDocument();
+  expect(field("Slot priority").getByText("Assistant saw: 5")).toBeInTheDocument();
+  expect(field("Planned date").getByText("unrecognized date")).toBeInTheDocument();
+  expect(field("Planned date").getByText("Mar 8, 2026")).toBeInTheDocument();
+  expect(field("starts at").getByText("Mar 8, 2026, 3:45 AM")).toBeInTheDocument();
   for (const label of ["Team", "Project", "Direction", "Status", "Task"]) {
-    expect(field(label).getByText("Unavailable")).toBeVisible();
+    expect(side(label, "Before").getByText("Unavailable")).toBeInTheDocument();
   }
-  expect(field("Note").getByText("Assistant saw: Earlier")).toBeVisible();
-  expect(field("Note").getByText("timed")).toBeVisible();
-  expect(field("Note").getByText("Empty")).toBeVisible();
+  expect(field("Note").getByText("Assistant saw: Earlier")).toBeInTheDocument();
+  expect(field("Note").getByText("timed")).toBeInTheDocument();
+  expect(field("Note").getByText("Empty")).toBeInTheDocument();
   expect(field("custom metadata").queryByText(/^Assistant saw:/)).toBeNull();
+});
+
+it("keeps unfamiliar planning values visible as supplied", () => {
+  mockPreview([
+    {
+      ...operations[0],
+      op_type: "plan.update",
+      args: {
+        priority: "2",
+        time_mode: "legacy schedule",
+        kind: "legacy kind",
+        title: "meeting",
+        note: "2026-03-08",
+      },
+    },
+  ]);
+  show(<DraftReview data={data} draft={draft} onBack={vi.fn()} />);
+
+  for (const [label, expected] of [
+    ["Priority", "2"],
+    ["Time mode", "legacy schedule"],
+    ["Type", "legacy kind"],
+    ["Title", "meeting"],
+    ["Note", "2026-03-08"],
+  ]) {
+    const field = within(screen.getByText(label, { selector: "dt" }).parentElement!);
+    expect(field.getByText(expected, { exact: true })).toBeVisible();
+  }
 });
 
 it("removes dependent operations when deselected and refreshes the exact decision preview", async () => {
@@ -510,15 +564,24 @@ it("removes dependent operations when deselected and refreshes the exact decisio
     op_key: "unknown",
     op_type: "unknown",
     depends_on: ["other"],
-    status: "invalid",
+    status: "pending",
+    error_code: null,
+  };
+  const stale = { ...operations[0], op_key: "stale", op_type: "plan.cancel", status: "stale" };
+  const invalid = {
+    ...operations[0],
+    op_key: "invalid",
+    op_type: "task.set_state",
     error_code: "other-error",
   };
-  mockPreview([create, move, unsupported]);
+  mockPreview([create, move, unsupported, stale, invalid]);
   const { user } = show(<DraftReview data={data} draft={draft} onBack={vi.fn()} />);
   const button = (n: number) => screen.getByRole("button", { name: `Confirm selected (${n})` });
   const createCheck = screen.getByRole("checkbox", { name: "Create task" });
   const moveCheck = screen.getByRole("checkbox", { name: "Move slot" });
   expect(screen.getByRole("checkbox", { name: "Unsupported operation" })).toBeDisabled();
+  expect(screen.getByRole("checkbox", { name: "Cancel slot" })).toBeDisabled();
+  expect(screen.getByRole("checkbox", { name: "Change task status" })).toBeDisabled();
   expect(screen.getByText("Requires: Unavailable")).toBeVisible();
   expect(screen.getByText("This change could not be applied.")).toBeVisible();
   expect(button(2)).toBeEnabled();
@@ -612,6 +675,56 @@ it("keeps draft fields readable through an independent catalog failure", () => {
   expect(retryPreview).toHaveBeenCalledOnce();
   expect(retryTasks).not.toHaveBeenCalled();
 });
+
+it.each(["original preview", "tasks", "exact preview", "unused exact preview"] as const)(
+  "handles a failed %s without confirming stale data or retrying unrelated reads",
+  (source) => {
+    const [edit, trash] = operations;
+    const baseRows = source === "exact preview" ? [edit, trash] : [edit];
+    const retryBefore = vi.fn();
+    const retryExact = vi.fn();
+    const retryTasks = vi.fn();
+    const retryCatalog = vi.fn();
+    hooks.preview.mockImplementation((_workspace, _draft, _revision, selected) =>
+      selected
+        ? {
+            data: { operations: [edit], op_keys: [edit.op_key] },
+            isError: source === "exact preview" || source === "unused exact preview",
+            refetch: retryExact,
+          }
+        : {
+            data: { operations: baseRows, op_keys: baseRows.map(({ op_key }) => op_key) },
+            isError: source === "original preview",
+            refetch: retryBefore,
+          },
+    );
+    hooks.tasks.mockReturnValue({
+      data: { tasks: [], states: [] },
+      isError: source === "tasks",
+      refetch: retryTasks,
+    });
+    hooks.catalog.mockReturnValue({
+      data: { projects: [], directions: [] },
+      refetch: retryCatalog,
+    });
+    show(<DraftReview data={data} draft={draft} onBack={vi.fn()} />);
+
+    const confirm = screen.getByRole("button", { name: "Confirm selected (1)" });
+    if (source === "unused exact preview") {
+      expect(screen.queryByRole("alert")).toBeNull();
+      expect(confirm).toBeEnabled();
+    } else {
+      expect(screen.getByRole("alert")).toHaveTextContent("Could not load the draft preview.");
+      expect(confirm).toBeDisabled();
+      fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+      expect(retryBefore).toHaveBeenCalledOnce();
+      expect(retryExact).toHaveBeenCalledTimes(source === "exact preview" ? 1 : 0);
+      expect(retryTasks).toHaveBeenCalledTimes(source === "tasks" ? 1 : 0);
+      expect(retryCatalog).not.toHaveBeenCalled();
+    }
+    expect(hooks.mutate).not.toHaveBeenCalled();
+  },
+);
 
 it("does not offer an approval or a rejection while a decision is already being saved", () => {
   hooks.mutationState.mockReturnValue({ isPending: true });
@@ -719,10 +832,75 @@ it("obtains a fresh preview when equal-sized operation sets contain different ke
   });
 });
 
+it("requests an exact preview only for permitted, nonempty changes to the selection", () => {
+  const [edit, trash] = operations;
+  let baseRows: DraftPreviewOperation[] | undefined;
+  const fetchExact = vi.fn();
+  hooks.preview.mockImplementation((_workspace, _id, _revision, selected, enabled) => {
+    if (selected === undefined) {
+      return baseRows
+        ? { data: { operations: baseRows, op_keys: baseRows.map(({ op_key }) => op_key) } }
+        : { isPending: true };
+    }
+    if (!enabled) return {};
+    fetchExact(selected);
+    return {
+      data: {
+        operations: baseRows?.filter(({ op_key }) => selected.includes(op_key)),
+        op_keys: selected,
+      },
+    };
+  });
+  const review = (workspace = data) => (
+    <DraftReview data={workspace} draft={draft} onBack={vi.fn()} />
+  );
+  const { refresh } = show(review());
+  expect(screen.getByRole("status")).toHaveTextContent("Loading");
+  expect(screen.queryByRole("listitem")).toBeNull();
+  expect(screen.getByRole("button", { name: "Confirm selected (0)" })).toBeDisabled();
+  expect(fetchExact).not.toHaveBeenCalled();
+
+  baseRows = [edit];
+  refresh();
+  expect(screen.getByRole("button", { name: "Confirm selected (1)" })).toBeEnabled();
+  expect(fetchExact).not.toHaveBeenCalled();
+
+  baseRows = [edit, trash];
+  refresh();
+  expect(screen.getByRole("button", { name: "Confirm selected (1)" })).toBeEnabled();
+  expect(fetchExact).toHaveBeenLastCalledWith([edit.op_key]);
+
+  fetchExact.mockClear();
+  refresh(review({ ...data, me: { ...data.me, role: "guest" } }));
+  expect(screen.queryByRole("button", { name: /Confirm selected/ })).toBeNull();
+  expect(fetchExact).not.toHaveBeenCalled();
+
+  refresh(review());
+  fetchExact.mockClear();
+  fireEvent.click(screen.getByRole("checkbox", { name: "Edit task" }));
+  expect(screen.getByRole("button", { name: "Confirm selected (0)" })).toBeDisabled();
+  expect(fetchExact).not.toHaveBeenCalled();
+  baseRows = [];
+  refresh();
+  expect(screen.getByRole("button", { name: "Confirm selected (0)" })).toBeDisabled();
+});
+
+it("rejects a malformed preview when the original has duplicate operation keys", () => {
+  const [edit] = operations;
+  mockPreview([edit, { ...edit, args: { title: "A different change under the same key" } }]);
+  show(<DraftReview data={data} draft={draft} onBack={vi.fn()} />);
+
+  const confirm = screen.getByRole("button", { name: "Confirm selected (2)" });
+  expect(confirm).toBeDisabled();
+  fireEvent.click(confirm);
+  expect(hooks.mutate).not.toHaveBeenCalled();
+});
+
 it.each([
   "different operation",
   "duplicate operation",
   "omitted operation",
+  "extra operation key",
   "different operation row",
   "duplicate operation row",
   "omitted operation row",
@@ -741,6 +919,7 @@ it.each([
     "different operation": ["other"],
     "duplicate operation": [edit.op_key],
     "omitted operation": [],
+    "extra operation key": [added.op_key, "other"],
   };
   const extraRows = {
     "different operation row": [{ ...added, op_key: "other" }],

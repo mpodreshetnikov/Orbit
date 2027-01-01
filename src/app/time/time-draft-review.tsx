@@ -76,14 +76,15 @@ export function DraftReview({ data, draft, onBack }: ReviewProps) {
   );
   const preview = partial ? exact.data : before.data;
   const byKey = new Map(preview?.operations.map((operation) => [operation.op_key, operation]));
+  const previewError =
+    before.isError || tasks.isError || catalog.isError || (partial && exact.isError);
   const ready =
     available &&
     !mutation.isPending &&
     preview &&
     !tasks.isPending &&
     !catalog.isPending &&
-    !tasks.isError &&
-    !catalog.isError &&
+    !previewError &&
     !before.isFetching &&
     !(partial && exact.isFetching) &&
     keys.length > 0 &&
@@ -217,7 +218,7 @@ export function DraftReview({ data, draft, onBack }: ReviewProps) {
       {(before.isPending || tasks.isPending || catalog.isPending) && (
         <p role="status">{common("loading")}</p>
       )}
-      {(before.isError || tasks.isError || catalog.isError || (partial && exact.isError)) && (
+      {previewError && (
         <div className="flex flex-wrap justify-between gap-2">
           <p role="alert" className="text-sm text-destructive">
             {t("previewError")}
