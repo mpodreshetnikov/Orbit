@@ -339,7 +339,7 @@ export function TaskListToday() {
   if (!timing?.tracking?.show) return null;
   const { query, slices, now } = timing.work;
   return (
-    <span className="flex items-center gap-1 text-xs text-muted-foreground">
+    <span className="col-start-3 row-start-1 flex items-center gap-1 text-xs text-muted-foreground">
       {t("today")}
       {query.isError ? (
         <span className="text-destructive">{t("recordUnavailable")}</span>

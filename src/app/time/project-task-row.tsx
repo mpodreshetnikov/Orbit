@@ -51,16 +51,8 @@ const ProjectRowContext = createContext<{
   beforeLeaving: LeaveInlineTask;
 } | null>(null);
 
-function groupByTask<T>(items: readonly T[], taskId: (item: T) => string | null) {
-  const groups = new Map<string, T[]>();
-  for (const item of items) {
-    const id = taskId(item);
-    if (!id) continue;
-    const group = groups.get(id);
-    if (group) group.push(item);
-    else groups.set(id, [item]);
-  }
-  return groups;
+function isRowClosed(task: TimeTask, state?: TimeTaskState) {
+  return Boolean(task.completed_at || task.canceled_at || isClosedTask(state));
 }
 
 export function ProjectTaskRowsProvider({
@@ -114,12 +106,17 @@ export function ProjectTaskRowsProvider({
   );
   const states = query.data?.states;
   const stateById = new Map(states?.map((state) => [state.id, state]));
-  const policyByTeam = new Map(
-    query.data?.teams.map((team) => [team.id, team.subtask_close_policy]),
-  );
-  const blockers = groupByTask(features.data?.relations ?? [], (relation) =>
-    relation.type === "blocks" ? relation.related_task_id : null,
-  );
+  const settingsByTeam = new Map(query.data?.teams.map((team) => [team.id, team]));
+  const blockers = new Map<string, string[]>();
+  features.data?.relations.forEach((relation) => {
+    if (relation.type !== "blocks") return;
+    const blocker = taskById.get(relation.task_id);
+    if (!blocker || blocker.archived_at || isClosedTask(stateById.get(blocker.state_id))) return;
+    const label = `${identifier(blocker)} · ${blocker.title}`;
+    const existing = blockers.get(relation.related_task_id);
+    if (existing) existing.push(label);
+    else blockers.set(relation.related_task_id, [label]);
+  });
   const canWrite =
     data.me.kind === "human" &&
     data.me.status === "active" &&
@@ -143,9 +140,7 @@ export function ProjectTaskRowsProvider({
     canCreate: (task: TimeTask, kind: "sibling" | "subtask", depth: number) =>
       writableTask(task) &&
       Boolean(canCreateInPlacement?.(task)) &&
-      (kind === "sibling" ||
-        depth <
-          (query.data?.teams.find((team) => team.id === task.team_id)?.subtask_max_depth ?? 1)),
+      (kind === "sibling" || depth < (settingsByTeam.get(task.team_id)?.subtask_max_depth ?? 1)),
     save: mutation.mutateAsync,
     reset: mutation.reset,
     onCreated: (task: TimeTask, continuing: boolean) => onCreated?.(task, continuing),
@@ -153,6 +148,8 @@ export function ProjectTaskRowsProvider({
     offline,
     error: mutation.error ? errorText : null,
   };
+  const editor = inline.editor(inlineActions);
+  const editorInRow = editingRowId !== undefined && visible(editingRowId);
 
   function identifier(task: TimeTask) {
     return taskIdentifier(task, teamKeys.get(task.team_id), identifiers.get(task.id));
@@ -192,17 +189,11 @@ export function ProjectTaskRowsProvider({
       task,
       state,
       current: stateById.get(task.state_id),
-      policy: policyByTeam.get(task.team_id) ?? "ask",
+      policy: settingsByTeam.get(task.team_id)?.subtask_close_policy ?? "ask",
       openSubtasks: taskDescendants(task.id, childrenById).filter(
         (child) => !child.archived_at && !isClosedTask(stateById.get(child.state_id)),
       ),
-      blockersFor: (item) =>
-        (blockers.get(item.id) ?? []).flatMap((relation) => {
-          const blocker = taskById.get(relation.task_id);
-          return blocker && !blocker.archived_at && !isClosedTask(stateById.get(blocker.state_id))
-            ? [`${identifier(blocker)} · ${blocker.title}`]
-            : [];
-        }),
+      blockersFor: (item) => blockers.get(item.id) ?? [],
     });
     if (intent.family || intent.blockers.length) setTransition(intent);
     else void apply(intent);
@@ -211,8 +202,8 @@ export function ProjectTaskRowsProvider({
   function projectRow(task: TimeTask): ProjectRow {
     const state = stateById.get(task.state_id);
     const writable = writableTask(task);
-    const editor = editingRowId === task.id ? inline.editor(inlineActions) : null;
-    const closed = Boolean(task.completed_at || task.canceled_at || isClosedTask(state));
+    const rowEditor = editingRowId === task.id ? editor : null;
+    const closed = isRowClosed(task, state);
     const next =
       writable && !state?.is_duplicate_state && features.data && !features.isError
         ? states?.find(
@@ -229,8 +220,8 @@ export function ProjectTaskRowsProvider({
       busy: busy || offline,
       toggleStatus: next ? () => beforeLeaving(() => requestStatus(task, next)) : undefined,
       edit: writable ? () => inline.start(task, inlineActions) : undefined,
-      renameEditor: inline.draft?.kind === "rename" ? editor : undefined,
-      followUpEditor: inline.draft?.kind !== "rename" ? editor : undefined,
+      renameEditor: inline.draft?.kind === "rename" ? rowEditor : undefined,
+      followUpEditor: inline.draft?.kind !== "rename" ? rowEditor : undefined,
     };
   }
 
@@ -264,7 +255,7 @@ export function ProjectTaskRowsProvider({
           </p>
         )}
         {children}
-        {inline.draft && !visible(editingRowId ?? "") && inline.editor(inlineActions)}
+        {editorInRow ? null : editor}
         {inline.prompt(inlineActions)}
         {transition && (
           <TaskTransitionDialog
@@ -296,7 +287,7 @@ export function ProjectTaskRow({
   const trackingText = useTranslations("time.tracking");
   const tracking = useTrackingTimer();
   const focusState = useTaskFocus()(task.id);
-  const closed = Boolean(task.completed_at || task.canceled_at || isClosedTask(row?.state));
+  const closed = isRowClosed(task, row?.state);
   const canceled = Boolean(task.canceled_at || row?.state?.type === "canceled");
   const StatusIcon = canceled ? CircleX : closed ? CheckCircle2 : Circle;
   const statusLabel = row?.state

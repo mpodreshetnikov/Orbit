@@ -2,7 +2,7 @@
 
 import React, { useId, useState, type ReactNode } from "react";
 import { useTranslations } from "next-intl";
-import { Search, SlidersHorizontal, X } from "lucide-react";
+import { Search, SlidersHorizontal, Trash2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -90,8 +90,12 @@ export function TaskQuickViews({
       </span>
     );
   return (
-    <div role="group" aria-label={t("view")} className="flex min-w-0 flex-wrap items-center gap-1">
-      <div className="flex flex-wrap gap-0.5 rounded-lg bg-muted/50 p-0.5">
+    <div
+      role="group"
+      aria-label={t("view")}
+      className="contents sm:flex sm:min-w-0 sm:flex-wrap sm:items-center sm:gap-1"
+    >
+      <div className="flex w-full min-w-0 gap-0.5 overflow-x-auto rounded-lg bg-muted/50 p-0.5 sm:w-auto sm:flex-wrap">
         {quickViews.map((item) => (
           <Button
             key={item}
@@ -99,7 +103,7 @@ export function TaskQuickViews({
             size="sm"
             variant={view === item ? "secondary" : "ghost"}
             aria-pressed={view === item}
-            className="h-8 px-2 sm:px-2.5"
+            className="h-8 px-1.5 sm:px-2.5"
             onClick={() => setView(item)}
           >
             {t(`views.${item}`)}
@@ -110,10 +114,12 @@ export function TaskQuickViews({
             type="button"
             variant="ghost"
             size="sm"
-            className="h-8 px-2"
+            className="h-8 px-1.5 sm:px-2"
+            title={batch("deleted")}
             onClick={onOpenTrash}
           >
-            {batch("deleted")}
+            <Trash2 aria-hidden className="sm:hidden" />
+            <span className="max-sm:sr-only">{batch("deleted")}</span>
           </Button>
         )}
       </div>
@@ -215,16 +221,16 @@ export function TaskFilters({
   const [open, setOpen] = useState(false);
   const extra = useId();
   return (
-    <div className="space-y-3">
-      <div className="flex flex-wrap items-start justify-between gap-2">
+    <div className="space-y-2 sm:space-y-3">
+      <div className="grid grid-cols-[auto_minmax(0,1fr)_auto_auto] items-center gap-2 sm:flex sm:flex-wrap sm:justify-between">
         {heading}
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="contents sm:flex sm:flex-wrap sm:items-center sm:gap-2">
           {actions}
           <Button
             type="button"
             size="sm"
             variant={count ? "secondary" : "outline"}
-            className="h-9"
+            className="col-span-2 col-start-3 row-start-2 h-9 justify-self-end"
             aria-controls={extra}
             aria-expanded={open}
             onClick={() => setOpen(!open)}
@@ -259,7 +265,7 @@ export function TaskFilters({
           </Button>
         )}
       </div>
-      <div className="flex flex-wrap items-center justify-between gap-2">{primary}</div>
+      <div className="flex flex-wrap items-center gap-2 sm:justify-between">{primary}</div>
       <div id={extra} hidden={!open} className="space-y-3 rounded-lg border p-3">
         <div className="flex items-center justify-between gap-2 text-sm font-medium">
           {t("filters")}

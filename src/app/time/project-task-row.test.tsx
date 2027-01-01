@@ -93,6 +93,8 @@ function show({
   provider = true,
   canCreateInPlacement,
   leaveGuard,
+  visibleTaskIds,
+  onCreated,
 }: {
   locale?: "en" | "ru";
   workspace?: TimeWorkspace;
@@ -100,9 +102,11 @@ function show({
   provider?: boolean;
   canCreateInPlacement?: (task: TimeTask) => boolean;
   leaveGuard?: React.RefObject<LeaveInlineTask | null>;
+  visibleTaskIds?: Set<string>;
+  onCreated?: (task: TimeTask, continuing: boolean) => void;
 } = {}) {
   const onOpen = vi.fn();
-  const tree = () => (
+  const tree = (guard = leaveGuard) => (
     <NextIntlClientProvider
       locale={locale}
       messages={locale === "ru" ? russian : messages}
@@ -112,7 +116,9 @@ function show({
         <ProjectTaskRowsProvider
           data={workspace}
           canCreateInPlacement={canCreateInPlacement}
-          leaveGuard={leaveGuard}
+          leaveGuard={guard}
+          visibleTaskIds={visibleTaskIds}
+          onCreated={onCreated}
         >
           {rows()}
         </ProjectTaskRowsProvider>
@@ -123,15 +129,21 @@ function show({
   );
 
   function rows() {
-    return tasks.map((task) => (
-      <div key={task.id} role="group" aria-label={task.id}>
-        <ProjectTaskRow data={workspace} task={task} onOpen={onOpen} />
+    return (
+      <div data-project-task-list>
+        {tasks
+          .filter((task) => !visibleTaskIds || visibleTaskIds.has(task.id))
+          .map((task) => (
+            <div key={task.id} role="group" aria-label={task.id}>
+              <ProjectTaskRow data={workspace} task={task} onOpen={onOpen} />
+            </div>
+          ))}
       </div>
-    ));
+    );
   }
 
   const { rerender, unmount } = render(tree());
-  return { onOpen, unmount, refresh: () => rerender(tree()) };
+  return { onOpen, unmount, refresh: (guard = leaveGuard) => rerender(tree(guard)) };
 }
 
 function row(task = parent) {
@@ -351,9 +363,11 @@ describe("project task rows", () => {
       tasks.push(created);
       return created.id;
     });
+    const onCreated = vi.fn();
     const { refresh } = show({
       tasks,
       canCreateInPlacement: ({ project_id }) => project_id === "project",
+      onCreated,
     });
     fireEvent.keyDown(row().getByRole("button", { name: `HOME-1 ${task.title}` }), { key: "F2" });
     const rename = row().getByRole("textbox", { name: labels.title });
@@ -380,6 +394,10 @@ describe("project task rows", () => {
     });
     expect(row().queryByRole("textbox", { name: labels.newTask })).not.toBeInTheDocument();
     expect(row(created).getByRole("textbox", { name: labels.newTask })).toHaveValue("");
+    expect(onCreated).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ id: created.id, title: created.title }),
+      true,
+    );
   });
 
   it("continues under the same parent on Enter and nests under the newly created ID on Shift+Enter", async () => {
@@ -485,22 +503,107 @@ describe("project task rows", () => {
     expect(hooks.update).not.toHaveBeenCalled();
   });
 
+  it("preserves a draft outside the filtered rows and validates it against the current task", () => {
+    const visibleTaskIds = new Set([parent.id, child.id]);
+    const { refresh } = show({ visibleTaskIds });
+    fireEvent.keyDown(row().getByRole("button", { name: `HOME-1 ${parent.title}` }), { key: "F2" });
+    fireEvent.change(row().getByRole("textbox", { name: labels.title }), {
+      target: { value: "A draft outside the filter" },
+    });
+    visibleTaskIds.delete(parent.id);
+    refresh();
+    expect(screen.queryByRole("group", { name: parent.id })).not.toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: labels.title })).toHaveValue(
+      "A draft outside the filter",
+    );
+    expect(screen.getByRole("button", { name: messages.common.save })).toBeEnabled();
+
+    hooks.tasks.mockReturnValue({
+      data: { ...fixture, tasks: [{ ...parent, archived_at: today }, child] },
+    });
+    refresh();
+    expect(screen.getByRole("textbox", { name: labels.title })).toHaveValue(
+      "A draft outside the filter",
+    );
+    expect(screen.getByRole("button", { name: messages.common.save })).toBeDisabled();
+    expect(hooks.update).not.toHaveBeenCalled();
+  });
+
+  it.each([undefined, () => true])(
+    "stops creation at the default subtask depth even when edit is available (%s)",
+    async (canCreateInPlacement) => {
+      show({ canCreateInPlacement });
+      const title = () => row(child).getByRole("button", { name: `HOME-2 ${child.title}` });
+      fireEvent.keyDown(title(), { key: "F2" });
+      await act(async () =>
+        fireEvent.keyDown(row(child).getByRole("textbox", { name: labels.title }), {
+          key: "Enter",
+          shiftKey: true,
+        }),
+      );
+      expect(title()).toBeVisible();
+      expect(row(child).queryByRole("textbox")).not.toBeInTheDocument();
+      expect(hooks.update).not.toHaveBeenCalled();
+    },
+  );
+
+  it("uses arrow navigation without intercepting F2 on a busy or read-only row", () => {
+    const { refresh } = show();
+    const parentTitle = row().getByRole("button", { name: `HOME-1 ${parent.title}` });
+    const childTitle = row(child).getByRole("button", { name: `HOME-2 ${child.title}` });
+    act(() => parentTitle.focus());
+    fireEvent.keyDown(parentTitle, { key: "ArrowDown" });
+    expect(childTitle).toHaveFocus();
+    hooks.taskMutation.mockReturnValue({ ...hooks.taskMutation(), isPending: true });
+    refresh();
+    expect(fireEvent.keyDown(childTitle, { key: "F2" })).toBe(true);
+    hooks.taskMutation.mockReturnValue({ ...hooks.taskMutation(), isPending: false });
+    hooks.tasks.mockReturnValue({ data: fixture, isError: true });
+    refresh();
+    expect(fireEvent.keyDown(childTitle, { key: "F2" })).toBe(true);
+    expect(row(child).queryByRole("textbox")).not.toBeInTheDocument();
+  });
+
+  it("only presents a draft write error in the editor and keeps other action errors on the list", () => {
+    const { refresh } = show();
+    fireEvent.keyDown(row().getByRole("button", { name: `HOME-1 ${parent.title}` }), { key: "F2" });
+    hooks.taskMutation.mockReturnValue({
+      ...hooks.taskMutation(),
+      error: new TimeTaskError("PT409"),
+    });
+    refresh();
+    expect(row().getByRole("alert")).toHaveTextContent(labels.stale);
+    expect(screen.getAllByRole("alert")).toHaveLength(1);
+
+    hooks.taskMutation.mockReturnValue({ ...hooks.taskMutation(), error: null });
+    hooks.featureMutation.mockReturnValue({
+      ...hooks.featureMutation(),
+      error: new TimeTaskError("42501"),
+    });
+    refresh();
+    expect(row().queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveTextContent(labels.saveError);
+  });
+
   it("guards project navigation while a changed title is open and releases the guard on unmount", () => {
     const leaveGuard = React.createRef<LeaveInlineTask>();
     const navigate = vi.fn();
-    const { unmount } = show({ leaveGuard });
+    const { refresh, unmount } = show({ leaveGuard });
     fireEvent.keyDown(row().getByRole("button", { name: `HOME-1 ${parent.title}` }), { key: "F2" });
     fireEvent.change(row().getByRole("textbox", { name: labels.title }), {
       target: { value: "Unsaved title" },
     });
-    act(() => leaveGuard.current?.(navigate));
+    const replacement = React.createRef<LeaveInlineTask>();
+    refresh(replacement);
+    expect(leaveGuard.current).toBeNull();
+    act(() => replacement.current?.(navigate));
     const prompt = within(screen.getByRole("dialog", { name: labels.inlineUnsaved }));
     expect(navigate).not.toHaveBeenCalled();
     fireEvent.click(prompt.getByRole("button", { name: labels.discardInline }));
     expect(navigate).toHaveBeenCalledOnce();
     expect(row().getByRole("button", { name: `HOME-1 ${parent.title}` })).toBeVisible();
     unmount();
-    expect(leaveGuard.current).toBeNull();
+    expect(replacement.current).toBeNull();
   });
 
   it.each([
@@ -792,6 +895,20 @@ describe("project task rows", () => {
       expect(screen.getByRole("alert")).toHaveTextContent(message);
     },
   );
+
+  it.each([
+    ["running", labels.inFocus],
+    ["paused", trackingText.paused],
+  ] as const)("shows the %s focus marker only on the active row", (status, marker) => {
+    timer({ status, sessions: [session(parent.id)] });
+    show();
+    const active = row().getByRole("button", { name: `HOME-1 ${parent.title}` });
+    const other = row(child).getByRole("button", { name: `HOME-2 ${child.title}` });
+    expect(within(active).getByText(marker)).toBeVisible();
+    expect(active.parentElement).toHaveClass("bg-primary/5");
+    expect(within(other).queryByText(marker)).not.toBeInTheDocument();
+    expect(other.parentElement).not.toHaveClass("bg-primary/5");
+  });
 
   it("starts an unambiguous linked slot without opening the task", () => {
     const run = vi.fn();

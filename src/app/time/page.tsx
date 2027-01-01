@@ -97,7 +97,7 @@ function WorkspaceTabs({ data }: Context) {
   const [tab, setTab] = useState<TimeSection>(
     route && !opensInbox(route) ? route.section : defaultTab,
   );
-  const [projectsVisited, setProjectsVisited] = useState(tab === "projects");
+  const [projectsVisited, setProjectsVisited] = useState(false);
   const [inboxOpen, setInboxOpen] = useState(() => opensInbox(route));
   useEffect(() => {
     function restoreRoute() {
