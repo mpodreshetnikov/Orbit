@@ -229,12 +229,12 @@ export function TimeCatalog({
   );
 
   useEffect(() => {
-    if (!active || !projectPath || openedPath.current === projectPath || !catalog.data) return;
-    openedPath.current = projectPath;
+    if (!active || !projectPath || openedPath.current === projectPath || !catalogData) return;
     const { projectId: id, directionId } = projectPath;
-    if (!catalog.data.projects.some((project) => project.id === id && !project.deleted_at)) return;
+    if (!catalogData.projects.some((project) => project.id === id && !project.deleted_at)) return;
+    openedPath.current = projectPath;
     const path = new Map(
-      directions
+      catalogData.directions
         .filter((direction) => direction.projectId === id && !direction.deletedAt)
         .map((direction) => [direction.id, direction]),
     );
@@ -256,7 +256,7 @@ export function TimeCatalog({
       scrollTop: 0,
       reveal: directionId,
     };
-  }, [active, catalog.data, directions, me.id, projectPath, workspace.id]);
+  }, [active, catalogData, me.id, projectPath, workspace.id]);
 
   function rememberPosition(id: string) {
     const nodes = [...surface.current!.querySelectorAll<HTMLElement>("[data-catalog-focus]")];
