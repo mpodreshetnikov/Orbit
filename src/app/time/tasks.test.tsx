@@ -215,8 +215,11 @@ function filterTrigger(label: string) {
 }
 
 function openFilter(label: string) {
-  fireEvent.keyDown(filterTrigger(label), { key: "Enter" });
-  return screen.getByRole("listbox");
+  const trigger = filterTrigger(label);
+  fireEvent.keyDown(trigger, { key: "Enter" });
+  const listbox = document.getElementById(trigger.getAttribute("aria-controls")!);
+  expect(listbox).toHaveAttribute("role", "listbox");
+  return listbox!;
 }
 
 function selectFilter(label: string, option: string) {
@@ -3841,7 +3844,7 @@ describe("Task panel boundaries", () => {
     }
   });
 
-  it("counts active filters and scopes options to the selected project and team", () => {
+  function showTaskFilters() {
     const agent = { ...member, id: "agent", display_name: "Scheduler", kind: "agent" };
     const visitor = { ...member, id: "visitor", display_name: "Ada" };
     const label = {
@@ -3894,6 +3897,10 @@ describe("Task panel boundaries", () => {
     });
     refresh();
     fireEvent.click(screen.getByRole("button", { name: "More filters" }));
+  }
+
+  it("lists workspace statuses and human assignees in the task filters", () => {
+    showTaskFilters();
     expect(filterOptions("Filter by status")).toEqual([
       "Any",
       "Todo · HOME",
@@ -3902,38 +3909,75 @@ describe("Task panel boundaries", () => {
       "Imported",
     ]);
     expect(filterOptions("Filter by assignee")).toEqual(["Any", "Unassigned", "Ana", "Ada"]);
+  });
+
+  it("limits status and label options to the selected task team", () => {
+    showTaskFilters();
+    selectFilter("Filter by team", "Home");
+    expect(filterOptions("Filter by status")).toEqual(["Any", "Todo", "Done"]);
+    expect(filterOptions("Filter by label")).toEqual(["Any", "Water · Home"]);
+  });
+
+  it("limits direction options to the selected task project", () => {
+    showTaskFilters();
+    selectFilter("Filter by team", "Home");
+    selectFilter("Filter by project", "Orchard");
+    expect(filterOptions("Filter by direction")).toEqual(["Any", "Garden"]);
+    selectFilter("Filter by direction", "Garden");
+    expect(filterTrigger("Filter by direction")).toHaveTextContent("Garden");
+  });
+
+  it("counts changes to the task view, grouping, and sort", () => {
+    show();
+    fireEvent.click(screen.getByRole("button", { name: "More filters" }));
     selectFilter("View", "All tasks");
     expect(screen.getByRole("button", { name: "More filters · 1" })).toBeVisible();
     selectFilter("Group by", "None");
     expect(screen.getByRole("button", { name: "More filters · 2" })).toBeVisible();
     selectFilter("Sort by", "Due date");
     expect(screen.getByRole("button", { name: "More filters · 3" })).toBeVisible();
-    selectFilter("Filter by team", "Home");
-    expect(filterOptions("Filter by status")).toEqual(["Any", "Todo", "Done"]);
-    expect(filterOptions("Filter by label")).toEqual(["Any", "Water · Home"]);
-    selectFilter("Filter by project", "Orchard");
-    expect(filterOptions("Filter by direction")).toEqual(["Any", "Garden"]);
-    selectFilter("Filter by direction", "Garden");
-    selectFilter("Filter by status", "Todo");
-    selectFilter("Filter by assignee", "Ada");
-    selectFilter("Filter by priority", "High");
-    selectFilter("Filter by label", "Water · Home");
-    expect(screen.getByRole("button", { name: "More filters · 10" })).toBeVisible();
-    expect(screen.getByText(task.title, { exact: true })).toBeVisible();
-    selectFilter("Filter by priority", "Low");
-    expect(screen.getByRole("status")).toHaveTextContent(messages.time.task.empty);
-    selectFilter("Filter by priority", "Any");
-    selectFilter("Filter by assignee", "Unassigned");
-    expect(screen.getByRole("status")).toHaveTextContent(messages.time.task.empty);
+  });
 
-    selectFilter("Filter by label", "Water · Home");
-    selectFilter("Filter by team", "All teams");
-    expect(filterTrigger("Filter by label")).toHaveTextContent("Water · Home");
-    expect(filterTrigger("Filter by status")).toHaveTextContent("Any");
-    selectFilter("Filter by team", "Home");
-    expect(filterTrigger("Filter by label")).toHaveTextContent("Water · Home");
-    selectFilter("Filter by team", "Office");
-    expect(filterTrigger("Filter by label")).toHaveTextContent("Any");
+  describe("with project and team filters selected", () => {
+    beforeEach(() => {
+      showTaskFilters();
+      selectFilter("Filter by team", "Home");
+      selectFilter("Filter by project", "Orchard");
+      selectFilter("Filter by direction", "Garden");
+      selectFilter("Filter by status", "Todo");
+      selectFilter("Filter by label", "Water · Home");
+    });
+
+    it("counts all ten active task filters and displays a matching task", () => {
+      selectFilter("View", "All tasks");
+      selectFilter("Group by", "None");
+      selectFilter("Sort by", "Due date");
+      selectFilter("Filter by assignee", "Ada");
+      selectFilter("Filter by priority", "High");
+      expect(screen.getByRole("button", { name: "More filters · 10" })).toBeVisible();
+      expect(screen.getByText(task.title, { exact: true })).toBeVisible();
+    });
+
+    it("filters task matches by selected priority and assignee", () => {
+      selectFilter("Filter by assignee", "Ada");
+      selectFilter("Filter by priority", "High");
+      expect(screen.getByText(task.title, { exact: true })).toBeVisible();
+      selectFilter("Filter by priority", "Low");
+      expect(screen.getByRole("status")).toHaveTextContent(messages.time.task.empty);
+      selectFilter("Filter by priority", "Any");
+      selectFilter("Filter by assignee", "Unassigned");
+      expect(screen.getByRole("status")).toHaveTextContent(messages.time.task.empty);
+    });
+
+    it("retains a label across compatible task team filters and clears an incompatible label", () => {
+      selectFilter("Filter by team", "All teams");
+      expect(filterTrigger("Filter by label")).toHaveTextContent("Water · Home");
+      expect(filterTrigger("Filter by status")).toHaveTextContent("Any");
+      selectFilter("Filter by team", "Home");
+      expect(filterTrigger("Filter by label")).toHaveTextContent("Water · Home");
+      selectFilter("Filter by team", "Office");
+      expect(filterTrigger("Filter by label")).toHaveTextContent("Any");
+    });
   });
 
   it("confines save errors to the matching panel and restores list feedback on close", () => {
