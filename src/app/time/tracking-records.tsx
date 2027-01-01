@@ -139,7 +139,7 @@ export function TrackingRecordList({
 }) {
   const t = useTranslations("time.tracking");
   const format = useFormatter();
-  const parallel = new Map<string, Set<string>>();
+  const parallel = new Map<TrackingEntry["parallel_group_id"], Set<string>>();
   for (const entry of entries) {
     if (!entry.parallel_group_id) continue;
     const set = parallel.get(entry.parallel_group_id) ?? new Set<string>();
@@ -157,7 +157,7 @@ export function TrackingRecordList({
         const finish = new Date(slice?.to ?? entry.end_at ?? now);
         const endsHere = !running || Boolean(slice && slice.to < now);
         const duration = Math.max(0, Math.floor((finish.getTime() - start.getTime()) / 1000));
-        const grouped = (parallel.get(entry.parallel_group_id ?? "")?.size ?? 0) > 1;
+        const grouped = (parallel.get(entry.parallel_group_id)?.size ?? 0) > 1;
         return (
           <li
             key={entry.id}

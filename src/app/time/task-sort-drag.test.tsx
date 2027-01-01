@@ -23,6 +23,7 @@ function show() {
   const drop = { id: "target", markerId: "target", zone: "after" as const };
   const resolveDrop = vi.fn().mockReturnValue(drop);
   const commitDrop = vi.fn();
+  const previewChanged = vi.fn();
   function Example({
     resolve,
     commit,
@@ -31,6 +32,9 @@ function show() {
     commit: typeof commitDrop;
   }) {
     const drag = useTaskSortDrag({ resolveDrop: resolve, commitDrop: commit });
+    React.useEffect(() => {
+      previewChanged(drag.preview);
+    }, [drag.preview]);
     return (
       <div data-testid="scroll-area" style={{ overflowY: "auto" }}>
         <div data-task-sort-row="source">
@@ -77,6 +81,7 @@ function show() {
     handle,
     hitTest,
     resolveDrop,
+    previewChanged,
     commitDrop,
     drop,
     targetRect,
@@ -223,7 +228,7 @@ describe("task pointer sorting", () => {
   });
 
   it("follows horizontal and vertical movement and only scrolls outside the panel's edge boundary", () => {
-    const { handle, scrollBy } = show();
+    const { handle, scrollBy, previewChanged } = show();
     const frame = vi.mocked(window.requestAnimationFrame);
     const mouse = { pointerId: 4, pointerType: "mouse", button: 0 };
     fireEvent.pointerDown(handle, { ...mouse, clientX: 20, clientY: 100 });
@@ -235,7 +240,11 @@ describe("task pointer sorting", () => {
       fireEvent.pointerMove(handle, { ...mouse, clientX, clientY });
       act(() => frame.mock.calls.at(-1)?.[0](0));
     };
+    previewChanged.mockClear();
+    move(20, 65);
+    expect(previewChanged).not.toHaveBeenCalled();
     move(44, 65);
+    expect(previewChanged).toHaveBeenCalledOnce();
     expect(screen.getByText("Source task")).toHaveStyle({ left: "56px", top: "81px" });
     expect(scrollBy).not.toHaveBeenCalled();
     move(44, 64);

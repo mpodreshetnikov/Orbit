@@ -144,6 +144,7 @@ describe("updateSession", () => {
   });
 
   it("returns next response for dev login route when unauthenticated", async () => {
+    enableDevAutoLogin();
     const { request } = createRequest("/auth/dev-login");
     createSupabase({
       user: null,

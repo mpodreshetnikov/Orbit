@@ -51,7 +51,7 @@ function edgeScroll(point: Point, parent?: HTMLElement) {
 
 function cancelGestureCallbacks(gesture: Gesture | undefined) {
   if (!gesture) return;
-  if (gesture.timer !== undefined) window.clearTimeout(gesture.timer);
+  window.clearTimeout(gesture.timer);
   if (gesture.frame !== undefined) window.cancelAnimationFrame(gesture.frame);
 }
 

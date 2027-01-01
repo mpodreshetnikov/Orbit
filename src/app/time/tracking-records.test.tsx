@@ -119,6 +119,13 @@ beforeEach(() => {
 afterEach(() => vi.useRealTimers());
 
 describe("Time record list", () => {
+  it("does not link separate sessions just because both lack a parallel group", () => {
+    const entries = [entry({ id: "a", session_id: "one" }), entry({ id: "b", session_id: "two" })];
+    view(<TrackingRecordList data={data} entries={entries} now={now} />);
+    expect(screen.getAllByRole("listitem")).toHaveLength(2);
+    expect(screen.queryByLabelText("Work in parallel")).not.toBeInTheDocument();
+  });
+
   it("uses clipped durations, names running and approximate records, and links parallel sessions", () => {
     const ongoing = entry({ end_at: null, parallel_group_id: "shared", source: "timer" });
     const companion = entry(

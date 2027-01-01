@@ -829,6 +829,10 @@ describe("Time report export boundaries", () => {
     hooks.audit.mockReturnValueOnce(audit.promise);
     const { print, runPrintFrame } = watchPrint();
     showExport("workspace");
+    act(() => {
+      vi.advanceTimersToNextFrame();
+    });
+    expect(print).not.toHaveBeenCalled();
     selectFormat("Print or save as PDF");
     await waitFor(() => expect(hooks.audit).toHaveBeenCalledOnce());
     const trigger = button("Preparing…");
