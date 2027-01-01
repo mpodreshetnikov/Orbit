@@ -528,6 +528,23 @@ describe("mutation shard CLI", () => {
     expect(fs.readFileSync(stepSummary, "utf8")).toContain("2301 more in shard.json.");
   });
 
+  it("keeps the following file visible when an oversized location is skipped", () => {
+    const long = `src/${Array.from({ length: 16 }, () => "a".repeat(240)).join("/")}/entry.ts`;
+    const short = "src/z.ts";
+    const options = runOptions({
+      files: [long, short],
+      report: {
+        schemaVersion: "1.0",
+        files: { [long]: { mutants: [survivor()] }, [short]: { mutants: [survivor("8", 24)] } },
+      },
+    });
+    expect(runCli(["--run", "0", "1"], options)).toBe(1);
+    expect(options.log.mock.calls.flat().filter((line) => line.startsWith("::error"))).toEqual([
+      "::error file=src/z.ts,line=24,col=8::src/z.ts%0A24:8 BooleanLiteral (#8)%0A1 more in shard.json.",
+    ]);
+    expect(artifact().survivors.map(({ path }: { path: string }) => path)).toEqual([long, short]);
+  });
+
   it("reports an omitted location if even a single path cannot fit in an annotation", () => {
     const file = `src/${Array.from({ length: 16 }, () => "a".repeat(240)).join("/")}/entry.ts`;
     const options = runOptions({

@@ -77,10 +77,14 @@ export function TimeToday({ data }: { data: TimeWorkspace }) {
   const [transition, setTransition] = useState<TaskTransition>();
   const [notice, setNotice] = useState<"saveError" | "stale">();
   const requests = useRef(new Map<string, string>());
-  useEffect(() => {
-    const interval = window.setInterval(() => setNow(new Date()), 30_000);
-    return () => window.clearInterval(interval);
-  }, []);
+  useEffect(
+    () => {
+      const interval = window.setInterval(() => setNow(new Date()), 30_000);
+      return () => window.clearInterval(interval);
+    },
+    // Stryker disable next-line ArrayDeclaration: a fixed primitive dependency also registers the clock once per mount.
+    [],
+  );
 
   const { myTeams, myTeamIds, teammates, memberId } = plannerMembers(data, pickedMember);
   const teamAdmins = new Set(
@@ -111,7 +115,8 @@ export function TimeToday({ data }: { data: TimeWorkspace }) {
   const completion = useTimeTaskFeatureMutation(workspaceId);
   const tasks = taskQuery.data?.tasks ?? [];
   const plans = planQuery.data ?? [];
-  const selectedGoal = goals.data?.find((goal) => goal.id === goalId);
+  const weeklyGoals = goals.data ?? [];
+  const selectedGoal = weeklyGoals.find((goal) => goal.id === goalId);
   const goalTasks = new Set(selectedGoal?.taskIds);
   const visiblePlans = selectedGoal
     ? plans.filter((plan) => plan.task_id && goalTasks.has(plan.task_id))
@@ -138,7 +143,7 @@ export function TimeToday({ data }: { data: TimeWorkspace }) {
     goalTasks: unscheduledGoals,
   } = buildTodaySections({
     tasks,
-    goals: (selectedGoal ? [selectedGoal] : (goals.data ?? [])).filter(
+    goals: (selectedGoal ? [selectedGoal] : weeklyGoals).filter(
       (goal) => goal.status === "in_progress",
     ),
     plans: openPlans.data ?? [],
@@ -161,21 +166,10 @@ export function TimeToday({ data }: { data: TimeWorkspace }) {
     memberTeams.has(teamId) &&
     (self || teamAdmins.has(teamId));
   const canAdd = [...writableTeamIds].some(canSchedule);
-  const busy = mutation.isPending || dates.isPending || completion.isPending;
-  const pending =
-    !zone ||
-    planQuery.isPending ||
-    openPlans.isPending ||
-    taskQuery.isPending ||
-    catalog.isPending ||
-    goals.isPending;
-  const failed =
-    (!self && memberZone.isError) ||
-    planQuery.isError ||
-    openPlans.isError ||
-    taskQuery.isError ||
-    catalog.isError ||
-    goals.isError;
+  const busy = [mutation, dates, completion].some((action) => action.isPending);
+  const sources = [planQuery, openPlans, taskQuery, catalog, goals];
+  const failed = (!self && memberZone.isError) || sources.some((query) => query.isError);
+  const pending = !zone || sources.some((query) => query.isPending);
 
   function setDay(value: string) {
     if (!value) return;
@@ -250,14 +244,7 @@ export function TimeToday({ data }: { data: TimeWorkspace }) {
   }
   function retry() {
     if (!self && memberZone.isError) void memberZone.refetch();
-    if (zone)
-      void Promise.all([
-        planQuery.refetch(),
-        openPlans.refetch(),
-        taskQuery.refetch(),
-        catalog.refetch(),
-        goals.refetch(),
-      ]);
+    if (zone) void Promise.all(sources.map((query) => query.refetch()));
   }
   const taskControls = {
     busy,
@@ -387,14 +374,14 @@ export function TimeToday({ data }: { data: TimeWorkspace }) {
             }}
           >
             <summary className="cursor-pointer rounded-sm text-sm font-medium focus-visible:outline-ring">
-              {t("weeklyGoals", { count: goals.data?.length ?? 0 })}{" "}
+              {t("weeklyGoals", { count: weeklyGoals.length })}{" "}
               <span className="font-normal text-muted-foreground">
                 · {dated(weekStart)} – {dated(weekEnd)}
               </span>
             </summary>
-            {goals.data?.length ? (
+            {weeklyGoals.length ? (
               <ul className="mt-2 grid gap-1 border-t pt-2">
-                {goals.data.map((goal) => (
+                {weeklyGoals.map((goal) => (
                   <li key={goal.id} className="flex min-w-0 items-center gap-2 text-sm">
                     <Target
                       className="size-4 shrink-0 text-teal-700 dark:text-teal-300"
@@ -483,7 +470,7 @@ export function TimeToday({ data }: { data: TimeWorkspace }) {
                 {t("scale")}
               </Button>
             </div>
-            {Boolean(goals.data?.length) && (
+            {Boolean(weeklyGoals.length) && (
               <select
                 aria-label={t("goalFilter")}
                 value={selectedGoal?.id ?? ""}
@@ -491,7 +478,7 @@ export function TimeToday({ data }: { data: TimeWorkspace }) {
                 onChange={(event) => setGoalId(event.target.value)}
               >
                 <option value="">{t("allGoals")}</option>
-                {goals.data?.map((goal) => (
+                {weeklyGoals.map((goal) => (
                   <option key={goal.id} value={goal.id}>
                     {goal.title}
                   </option>
@@ -502,18 +489,11 @@ export function TimeToday({ data }: { data: TimeWorkspace }) {
           <section aria-label={t("dayPlan")} className="grid min-w-0 gap-4">
             {(["all_day", "date_only"] as const).map((mode) => {
               const group = visibleSlots.filter((slot) => slot.plan.time_mode === mode);
+              const heading = t(mode === "all_day" ? "allDay" : "noTime", { count: group.length });
               return (
                 group.length > 0 && (
-                  <section
-                    key={mode}
-                    aria-label={t(mode === "all_day" ? "allDay" : "noTime", {
-                      count: group.length,
-                    })}
-                    className="grid gap-2"
-                  >
-                    <h3 className="text-sm font-semibold">
-                      {t(mode === "all_day" ? "allDay" : "noTime", { count: group.length })}
-                    </h3>
+                  <section key={mode} aria-label={heading} className="grid gap-2">
+                    <h3 className="text-sm font-semibold">{heading}</h3>
                     <PlanDayList slots={group} {...slotControls} />
                   </section>
                 )

@@ -113,13 +113,16 @@ export async function unregisterBrowserPush() {
 
 /** Keeps the current browser's subscription synced when the app mounts. */
 export function useEnsurePushSubscription(): void {
-  useEffect(() => {
-    if (!("Notification" in window) || Notification.permission !== "granted") return;
-    let cancelled = false;
-    void registerPushSubscription(() => cancelled);
-    return () => {
-      cancelled = true;
-    };
+  useEffect(
+    () => {
+      if (!("Notification" in window) || Notification.permission !== "granted") return;
+      let cancelled = false;
+      void registerPushSubscription(() => cancelled);
+      return () => {
+        cancelled = true;
+      };
+    },
     // Stryker disable next-line ArrayDeclaration: a constant dependency has the same mount and unmount lifetime.
-  }, []);
+    [],
+  );
 }

@@ -318,7 +318,7 @@ it("retains the selected goal within the week and resets it across week boundari
   expect(screen.getByLabelText("Selected day")).toHaveValue(day);
 });
 
-it("shows the current position and opens a timed creation form directly from the day scale", async () => {
+it("positions the current time, overnight and canceled slots on the day scale", async () => {
   backend({
     plans: [
       plan("late", "Overnight watch", {
@@ -356,6 +356,13 @@ it("shows the current position and opens a timed creation form directly from the
   scale.scrollTo = scrollTo;
   await user.click(button("Now"));
   expect(scrollTo).toHaveBeenLastCalledWith({ top: 782 });
+});
+
+it("opens a timed creation form from the day scale and keeps the view when navigating", async () => {
+  backend();
+  const { user } = show();
+  fireEvent.click(await screen.findByRole("button", { name: "Day scale" }));
+  const schedule = await screen.findByLabelText("Schedule at 14:00");
   await user.click(schedule);
   const editor = within(await screen.findByRole("dialog", { name: "Add slot" }));
   expect(await editor.findByLabelText("Start time")).toHaveValue("14:00");
@@ -648,6 +655,7 @@ it("filters recorded items on the day scale while the daily time goal still refl
     respond: ({ endpoint }) =>
       endpoint === "time_work_intervals"
         ? Response.json([
+            interval("other-record", "Unrelated task", "other", "07:30", "08:00"),
             interval("draft-record", "Draft editing", "draft", "08:00", "09:00"),
             interval("email-record", "Email cleanup", null, "09:30", "10:00"),
           ])
@@ -657,7 +665,7 @@ it("filters recorded items on the day scale while the daily time goal still refl
   expect(button("Add time")).toBeVisible();
   expect(await screen.findByRole("meter", { name: "Daily time goal" })).toHaveAttribute(
     "aria-valuenow",
-    "5400",
+    "7200",
   );
   expect(screen.getByText("Draft editing", { exact: true })).toBeVisible();
   expect(screen.getByText("Email cleanup", { exact: true })).toBeVisible();
@@ -668,9 +676,10 @@ it("filters recorded items on the day scale while the daily time goal still refl
   await user.selectOptions(screen.getByRole("combobox", { name: "Filter by goal" }), "budget");
   expect(scale.getByRole("button", { name: "Draft editing" })).toBeEnabled();
   expect(scale.queryByRole("button", { name: "Email cleanup" })).not.toBeInTheDocument();
+  expect(scale.queryByRole("button", { name: "Unrelated task" })).not.toBeInTheDocument();
   expect(screen.getByRole("meter", { name: "Daily time goal" })).toHaveAttribute(
     "aria-valuenow",
-    "5400",
+    "7200",
   );
 });
 
@@ -1083,4 +1092,119 @@ it("uses the team's default completed state and allows dismissing a family decis
   await user.keyboard("{Escape}");
   await waitFor(() => expect(dialog).not.toBeInTheDocument());
   expect(requests("time_complete_task")).toHaveLength(1);
+});
+
+it("holds an incomplete plan until open slots load and keeps completed goals out of the backlog", async () => {
+  const open = Promise.withResolvers<Response>();
+  let openFilters: URLSearchParams | undefined;
+  const calls = backend({
+    tasks: [task("closed-goal-task", "File receipts")],
+    respond: ({ endpoint }, query) => {
+      if (endpoint === "time_plans") {
+        openFilters = query;
+        return open.promise;
+      }
+      if (endpoint === "time_read_goal_periods")
+        return Response.json([
+          {
+            goal_id: "office",
+            status: "achieved",
+            task_ids: ["closed-goal-task"],
+            completed_task_ids: [],
+            work_seconds: 0,
+          },
+        ]);
+    },
+  });
+  show();
+  await waitFor(() => expect(calls("time_plans")).toHaveLength(1));
+  expect(openFilters?.get("completed_at")).toBe("is.null");
+  expect(openFilters?.get("canceled_at")).toBe("is.null");
+  expect(screen.getByRole("status")).toHaveTextContent(messages.common.loading);
+  expect(screen.queryByRole("meter")).not.toBeInTheDocument();
+  await act(async () => open.resolve(Response.json([])));
+  expect(await screen.findByRole("button", { name: "Office ready" })).toBeVisible();
+  expect(screen.queryByText("File receipts")).not.toBeInTheDocument();
+  expect(screen.queryByText(messages.common.loading)).toBeNull();
+  expect(screen.queryByText("Scheduled times")).not.toBeInTheDocument();
+});
+
+it("restricts adding time to the current plan and only schedules in an owner's shared teams", async () => {
+  backend({
+    respond: ({ endpoint }) => (endpoint === "time_work_intervals" ? Response.json([]) : undefined),
+  });
+  const office = { ...team, id: "office", name: "Office" };
+  const { user } = show({
+    ...data,
+    settings: { ...data.settings, show_time_tracking: true },
+    teams: [...data.teams, office],
+    links: [
+      { ...data.links[0], team_role: "member" },
+      data.links[1],
+      { team_id: office.id, member_id: me.id, team_role: "team_admin" },
+    ],
+  });
+  expect(await screen.findByRole("button", { name: "Add time" })).toBeEnabled();
+  expect(button("Add to plan")).toBeEnabled();
+  await user.selectOptions(screen.getByRole("combobox", { name: "Planner owner" }), peer.id);
+  await screen.findByText("No slots planned for this day.");
+  expect(screen.queryByRole("button", { name: "Add time" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Add to plan" })).not.toBeInTheDocument();
+});
+
+it("does not grant a non-human member day editing controls", async () => {
+  backend();
+  show({ ...data, me: { ...me, kind: "agent" } });
+  await screen.findByRole("meter");
+  expect(screen.queryByRole("button", { name: "Add to plan" })).not.toBeInTheDocument();
+  expect(screen.getByLabelText("Selected day")).toHaveValue(day);
+});
+
+it("centers an empty scale at the workday and separates overlapping plan columns", () => {
+  function slot(id: string, hour: string) {
+    return {
+      title: id,
+      editable: true,
+      plan: plan(id, id, {
+        time_mode: "timed",
+        starts_at: day + "T" + hour + ":00Z",
+        duration_minutes: 60,
+      }),
+    };
+  }
+  function scale(slots: ReturnType<typeof slot>[]) {
+    return (
+      <NextIntlClientProvider locale="en" timeZone="UTC" messages={messages}>
+        <TodayScale
+          slots={slots}
+          date={day}
+          now={new Date(day + "T12:15:00Z")}
+          zone="UTC"
+          isToday={false}
+          pending={false}
+          canAdd={false}
+          onOpen={vi.fn()}
+          onAction={vi.fn()}
+          onCompleteTask={vi.fn()}
+          actual={{ data, now: Date.parse(day + "T12:15:00Z"), slices: [] }}
+        />
+      </NextIntlClientProvider>
+    );
+  }
+  const client = new QueryClient();
+  const view = render(scale([]), {
+    wrapper: ({ children }) => (
+      <QueryClientProvider client={client}>{children}</QueryClientProvider>
+    ),
+  });
+  const region = screen.getByRole("region", { name: "Day scale" });
+  expect(region.scrollTop).toBe(578);
+  view.rerender(scale([slot("Planning", "10:00"), slot("Review", "10:30")]));
+  expect(region.scrollTop).toBe(646);
+  const left = button("Planning").parentElement!;
+  const right = button("Review").parentElement!;
+  expect(left.style.insetInlineStart).toBe("calc(0% + 0.125rem)");
+  expect(right.style.insetInlineStart).toBe("calc(50% + 0.125rem)");
+  expect(right.style.width).toBe("calc(50% - 0.25rem)");
+  expect(left.style.width).toBe(right.style.width);
 });

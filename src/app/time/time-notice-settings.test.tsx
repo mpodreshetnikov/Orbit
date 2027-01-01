@@ -50,7 +50,8 @@ function show(prefs = initial) {
   const { rerender, unmount } = render(view());
   return { user: userEvent.setup(), refresh: () => rerender(view()), unmount };
 }
-const checkbox = (name: string) => screen.getByRole("checkbox", { name });
+const checkbox = (name: string) =>
+  screen.getByLabelText(name, { selector: "input[type=checkbox]" });
 const button = (name: string) => screen.getByRole("button", { name });
 
 beforeEach(() => {
@@ -240,6 +241,9 @@ it("releases the service-worker listener and never turns a save into a delivery 
     const { unmount } = show();
     const listener = add.mock.calls.find(([type]) => type === "message")?.[1];
     expect(listener).toEqual(expect.any(Function));
+    // DispatchEvent reports listener errors outside its caller. Exercise malformed messages directly too.
+    if (typeof listener !== "function") throw new Error("Missing message listener");
+    expect(() => listener.call(browser, new MessageEvent("message", { data: null }))).not.toThrow();
     fireEvent.click(button("Send test notification"));
     fireEvent.click(button("Save"));
     act(() => {

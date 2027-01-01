@@ -178,7 +178,7 @@ export function ReportTable({
         <tbody>
           {rows.map((row) => (
             <tr
-              key={`${row.group_id ?? ""}:${row.title ?? ""}`}
+              key={JSON.stringify([row.group_id, row.title])}
               className="border-b last:border-b-0"
             >
               <th scope="row" className="min-w-0 p-2 text-start font-medium">

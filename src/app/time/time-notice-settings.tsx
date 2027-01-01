@@ -62,16 +62,19 @@ export function TimeNoticeSettings({
   const [testId, setTestId] = useState<string>();
   const [receivedId, setReceivedId] = useState<string>();
 
-  useEffect(() => {
-    function receive(event: MessageEvent) {
-      const message = testPushMessage.safeParse(event.data);
-      if (message.success) setReceivedId(message.data.id);
-    }
-    const worker = navigator.serviceWorker;
-    worker?.addEventListener("message", receive);
-    return () => worker?.removeEventListener("message", receive);
+  useEffect(
+    () => {
+      function receive(event: MessageEvent) {
+        const message = testPushMessage.safeParse(event.data);
+        if (message.success) setReceivedId(message.data.id);
+      }
+      const worker = navigator.serviceWorker;
+      worker?.addEventListener("message", receive);
+      return () => worker?.removeEventListener("message", receive);
+    },
     // Stryker disable next-line ArrayDeclaration: a constant dependency list subscribes once per mount.
-  }, []);
+    [],
+  );
 
   const update = (patch: Partial<NoticeSettings>) => {
     setSuccess(undefined);
