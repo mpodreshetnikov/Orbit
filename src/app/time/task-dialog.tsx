@@ -137,7 +137,10 @@ export function TaskCreateDialog({
         if (!open && !busy) close();
       }}
     >
-      <DialogContent className="max-h-[90dvh] w-[calc(100%-2rem)] overflow-y-auto rounded-xl p-5">
+      <DialogContent
+        {...(!initial.parent && { "aria-describedby": undefined })}
+        className="max-h-[90dvh] w-[calc(100%-2rem)] overflow-y-auto rounded-xl p-5"
+      >
         <DialogHeader>
           <DialogTitle>{t(locked ? "newSubtask" : "newTask")}</DialogTitle>
           {initial.parent && (

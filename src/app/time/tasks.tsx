@@ -60,7 +60,7 @@ import { TaskBatchDialog, type TaskBatchIntent } from "./task-batch-dialog";
 import { TaskBatchFailure, TaskBatchFeedback, useTaskBatchFeedback } from "./task-batch-feedback";
 import { TaskBatchBar, TaskSelectionBox, useTaskListSelection } from "./task-list-batch";
 import { TaskSortHandle, TaskSortPreview, useTaskSortDrag } from "./task-sort-drag";
-import { orderTaskDrop, sameTaskSortScope, taskDropZone } from "./task-sort-model";
+import { orderTaskDrop, taskDropZone } from "./task-sort-model";
 import { TrackingAddTimeButton } from "./tracking-entry";
 import { TrackingTaskPanel } from "./tracking-records";
 import { useTrackingTimer } from "./tracking-timer";
@@ -184,11 +184,10 @@ export function TimeTasks({
       if (action.type === "create") {
         setLastTeam(action.teamId);
         setNotice(id || undefined);
-        if (action.fields?.parent_task_id) setSelectedId(action.fields.parent_task_id);
+        const parentId = action.fields?.parent_task_id;
+        if (parentId) setSelectedId(parentId);
       } else if (action.patch.state_id) {
-        setClosedNotice(
-          isClosedTask(query.data?.states.find((state) => state.id === action.patch.state_id)),
-        );
+        setClosedNotice(isClosedTask(stateById.get(action.patch.state_id)));
       }
       return true;
     } catch {
@@ -564,39 +563,30 @@ export function TimeTasks({
   function resolveDrop(sourceId: string, targetId: string, y: number, rect: DOMRect) {
     const source = taskById.get(sourceId);
     const target = taskById.get(targetId);
-    if (!sortable || !source || !target || sourceId === targetId || !writablePlacement(target))
-      return;
-    const canNest =
-      source.team_id === target.team_id &&
-      parentChoices(source).some((item) => item.task.id === targetId);
+    const sourceLane = laneById.get(sourceId);
+    const targetLane = laneById.get(targetId);
+    if (!sortable || !source || !target || !sourceLane || !targetLane || source === target) return;
+    if (source.team_id !== target.team_id) return;
+    const canNest = parentChoices(source).some((item) => item.task.id === targetId);
     const zone = taskDropZone(y, rect.top, rect.height, canNest);
     if (zone === "inside") return { id: targetId, markerId: targetId, zone };
-    if (sameTaskSortScope(source, target) && laneById.get(sourceId) === laneById.get(targetId)) {
+    if (sourceLane === targetLane) {
       let markerId = targetId;
       if (zone === "after") {
         const descendants = new Set(taskDescendants(targetId, childrenById).map((task) => task.id));
-        for (let index = (visibleIndex.get(targetId) ?? -1) + 1; index < visible.length; index++) {
+        for (let index = visibleIndex.get(targetId)! + 1; index < visible.length; index++) {
           if (!descendants.has(visible[index].id)) break;
           markerId = visible[index].id;
         }
       }
       return { id: targetId, markerId, zone };
     }
-    if (source.team_id !== target.team_id) return;
-    if (
-      source.parent_task_id &&
-      !target.parent_task_id &&
-      source.project_id === target.project_id &&
-      source.direction_id === target.direction_id
-    ) {
-      return { id: targetId, markerId: targetId, zone: "topLevel" as const };
+    if (source.project_id === target.project_id && source.direction_id === target.direction_id) {
+      if (source.parent_task_id && !target.parent_task_id)
+        return { id: targetId, markerId: targetId, zone: "topLevel" as const };
+      return;
     }
-    if (
-      !source.parent_task_id &&
-      (source.project_id !== target.project_id || source.direction_id !== target.direction_id)
-    ) {
-      return { id: targetId, markerId: targetId, zone: "move" as const };
-    }
+    if (!source.parent_task_id) return { id: targetId, markerId: targetId, zone: "move" as const };
   }
 
   function commitDrop(
@@ -912,6 +902,25 @@ export function TimeTasks({
     );
   }
 
+  const writesPaused = busy || offline;
+  const listFeedback = !selected && !create;
+  const relatedError = transition ? undefined : featureError;
+  const labelManager = canWrite && scopes.length > 0 && featureData ? features : undefined;
+  const detailWritable = selected && writableTask(selected) && !detail.isError;
+  const canPlanSelected = selected && canSchedule(selected) && !detail.isError && !writesPaused;
+  const activeFilters = [
+    view !== "active",
+    group !== "state",
+    sort !== "order",
+    teamFilter,
+    projectFilter,
+    directionFilter,
+    stateFilter,
+    assigneeFilter,
+    priorityFilter,
+    activeLabelFilter,
+  ].filter(Boolean).length;
+
   return (
     <section className="space-y-4">
       <div className="flex min-w-0 flex-wrap items-start justify-between gap-3">
@@ -930,22 +939,22 @@ export function TimeTasks({
           )}
         </div>
         <div className="flex flex-wrap gap-2">
-          {featureData && canWrite && scopes.length > 0 && (
+          {labelManager && (
             <Button
               variant="outline"
-              disabled={busy || offline}
+              disabled={writesPaused}
               onClick={() => {
-                features?.mutation.reset();
+                labelManager.mutation.reset();
                 setManagingLabels(true);
               }}
             >
               {t("manageLabels")}
             </Button>
           )}
-          {tracking?.canUse && tracking.show && <TrackingAddTimeButton data={data} date={today} />}
+          {tracking?.show && <TrackingAddTimeButton data={data} date={today} />}
           {canWrite && activeTeams.length > 0 && (
             <Button
-              disabled={busy || offline}
+              disabled={writesPaused}
               onClick={() =>
                 openCreate({
                   projectId: projectFilter || undefined,
@@ -982,7 +991,7 @@ export function TimeTasks({
           </Button>
         </div>
       )}
-      {error && !selected && !create && (
+      {error && listFeedback && (
         <p
           role="alert"
           className="rounded-lg border border-destructive/30 p-3 text-sm text-destructive"
@@ -1001,12 +1010,12 @@ export function TimeTasks({
           </Button>
         </div>
       )}
-      {featureError && !selected && !managingLabels && !transition && (
+      {relatedError && !selected && !managingLabels && (
         <p role="alert" className="text-sm text-destructive">
-          {featureError}
+          {relatedError}
         </p>
       )}
-      {notice && !selected && !create && (
+      {notice && listFeedback && (
         <div
           role="status"
           className="flex items-center justify-between gap-2 rounded-lg bg-muted px-3 py-1 text-sm"
@@ -1024,8 +1033,8 @@ export function TimeTasks({
           </Button>
         </div>
       )}
-      {!selected && !create && completionUndo()}
-      {closedNotice && view === "active" && !selected && !create && (
+      {listFeedback && completionUndo()}
+      {closedNotice && listFeedback && view === "active" && (
         <div
           role="status"
           className="flex items-center justify-between gap-2 rounded-lg bg-muted px-3 py-1 text-sm"
@@ -1046,12 +1055,12 @@ export function TimeTasks({
       )}
       {batch && (
         <>
-          <TaskBatchFeedback feedback={batchFeedback} busy={busy || offline} />
+          <TaskBatchFeedback feedback={batchFeedback} busy={writesPaused} />
           {!batchIntent && <TaskBatchFailure error={batchFeedback.error} />}
           {selectable.length > 0 && (
             <TaskBatchBar
               count={targets.length}
-              busy={busy || offline || !featureReady}
+              busy={writesPaused || !featureReady}
               selection={selection}
               sorting={phoneSorting}
               canSort={laneById.size > 0}
@@ -1080,20 +1089,7 @@ export function TimeTasks({
       <TaskFilters
         search={search}
         setSearch={setSearch}
-        count={
-          Number(view !== "active") +
-          Number(group !== "state") +
-          Number(sort !== "order") +
-          [
-            teamFilter,
-            projectFilter,
-            directionFilter,
-            stateFilter,
-            assigneeFilter,
-            priorityFilter,
-            activeLabelFilter,
-          ].filter(Boolean).length
-        }
+        count={activeFilters}
         primary={
           <>
             <TaskSelect
@@ -1102,6 +1098,7 @@ export function TimeTasks({
               onChange={(event) => {
                 selection.clear();
                 if (event.target.value === "deleted") {
+                  // Stryker disable next-line OptionalChaining: the native select only offers Deleted when this callback is present.
                   onOpenTrash?.();
                   return;
                 }
@@ -1201,14 +1198,15 @@ export function TimeTasks({
               <option value="">{t("any")}</option>
               {states
                 .filter((state) => !teamFilter || state.team_id === teamFilter)
-                .map((state) => (
-                  <option value={state.id} key={state.id}>
-                    {stateName(state)}
-                    {!teamFilter && teams.length > 1
-                      ? ` · ${teamById.get(state.team_id)?.key ?? ""}`
-                      : ""}
-                  </option>
-                ))}
+                .map((state) => {
+                  const key =
+                    !teamFilter && teams.length > 1 ? teamById.get(state.team_id)?.key : undefined;
+                  return (
+                    <option value={state.id} key={state.id}>
+                      {key ? `${stateName(state)} · ${key}` : stateName(state)}
+                    </option>
+                  );
+                })}
             </TaskSelect>
             <TaskSelect
               label={t("assigneeFilter")}
@@ -1365,7 +1363,7 @@ export function TimeTasks({
           save={save}
         />
       )}
-      {managingLabels && featureData && (
+      {managingLabels && labelManager && (
         <TaskLabelManager
           labels={labels}
           scopes={scopes}
@@ -1380,7 +1378,7 @@ export function TimeTasks({
         <TaskParentPicker
           workspaceId={workspaceId}
           choices={parentChoices(movingTask)}
-          busy={busy || offline}
+          busy={writesPaused}
           error={taskError(movingTask.id)}
           close={() => setMovingTask(undefined)}
           save={(parentId) =>
@@ -1433,12 +1431,7 @@ export function TimeTasks({
                     label: `${shownId(blocker)} · ${blocker.title}`,
                   }))
             }
-            canWrite={
-              canWrite &&
-              !detail.isError &&
-              activeTeamIds.has(selected.team_id) &&
-              !selected.archived_at
-            }
+            canWrite={Boolean(detailWritable)}
             busy={busy}
             offline={offline}
             error={detail.isError ? t("loadError") : taskError(selected.id)}
@@ -1476,17 +1469,15 @@ export function TimeTasks({
                   task={selected}
                   today={today}
                   monday={monday}
-                  canEdit={writableTask(selected) && !offline && !busy}
-                  onSchedule={
-                    canSchedule(selected) && !offline && !busy ? setPlanTarget : undefined
-                  }
+                  canEdit={Boolean(detailWritable && !writesPaused)}
+                  onSchedule={canPlanSelected ? setPlanTarget : undefined}
                   onRepeat={
-                    canSchedule(selected) && !offline && !busy
+                    canPlanSelected
                       ? () => setRepeatTarget({ date: today, task: selected })
                       : undefined
                   }
                   onAttach={
-                    canSchedule(selected) && taskCanJoinGoal(selected) && !offline && !busy
+                    canPlanSelected && taskCanJoinGoal(selected)
                       ? () => setGoalTasks([selected])
                       : undefined
                   }
@@ -1507,9 +1498,9 @@ export function TimeTasks({
               featureData && (
                 <>
                   {completionUndo()}
-                  {featureError && !transition && (
+                  {relatedError && (
                     <p role="alert" className="text-sm text-destructive">
-                      {featureError}
+                      {relatedError}
                     </p>
                   )}
                   <TaskLabels
@@ -1519,7 +1510,7 @@ export function TimeTasks({
                     assigned={taskLabels(selected.id)}
                     teamId={selected.team_id}
                     scope={labelScope}
-                    editable={writableTask(selected) && !detail.isError && !busy && !offline}
+                    editable={Boolean(detailWritable && !writesPaused)}
                     onChange={(labelId, assigned) =>
                       void saveFeature({
                         type: "setLabel",
@@ -1535,7 +1526,7 @@ export function TimeTasks({
                     task={{ ...selected, revision: detail.data.revision }}
                     choices={linkChoices}
                     relations={featureData.relations}
-                    editable={writableTask(selected) && !detail.isError}
+                    editable={Boolean(detailWritable)}
                     busy={busy}
                     offline={offline}
                     error={featureError}
