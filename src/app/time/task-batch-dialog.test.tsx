@@ -221,6 +221,9 @@ describe("Bulk task editing", () => {
     await user.selectOptions(children, "keep");
     await user.click(submit);
     expect(apply).toHaveBeenLastCalledWith({ type: "trash", keep_children: true });
+    await user.selectOptions(children, "trash");
+    await user.click(submit);
+    expect(apply).toHaveBeenLastCalledWith({ type: "trash", keep_children: false });
   });
 
   it("hides unavailable actions and sends a fixed restoration for a trashed task", async () => {
@@ -320,5 +323,51 @@ describe("Bulk task editing", () => {
     fireEvent.change(choose, { target: { value: "trash" } });
     expect(dialog.getByRole("button", { name: "Move to Trash" })).toHaveClass("bg-destructive");
     expect(dialog.queryByRole("combobox", { name: "Subtasks" })).not.toBeInTheDocument();
+  });
+
+  it("keeps workflow warnings separate from project and direction choices with the same IDs", () => {
+    const special = {
+      ...options,
+      needsCloseMode: true,
+      blockers: ["Wait for delivery"],
+      states: [
+        ...options.states,
+        { id: "orchard", name: "Harvested", type: "completed" },
+        { id: "apple", name: "Growing", type: "started" },
+      ],
+    };
+    const { dialog, apply, refresh } = open({ options: special });
+    const action = dialog.getByRole("combobox", { name: "Action" });
+    expect(dialog.queryByRole("spinbutton")).not.toBeInTheDocument();
+    expect(dialog.queryByRole("note")).not.toBeInTheDocument();
+
+    fireEvent.change(action, { target: { value: "project" } });
+    fireEvent.change(dialog.getByRole("combobox", { name: "Project" }), {
+      target: { value: "orchard" },
+    });
+    expect(dialog.getByRole("combobox", { name: "Direction" })).toBeVisible();
+    expect(dialog.queryByRole("combobox", { name: "Subtasks" })).not.toBeInTheDocument();
+    expect(dialog.queryByText("Wait for delivery")).not.toBeInTheDocument();
+    expect(dialog.getByRole("note")).toHaveTextContent(messages.time.batch.caution.project);
+
+    fireEvent.change(action, { target: { value: "direction" } });
+    fireEvent.change(dialog.getByRole("combobox", { name: "Direction" }), {
+      target: { value: "apple" },
+    });
+    expect(dialog.getAllByRole("combobox", { name: "Direction" })).toHaveLength(1);
+    expect(dialog.queryByText("Wait for delivery")).not.toBeInTheDocument();
+    expect(dialog.getByRole("note")).toHaveTextContent(messages.time.batch.caution.direction);
+    fireEvent.click(dialog.getByRole("button", { name: "Apply" }));
+    expect(apply).toHaveBeenCalledExactlyOnceWith({ type: "move", direction_id: "apple" });
+
+    fireEvent.change(action, { target: { value: "state" } });
+    fireEvent.change(dialog.getByRole("combobox", { name: "Status" }), {
+      target: { value: "orchard" },
+    });
+    expect(dialog.queryByRole("note")).not.toBeInTheDocument();
+    expect(dialog.getByRole("combobox", { name: "Subtasks" })).toBeVisible();
+    expect(dialog.getByText("Wait for delivery")).toBeVisible();
+    refresh({ options: { ...special, blockers: undefined } });
+    expect(dialog.queryByRole("list")).not.toBeInTheDocument();
   });
 });

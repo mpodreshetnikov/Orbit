@@ -139,14 +139,15 @@ export function TaskBatchDialog({
   const [mode, setMode] = useState<"" | "parent" | "all">("");
   const [keepChildren, setKeepChildren] = useState(false);
   const { targets } = intent;
-  const stateType = options.states.find((item) => item.id === value)?.type;
+  const stateType =
+    choice === "state" ? options.states.find((item) => item.id === value)?.type : undefined;
   const closes =
     choice === "complete" ||
     choice === "cancel" ||
-    (choice === "state" && (stateType === "completed" || stateType === "canceled"));
-  const warnBlocked =
-    choice === "complete" ||
-    (choice === "state" && (stateType === "completed" || stateType === "started"));
+    stateType === "completed" ||
+    stateType === "canceled";
+  const warnBlocked = choice === "complete" || stateType === "completed" || stateType === "started";
+  const blockers = options.blockers ?? [];
   const familyChoice = closes && options.needsCloseMode;
   const warning = intent.action?.type === "move" ? "project" : choice;
   const caution =
@@ -315,17 +316,21 @@ export function TaskBatchDialog({
               <option value="keep">{t("keepSubtasks")}</option>
             </TaskSelect>
           )}
-          {warnBlocked && Boolean(options.blockers?.length) && (
+          {warnBlocked && blockers.length > 0 && (
             <div className="space-y-1 rounded-lg border p-3 text-sm">
               <p>{task("blockedWarning")}</p>
               <ul className="list-disc break-words pl-5">
-                {options.blockers?.map((item) => (
+                {blockers.map((item) => (
                   <li key={item}>{item}</li>
                 ))}
               </ul>
             </div>
           )}
-          {caution && <p className="rounded-lg border p-3 text-sm">{t(`caution.${caution}`)}</p>}
+          {caution && (
+            <p role="note" className="rounded-lg border p-3 text-sm">
+              {t(`caution.${caution}`)}
+            </p>
+          )}
           <TaskBatchFailure error={error} />
           <div className="flex flex-wrap justify-end gap-2">
             <Button type="button" variant="outline" disabled={busy} onClick={close}>

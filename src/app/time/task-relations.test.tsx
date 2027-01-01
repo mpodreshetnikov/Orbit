@@ -296,10 +296,11 @@ it("filters label choices by team, activity, assignment and occupied group", () 
   const onChange = vi.fn();
   const unknown = label("unknown", "Unsorted", { parent_label_id: "missing" });
   const foreign = label("foreign", "Foreign", { team_id: "other" });
-  const labels = [group, high, normal, archived, plain, unknown, foreign];
+  const existing = label("existing", "Seedlings");
+  const labels = [group, high, normal, archived, plain, unknown, foreign, existing];
   const props = {
     labels,
-    assigned: [high],
+    assigned: [high, existing],
     teamId: "team",
     editable: true,
     onChange,
@@ -314,6 +315,8 @@ it("filters label choices by team, activity, assignment and occupied group", () 
     "Label group · Unsorted · Workspace",
   ]);
   expect(options.getByRole("option", { name: /Normal/ })).toBeDisabled();
+  expect(options.getByRole("option", { name: "Workshop · Team" })).toBeEnabled();
+  expect(options.getByRole("option", { name: "Label group · Unsorted · Workspace" })).toBeEnabled();
   change("combobox", t.assignLabel, "plain");
   click("Remove label High");
   expect(onChange.mock.calls).toEqual([
@@ -502,4 +505,51 @@ it("does not nest a label group under a previously selected parent and resets th
   click(t.newLabel);
   expect(screen.getByRole("checkbox", { name: t.labelGroup })).not.toBeChecked();
   expect(screen.getByRole("combobox", { name: t.parentLabelGroup })).toHaveValue("");
+});
+
+it("marks only the relevant label rows and keeps them read-only while busy, offline, or outside the current scopes", () => {
+  const teamGroup = { ...group, team_id: "team" };
+  const save = vi.fn<SaveTaskFeature>().mockResolvedValue(true);
+  const props = {
+    labels: [teamGroup, archived, plain, high],
+    scopes: [
+      { id: "team", name: "Team" },
+      { id: "", name: "Workspace" },
+    ],
+    busy: false,
+    offline: false,
+    error: null,
+    close: vi.fn(),
+    save,
+  };
+  const { rerender } = show(<TaskLabelManager {...props} />);
+  const labelScope = screen.getByRole("combobox", { name: t.labelScope });
+  expect(labelScope).toHaveValue("team");
+  const [priorityRow, oldRow, workshopRow] = screen
+    .getAllByRole("listitem")
+    .map((row) => within(row));
+  expect(priorityRow.getByText(t.labelGroup, { exact: true })).toBeVisible();
+  expect(oldRow.getByText(t.views.archive, { exact: true })).toBeVisible();
+  expect(priorityRow.queryByText(t.views.archive, { exact: true })).not.toBeInTheDocument();
+  expect(oldRow.queryByText(t.labelGroup, { exact: true })).not.toBeInTheDocument();
+  expect(workshopRow.queryByText(t.labelGroup, { exact: true })).not.toBeInTheDocument();
+  expect(workshopRow.queryByText(t.views.archive, { exact: true })).not.toBeInTheDocument();
+  const archive = () => screen.getByRole("button", { name: "Archive label Workshop" });
+  const restore = () => screen.getByRole("button", { name: "Restore label Old" });
+  expect(archive()).toBeEnabled();
+  expect(restore()).toBeEnabled();
+
+  for (const change of [
+    { busy: true },
+    { offline: true },
+    { scopes: [{ id: "", name: "Workspace" }] },
+  ]) {
+    rerender(<TaskLabelManager {...props} {...change} />);
+    expect(archive()).toBeDisabled();
+    expect(restore()).toBeDisabled();
+    expect(screen.getByRole("button", { name: t.newLabel })).toBeDisabled();
+    fireEvent.click(archive());
+    fireEvent.click(restore());
+  }
+  expect(save).not.toHaveBeenCalled();
 });

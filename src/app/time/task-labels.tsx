@@ -65,7 +65,7 @@ export function TaskLabels({
 }) {
   const t = useTranslations("time.task");
   const applied = new Set(assigned.map((label) => label.id));
-  const usedGroups = new Set(assigned.map((label) => label.parent_label_id).filter(Boolean));
+  const usedGroups = new Set(assigned.map((label) => label.parent_label_id));
   const options = labels.filter(
     (label) =>
       !label.archived_at &&
@@ -144,10 +144,11 @@ export function TaskLabelManager({
   const [parent, setParent] = useState("");
   const scoped = labels.filter((label) => (label.team_id ?? "") === scope);
   const groups = scoped.filter((label) => label.is_group && !label.archived_at);
+  const disabled = busy || offline || !scopes.some((option) => option.id === scope);
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (busy || offline || !scopes.some((option) => option.id === scope)) return;
+    if (disabled) return;
     const data = new FormData(event.currentTarget);
     const name = String(data.get("name") ?? "").trim();
     if (!name) return;
@@ -243,14 +244,14 @@ export function TaskLabelManager({
               >
                 {common("cancel")}
               </Button>
-              <Button type="submit" disabled={busy || offline}>
+              <Button type="submit" disabled={disabled}>
                 {t(busy ? "saving" : "create")}
               </Button>
             </div>
           </form>
         ) : (
           <div>
-            <Button disabled={busy || offline} onClick={() => setAdding(true)}>
+            <Button disabled={disabled} onClick={() => setAdding(true)}>
               {t("newLabel")}
             </Button>
           </div>
@@ -267,7 +268,7 @@ export function TaskLabelManager({
                 <Button
                   variant="ghost"
                   size="sm"
-                  disabled={busy || offline}
+                  disabled={disabled}
                   aria-label={t(label.archived_at ? "restoreLabelNamed" : "archiveLabelNamed", {
                     name: label.name,
                   })}
