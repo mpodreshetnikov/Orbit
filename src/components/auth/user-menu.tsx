@@ -23,25 +23,28 @@ export function UserMenu() {
   const [user, setUser] = useState<SupabaseUser | null>(null);
   const [isLoading, setIsLoading] = useState(true);
 
-  useEffect(() => {
-    const supabase = createClient();
+  useEffect(
+    () => {
+      const supabase = createClient();
 
-    // Get initial user
-    supabase.auth.getUser().then(({ data: { user } }) => {
-      setUser(user);
-      setIsLoading(false);
-    });
+      // Get initial user
+      supabase.auth.getUser().then(({ data: { user } }) => {
+        setUser(user);
+        setIsLoading(false);
+      });
 
-    // Listen for auth changes
-    const {
-      data: { subscription },
-    } = supabase.auth.onAuthStateChange((_event, session) => {
-      setUser(session?.user ?? null);
-    });
+      // Listen for auth changes
+      const {
+        data: { subscription },
+      } = supabase.auth.onAuthStateChange((_event, session) => {
+        setUser(session?.user ?? null);
+      });
 
-    return () => subscription.unsubscribe();
+      return () => subscription.unsubscribe();
+    },
     // Stryker disable next-line ArrayDeclaration: both [] and one constant string subscribe only on mount.
-  }, []);
+    [],
+  );
 
   const setSelectedPersonId = useUIStore((state) => state.setSelectedPersonId);
 
