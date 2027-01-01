@@ -281,6 +281,28 @@ function lastMutation() {
 }
 
 describe("Creating worked time", () => {
+  it("restores the appropriate default after switching between duration and end time", async () => {
+    const { user, dialog, close } = open({ kind: "create" });
+    const duration = dialog.getByLabelText("Duration");
+    expect(duration).toHaveValue("1:00");
+    fireEvent.change(duration, { target: { value: "35m" } });
+    await user.click(dialog.getByRole("button", { name: "Enter an end time" }));
+    expect(dialog.getByLabelText("Date")).toHaveValue("2026-01-04");
+    expect(dialog.getByLabelText("Start")).toHaveValue("13:30");
+    expect(dialog.getByLabelText("End")).toHaveValue("14:30");
+    fireEvent.change(dialog.getByLabelText("End"), { target: { value: "14:20" } });
+    await user.click(dialog.getByRole("button", { name: "Enter a duration" }));
+    expect(dialog.getByLabelText("Duration")).toHaveValue("1:00");
+    await user.click(dialog.getByRole("button", { name: "Enter an end time" }));
+    expect(dialog.getByLabelText("End")).toHaveValue("14:30");
+    await user.click(dialog.getByRole("button", { name: "Save" }));
+    expect(mock.mutate).toHaveBeenCalledExactlyOnceWith({
+      requestId: expect.any(String),
+      fields: { start_at: "2026-01-04T13:30:00.000Z", end_at: "2026-01-04T14:30:00.000Z" },
+    });
+    expect(close).toHaveBeenCalledOnce();
+  });
+
   it("offers only projects linked to the selected team and creates the task together with its interval", async () => {
     const data = {
       ...workspace,
@@ -700,12 +722,32 @@ describe("Time entry corrections", () => {
   });
 
   it("keeps a planned task visible while loading and offers creation only once", async () => {
-    mock.catalog.mockReturnValue({});
-    const { dialog, user } = open({ kind: "create", taskId: "unloaded", title: "Planned work" });
+    const garden = { id: "garden", name: "Garden", status: "active" };
+    mock.tasks.mockReturnValue({ data: {} });
+    mock.catalog.mockReturnValue({ data: { projects: [garden] } });
+    const { dialog, user, refresh } = open({
+      kind: "create",
+      taskId: "unloaded",
+      title: "Planned work",
+    });
     const select = dialog.getByRole("combobox", { name: "Task" });
     expect(select).toHaveDisplayValue("Planned work");
     await user.selectOptions(select, "new");
     expect(within(select).getAllByRole("option")).toHaveLength(2);
+    const project = dialog.getByRole("combobox", { name: "Project" });
+    expect(
+      within(project)
+        .getAllByRole("option")
+        .map((option) => option.textContent),
+    ).toEqual(["No project"]);
+    mock.catalog.mockReturnValue({
+      data: {
+        teams: [{ team_id: "a", project_id: "garden" }],
+        projects: [garden],
+      },
+    });
+    refresh();
+    expect(within(project).getByRole("option", { name: "Garden" })).toHaveValue("garden");
     await user.selectOptions(select, "");
     expect(within(select).getAllByRole("option")).toHaveLength(2);
     expect(select).toHaveDisplayValue("Without a task");

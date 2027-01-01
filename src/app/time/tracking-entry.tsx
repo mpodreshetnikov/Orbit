@@ -162,13 +162,11 @@ function TrackingEntryForm({
   );
   const [teamId, setTeamId] = useState(data.settings.default_team_id ?? teams[0]?.id ?? "");
   const ownTeams = new Map(teams.map((team) => [team.id, team.key]));
-  const tasks = (taskQuery.data?.tasks ?? []).filter(
+  const tasks = taskQuery.data?.tasks?.filter(
     (task) => ownTeams.has(task.team_id) && !task.archived_at,
   );
   const selectedProjectIds = new Set(
-    (catalog.data?.teams ?? [])
-      .filter((team) => team.team_id === teamId)
-      .map((team) => team.project_id),
+    catalog.data?.teams?.filter((team) => team.team_id === teamId).map((team) => team.project_id),
   );
   const start =
     defaults.date && defaults.date !== initialStart.slice(0, 10) ? "09:00" : initialStart.slice(-5);
@@ -208,17 +206,19 @@ function TrackingEntryForm({
     event.preventDefault();
     const fields = new FormData(event.currentTarget);
     const text = (name: string) => String(fields.get(name) ?? "").trim();
+    const enteredStart = text("start");
+    const enteredEnd = text("end");
+    // Duration mode omits the end field. Matching both clocks preserves the stored seconds.
     const range =
       entry?.end_at &&
-      mode === "end" &&
       date === initialStart.slice(0, 10) &&
-      text("start") === initialStart.slice(-5) &&
-      text("end") === initialEnd.slice(-5)
+      enteredStart === initialStart.slice(-5) &&
+      enteredEnd === initialEnd.slice(-5)
         ? { start_at: entry.start_at, end_at: entry.end_at }
         : trackingEntryRange({
             date,
-            start: text("start"),
-            end: text("end"),
+            start: enteredStart,
+            end: enteredEnd,
             duration: text("duration"),
             mode,
             zone,
@@ -267,12 +267,12 @@ function TrackingEntryForm({
         >
           <option value="">{t("noTask")}</option>
           {!forDetails && teams.length > 0 && <option value="new">{t("newTask")}</option>}
-          {taskId && taskId !== "new" && !tasks.some((task) => task.id === taskId) && (
+          {taskId && taskId !== "new" && !tasks?.some((task) => task.id === taskId) && (
             <option value={taskId}>
               {entry?.task_title_snapshot ?? defaults.title ?? t("task")}
             </option>
           )}
-          {tasks.map((task) => (
+          {tasks?.map((task) => (
             <option value={task.id} key={task.id}>
               {taskIdentifier(task, ownTeams.get(task.team_id))} · {task.title}
             </option>
@@ -477,6 +477,7 @@ function TrackingEntryForm({
               <Label className="grid gap-1">
                 {t("duration")}
                 <Input
+                  key="duration"
                   name="duration"
                   required
                   placeholder="1:30"
@@ -487,6 +488,7 @@ function TrackingEntryForm({
               <Label className="grid gap-1">
                 {t("recordEnd")}
                 <Input
+                  key="end"
                   name="end"
                   required
                   inputMode="numeric"
