@@ -115,11 +115,30 @@ it("ranks exact aliases and IDs ahead of title matches and caps the results", ()
     "aria-pressed",
     "true",
   );
+  expect(screen.getByText("Design", { exact: true })).toHaveClass("block");
   search("peer");
   click(/Prepare release/);
   expect(select.mock.calls).toEqual([[undefined], [undefined], ["peer"]]);
   search("missing");
   expect(screen.getByRole("status")).toHaveTextContent(t.noMatchingTasks);
+});
+
+it("keeps a pasted task ID ahead of a title that merely contains it", () => {
+  const id = "550e8400-e29b-41d4-a716-446655440000";
+  const exact = { ...choice(id, "Inspect build"), identifier: "WORK-7" };
+  const titleMatch = choice("doc", `Notes on ${id}`);
+  const select = vi.fn();
+  show(<TaskLinkPicker workspaceId="workspace" choices={[titleMatch, exact]} select={select} />);
+
+  search(id);
+
+  const buttons = screen.getAllByRole("button");
+  expect(buttons.map((button) => button.textContent)).toEqual([
+    "WORK-7Inspect build",
+    `T-docNotes on ${id}`,
+  ]);
+  fireEvent.click(buttons[0]);
+  expect(select.mock.calls).toEqual([[undefined], [id]]);
 });
 
 it("shows pending exact-reference lookup, then offers the task returned by the server", async () => {
@@ -238,6 +257,11 @@ it("requires a parent still present in the picker and closes only after a succes
   const { rerender } = show(<TaskParentPicker {...props} />);
   expect(getConfirm()).toBeDisabled();
   click(/Prepare release/);
+  rerender(<TaskParentPicker {...props} busy />);
+  expect(getConfirm()).toBeDisabled();
+  expect(screen.getByRole("button", { name: common.cancel })).toBeDisabled();
+  fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+  expect(close).not.toHaveBeenCalled();
   rerender(<TaskParentPicker {...props} choices={[]} busy error="Could not move" />);
   expect(screen.getByRole("alert")).toHaveTextContent("Could not move");
   expect(getConfirm()).toBeDisabled();

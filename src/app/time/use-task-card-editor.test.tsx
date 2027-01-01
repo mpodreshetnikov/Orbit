@@ -53,6 +53,7 @@ describe("task card editor", () => {
     await act(async () => vi.advanceTimersByTimeAsync(700));
     expect(save).not.toHaveBeenCalled();
     expect(result.current.dirtyDescription).toBe(false);
+    expect(result.current.hasRetainedDraft).toBe(false);
 
     act(() => result.current.changeField("description", "Second draft"));
     await act(async () => vi.advanceTimersByTimeAsync(500));
@@ -373,6 +374,73 @@ describe("retained task descriptions", () => {
     expect(next.result.current.editor?.fields.description).toBe("Uncommitted");
     act(() => next.result.current.cancel());
     expect(props.descriptionDrafts?.size).toBe(0);
+  });
+
+  it("keeps a replacement description when a previous manual save finishes", async () => {
+    const first = setup();
+    const pending = Promise.withResolvers<boolean>();
+    first.save.mockReturnValueOnce(pending.promise);
+    act(() => first.result.current.start());
+    act(() => first.result.current.changeField("description", "First visit"));
+    act(() => first.result.current.changeField("title", "Moved the appointment"));
+    let submitted!: Promise<boolean>;
+    act(() => {
+      submitted = first.result.current.submit();
+    });
+    expect(first.result.current.saving).toBe("fields");
+    first.unmount();
+
+    const second = setup({ descriptionDrafts: first.props.descriptionDrafts });
+    act(() => second.result.current.start());
+    act(() => second.result.current.changeField("description", "Larger beds fit here"));
+    await act(async () => {
+      pending.resolve(true);
+      expect(await submitted).toBe(true);
+    });
+
+    expect(second.result.current.hasRetainedDraft).toBe(true);
+    expect(second.result.current.editor?.fields.description).toBe("Larger beds fit here");
+    expect(first.props.descriptionDrafts?.get(detail.id)).toMatchObject({
+      revision: 7,
+      value: "Larger beds fit here",
+    });
+  });
+
+  it.each([false, true])(
+    "allows only the editor owning the draft to autosave (discarded: %s)",
+    async (discarded) => {
+      const first = setup();
+      act(() => first.result.current.start());
+      act(() => first.result.current.changeField("description", "Prepare seed packets"));
+      const second = setup({ descriptionDrafts: first.props.descriptionDrafts });
+      act(() => second.result.current.start());
+      if (discarded) act(() => second.result.current.cancel());
+
+      await flushTimers();
+
+      expect(first.save).not.toHaveBeenCalled();
+      if (discarded) {
+        expect(second.save).not.toHaveBeenCalled();
+        expect(second.result.current.editor).toBeUndefined();
+      } else {
+        expect(second.save).toHaveBeenCalledExactlyOnceWith(submitted(7, "Prepare seed packets"));
+        expect(second.result.current.editor?.baseline.revision).toBe(8);
+      }
+      expect(first.props.descriptionDrafts?.size).toBe(0);
+    },
+  );
+
+  it("uses the current save callback when a pending draft is flushed after the callback changes", async () => {
+    const { result, rerender, props, save } = setup();
+    const currentSave = vi.fn<typeof save>().mockResolvedValue(true);
+    act(() => result.current.start());
+    act(() => result.current.changeField("description", "Current workspace draft"));
+    rerender({ ...props, save: currentSave });
+    await act(async () => result.current.flush());
+
+    expect(save).not.toHaveBeenCalled();
+    expect(currentSave).toHaveBeenCalledExactlyOnceWith(submitted(7, "Current workspace draft"));
+    expect(result.current.dirtyDescription).toBe(false);
   });
 
   it("submits a trimmed title once and keeps the editor paused after a rejected manual save", async () => {

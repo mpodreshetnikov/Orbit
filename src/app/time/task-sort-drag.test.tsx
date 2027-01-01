@@ -23,8 +23,14 @@ function show() {
   const drop = { id: "target", markerId: "target", zone: "after" as const };
   const resolveDrop = vi.fn().mockReturnValue(drop);
   const commitDrop = vi.fn();
-  function Example() {
-    const drag = useTaskSortDrag({ resolveDrop, commitDrop });
+  function Example({
+    resolve,
+    commit,
+  }: {
+    resolve: typeof resolveDrop;
+    commit: typeof commitDrop;
+  }) {
+    const drag = useTaskSortDrag({ resolveDrop: resolve, commitDrop: commit });
     return (
       <div data-testid="scroll-area" style={{ overflowY: "auto" }}>
         <div data-task-sort-row="source">
@@ -41,29 +47,43 @@ function show() {
       </div>
     );
   }
-  const view = render(
+  const tree = (resolve = resolveDrop, commit = commitDrop) => (
     <NextIntlClientProvider locale="en" messages={messages} timeZone="UTC">
-      <Example />
-    </NextIntlClientProvider>,
+      <Example resolve={resolve} commit={commit} />
+    </NextIntlClientProvider>
   );
+  const view = render(tree());
   const target = screen.getByTestId("target");
   const targetRow = target.parentElement!;
   const targetRect = rect(160, 200);
   vi.spyOn(targetRow, "getBoundingClientRect").mockReturnValue(targetRect);
+  const hitTest = vi.fn().mockReturnValue(target);
   Object.defineProperty(document, "elementFromPoint", {
     configurable: true,
-    value: vi.fn().mockReturnValue(target),
+    value: hitTest,
   });
   const area = screen.getByTestId("scroll-area");
   const scrollBy = vi.fn();
   Object.defineProperties(area, {
-    scrollHeight: { value: 500 },
+    scrollHeight: { configurable: true, value: 500 },
     clientHeight: { value: 180 },
     scrollBy: { value: scrollBy },
   });
   vi.spyOn(area, "getBoundingClientRect").mockReturnValue(rect(20, 200));
   const handle = screen.getByRole("button", { name: "Drag to move Source task" });
-  return { view, handle, resolveDrop, commitDrop, drop, targetRect, scrollBy };
+  return {
+    view,
+    area,
+    handle,
+    hitTest,
+    resolveDrop,
+    commitDrop,
+    drop,
+    targetRect,
+    scrollBy,
+    update: (resolve: typeof resolveDrop, commit: typeof commitDrop) =>
+      view.rerender(tree(resolve, commit)),
+  };
 }
 
 let elementFromPoint: PropertyDescriptor | undefined;
@@ -142,5 +162,120 @@ describe("task pointer sorting", () => {
     view.unmount();
 
     expect(window.cancelAnimationFrame).toHaveBeenCalledWith(17);
+  });
+
+  it("ignores secondary presses and other pointers while preserving the original drag", () => {
+    const { handle, commitDrop, drop } = show();
+    const capture = vi.fn();
+    Object.defineProperty(handle, "setPointerCapture", { value: capture });
+    const mouse = { pointerId: 7, pointerType: "mouse", button: 0, clientX: 24, clientY: 100 };
+    const other = { ...mouse, pointerId: 9, clientY: 120 };
+    fireEvent.pointerDown(handle, { ...mouse, button: 2 });
+    fireEvent.pointerMove(handle, { ...mouse, clientY: 130 });
+    expect(screen.queryByText("Source task")).not.toBeInTheDocument();
+
+    fireEvent.pointerDown(handle, mouse);
+    fireEvent.pointerDown(handle, other);
+    fireEvent.pointerMove(handle, { ...other, clientY: 145 });
+    expect(screen.queryByText("Source task")).not.toBeInTheDocument();
+    fireEvent.pointerMove(handle, { ...mouse, clientY: 104 });
+    expect(screen.queryByText("Source task")).not.toBeInTheDocument();
+    fireEvent.pointerMove(handle, { ...mouse, clientY: 105 });
+    expect(screen.getByText("Source task")).toBeVisible();
+
+    fireEvent.pointerUp(handle, other);
+    expect(screen.getByText("Source task")).toBeVisible();
+    expect(commitDrop).not.toHaveBeenCalled();
+    fireEvent.pointerUp(handle, { ...mouse, clientY: 105 });
+    expect(capture).toHaveBeenCalledExactlyOnceWith(mouse.pointerId);
+    expect(commitDrop).toHaveBeenCalledExactlyOnceWith("source", drop);
+    expect(screen.queryByText("Source task")).not.toBeInTheDocument();
+  });
+
+  it("scrolls the viewport upwards at reduced speed when the nearest panel cannot scroll", () => {
+    const { area, handle, scrollBy, commitDrop } = show();
+    Object.defineProperty(area, "scrollHeight", { value: area.clientHeight });
+    const scrollViewport = vi.spyOn(window, "scrollBy").mockImplementation(() => undefined);
+    vi.mocked(window.matchMedia).mockReturnValue({ matches: true } as MediaQueryList);
+    const mouse = { pointerId: 7, pointerType: "mouse", button: 0, clientX: 24 };
+
+    fireEvent.pointerDown(handle, { ...mouse, clientY: 100 });
+    fireEvent.pointerMove(handle, { ...mouse, clientX: -10, clientY: 18 });
+
+    expect(scrollBy).not.toHaveBeenCalled();
+    expect(scrollViewport).toHaveBeenCalledExactlyOnceWith({ top: -6, behavior: "instant" });
+    expect(screen.getByText("Source task")).toHaveStyle({ left: "8px", top: "34px" });
+    fireEvent.pointerCancel(handle, mouse);
+    expect(commitDrop).not.toHaveBeenCalled();
+    expect(screen.queryByText("Source task")).not.toBeInTheDocument();
+  });
+
+  it("uses the latest destination and callback and drops nothing over a gap", () => {
+    const { handle, hitTest, update, resolveDrop, commitDrop, drop } = show();
+    const frame = vi.mocked(window.requestAnimationFrame);
+    const mouse = { pointerId: 7, pointerType: "mouse", button: 0, clientX: 24, clientY: 100 };
+    fireEvent.pointerDown(handle, mouse);
+    fireEvent.pointerMove(handle, { ...mouse, clientY: 145 });
+    expect(screen.getByText("Source task")).toHaveStyle({ top: "161px" });
+
+    const replacement = { ...drop, id: "changed", markerId: "descendant", zone: "before" };
+    const nextResolve = vi.fn().mockReturnValue(replacement);
+    const nextCommit = vi.fn();
+    update(nextResolve, nextCommit);
+    fireEvent.pointerMove(handle, { ...mouse, clientY: 154 });
+    expect(frame).toHaveBeenCalledTimes(1);
+    act(() => frame.mock.calls[0][0](0));
+    expect(screen.getByText("Source task")).toHaveStyle({ top: "170px" });
+    fireEvent.pointerUp(handle, { ...mouse, clientY: 154 });
+    expect(nextCommit).toHaveBeenCalledExactlyOnceWith("source", replacement);
+    expect(commitDrop).not.toHaveBeenCalled();
+    expect(resolveDrop).toHaveBeenCalledTimes(1);
+
+    hitTest.mockReturnValue(null);
+    fireEvent.pointerDown(handle, mouse);
+    fireEvent.pointerMove(handle, { ...mouse, clientY: 145 });
+    expect(screen.getByText("Source task")).toBeVisible();
+    fireEvent.pointerUp(handle, { ...mouse, clientY: 145 });
+    expect(nextCommit).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText("Source task")).not.toBeInTheDocument();
+    act(() => frame.mock.calls.at(-1)?.[0](1));
+    expect(screen.queryByText("Source task")).not.toBeInTheDocument();
+
+    Reflect.deleteProperty(document, "elementFromPoint");
+    fireEvent.pointerDown(handle, mouse);
+    fireEvent.pointerMove(handle, { ...mouse, clientY: 145 });
+    expect(screen.getByText("Source task")).toBeVisible();
+    fireEvent.pointerUp(handle, { ...mouse, clientY: 145 });
+    expect(nextCommit).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText("Source task")).not.toBeInTheDocument();
+  });
+
+  it("cancels the touch hold timer on pointer cancellation or unmount and suppresses the grip context menu", () => {
+    const { handle, view, resolveDrop, commitDrop } = show();
+    const touch = { pointerId: 7, pointerType: "touch", button: 0, clientX: 24, clientY: 100 };
+    const timers = vi.getTimerCount();
+    expect(fireEvent.contextMenu(handle)).toBe(false);
+    fireEvent.pointerDown(handle, touch);
+    expect(vi.getTimerCount()).toBe(timers + 1);
+    fireEvent.pointerCancel(handle, touch);
+    expect(vi.getTimerCount()).toBe(timers);
+    fireEvent.pointerDown(handle, touch);
+    expect(vi.getTimerCount()).toBe(timers + 1);
+    view.unmount();
+    expect(vi.getTimerCount()).toBe(timers);
+    act(() => vi.advanceTimersByTime(350));
+    expect(resolveDrop).not.toHaveBeenCalled();
+    expect(commitDrop).not.toHaveBeenCalled();
+  });
+
+  it("keeps a drag preview but does not scroll a panel outside the viewport", () => {
+    const { handle, area, scrollBy } = show();
+    vi.mocked(area.getBoundingClientRect).mockReturnValue(rect(250, 400));
+    const mouse = { pointerId: 7, pointerType: "mouse", button: 0, clientX: 24 };
+    fireEvent.pointerDown(handle, { ...mouse, clientY: 100 });
+    fireEvent.pointerMove(handle, { ...mouse, clientY: 40 });
+
+    expect(screen.getByText("Source task")).toHaveStyle({ top: "56px" });
+    expect(scrollBy).not.toHaveBeenCalled();
   });
 });

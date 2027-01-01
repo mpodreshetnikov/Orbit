@@ -1,5 +1,5 @@
 import React from "react";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { NextIntlClientProvider } from "next-intl";
 import { beforeEach, expect, it, vi } from "vitest";
@@ -9,11 +9,18 @@ import type { TimeWorkspace } from "@/hooks/use-time-workspace";
 import messages from "@/messages/en.json";
 import { TaskGoalDialog, TaskWeekPanel } from "./task-week";
 
-const hooks = vi.hoisted(() => ({ goals: vi.fn(), mutate: vi.fn(), plans: vi.fn() }));
+const hooks = vi.hoisted(() => ({
+  goals: vi.fn(),
+  mutate: vi.fn(),
+  plans: vi.fn(),
+  pending: false,
+}));
 vi.mock("@/hooks/use-time-goals", async (load) => ({
   ...(await load<typeof import("@/hooks/use-time-goals")>()),
   useTimeGoalPeriods: hooks.goals,
-  useTimeGoalActions: () => ({ applyGoalAction: { mutateAsync: hooks.mutate } }),
+  useTimeGoalActions: () => ({
+    applyGoalAction: { mutateAsync: hooks.mutate, isPending: hooks.pending },
+  }),
 }));
 vi.mock("@/hooks/use-time-plans", () => ({ useTimePlans: hooks.plans }));
 const data = { workspace: { id: "family" } } as TimeWorkspace;
@@ -27,6 +34,7 @@ function goal(fields: Partial<TimeGoalPeriod>): TimeGoalPeriod {
     project_id: "project",
     week_start: monday,
     revision: 3,
+    status: "in_progress",
     taskIds: [task.id],
     completedTaskIds: [],
     taskBindings: [],
@@ -35,17 +43,20 @@ function goal(fields: Partial<TimeGoalPeriod>): TimeGoalPeriod {
 }
 
 function renderInEnglish(node: React.ReactNode) {
-  render(
+  const tree = (child: React.ReactNode) => (
     <NextIntlClientProvider locale="en" timeZone="UTC" messages={messages}>
-      {node}
-    </NextIntlClientProvider>,
+      {child}
+    </NextIntlClientProvider>
   );
+  const { rerender } = render(tree(node));
+  return (child: React.ReactNode) => rerender(tree(child));
 }
 
 beforeEach(() => {
   hooks.goals.mockReset().mockReturnValue({ data: [] });
   hooks.mutate.mockReset().mockResolvedValue(undefined);
   hooks.plans.mockReset().mockReturnValue({ data: [] });
+  hooks.pending = false;
 });
 
 it("binds every picked task to a current goal of their project", async () => {
@@ -200,4 +211,169 @@ it("keeps plan queries task-scoped and separates goal controls by eligibility", 
   expect(schedule).toHaveBeenCalledExactlyOnceWith({ date: today, taskId: task.id });
   expect(repeat).toHaveBeenCalledTimes(1);
   expect(attach).toHaveBeenCalledTimes(1);
+});
+
+it("keeps goal attachment unavailable while loading, on failure, and while saving", async () => {
+  const close = vi.fn();
+  const dialog = () => (
+    <TaskGoalDialog data={data} tasks={[task]} monday={monday} onClose={close} />
+  );
+  hooks.goals.mockReturnValue({ isPending: true });
+  const refresh = renderInEnglish(dialog());
+  expect(screen.getByRole("status")).toHaveTextContent(messages.common.loading);
+  expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
+
+  hooks.goals.mockReturnValue({ isError: true });
+  refresh(dialog());
+  expect(screen.getByRole("alert")).toHaveTextContent(messages.time.taskWeek.loadError);
+
+  hooks.goals.mockReturnValue({ data: [] });
+  refresh(dialog());
+  expect(screen.getByText(messages.time.taskWeek.noOpenGoals)).toBeVisible();
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+
+  hooks.goals.mockReturnValue({ data: [goal({})] });
+  refresh(dialog());
+  const select = screen.getByRole<HTMLSelectElement>("combobox", { name: "Weekly goal" });
+  fireEvent.change(select, { target: { value: "week-one" } });
+  hooks.pending = true;
+  refresh(dialog());
+  const confirm = screen.getByRole("button", { name: "Add to goal" });
+  expect(confirm).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Cancel" })).toBeDisabled();
+  fireEvent.submit(select.form!);
+  fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+  expect(hooks.mutate).not.toHaveBeenCalled();
+  expect(close).not.toHaveBeenCalled();
+
+  hooks.pending = false;
+  hooks.mutate.mockRejectedValueOnce(new TimeGoalError("42501"));
+  refresh(dialog());
+  await act(async () => fireEvent.click(confirm));
+  expect(screen.getByRole("alert")).toHaveTextContent(messages.time.taskWeek.saveError);
+  expect(confirm).toBeEnabled();
+  await act(async () => fireEvent.click(confirm));
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  expect(close).toHaveBeenCalledOnce();
+});
+
+it("shows five upcoming slots and sorts goal history without repeating this week", async () => {
+  const slots = [
+    "2028-02-28",
+    "2028-02-29",
+    "2028-03-01",
+    "2028-03-02",
+    "2028-03-03",
+    "2028-03-04",
+    "2028-03-05",
+  ];
+  hooks.plans.mockReturnValue({
+    data: slots.map((date, index) => ({
+      id: date,
+      plan_date: date,
+      time_mode: index === 1 ? "all_day" : "date_only",
+      starts_at: index === 0 ? "2028-02-28T15:00:00Z" : null,
+      duration_minutes: index === 0 ? 45 : null,
+      time_zone: "America/New_York",
+    })),
+  });
+  const older = goal({ id: "older", title: "Older goal", week_start: "2028-02-14" });
+  const recent = goal({
+    id: "recent",
+    title: "Recent goal",
+    week_start: "2028-02-21",
+    status: "achieved",
+    completedTaskIds: [task.id],
+    success_criterion: "Plant three trees",
+    outcome_note: "Planted four",
+  });
+  hooks.goals.mockImplementation((_workspace, scope) => ({
+    data: scope.taskId ? [older, goal({}), recent] : [goal({})],
+  }));
+  renderInEnglish(<TaskWeekPanel data={data} task={task} monday={monday} today={monday} />);
+
+  const upcoming = within(screen.getByRole("list", { name: messages.time.taskWeek.plannedSlots }));
+  expect(upcoming.getAllByRole("listitem").map((row) => row.textContent)).toEqual([
+    "Feb 28, 2028 · 10:00–10:45",
+    "Feb 29, 2028 · All day",
+    "Mar 1, 2028 · No time",
+    "Mar 2, 2028 · No time",
+    "Mar 3, 2028 · No time",
+    "More slots: 2",
+  ]);
+  const summary = screen.getByText(messages.time.taskWeek.history);
+  const details = summary.closest("details")!;
+  const history = within(details);
+  expect(history.queryByRole("list")).not.toBeInTheDocument();
+  await userEvent.click(summary);
+  expect(
+    (await history.findAllByRole("listitem")).map(
+      (row) => row.querySelector("summary")?.textContent,
+    ),
+  ).toEqual(["Recent goal", "Older goal"]);
+  const recentGoal = history.getByText("Recent goal").closest("details")!;
+  recentGoal.open = true;
+  expect(within(recentGoal).getByText("Achieved · 1/1 tasks done")).toBeVisible();
+  expect(within(recentGoal).getByText("Plant three trees")).toBeVisible();
+  expect(within(recentGoal).getByText("Planted four")).toBeVisible();
+});
+
+it("offers only removal from a closed goal and reports a stale removal without changing the displayed goal", async () => {
+  const closed = goal({ id: "closed", period_closed_at: "2028-03-06T09:00:00Z" });
+  const otherBinding = goal({
+    id: "other",
+    title: "Someone else's goal",
+    taskIds: [],
+    taskBindings: [
+      { task_id: "different-task", mode: "exclude" },
+    ] as TimeGoalPeriod["taskBindings"],
+  });
+  hooks.goals.mockReturnValue({ data: [closed, otherBinding] });
+  hooks.mutate.mockRejectedValueOnce(new TimeGoalError("PT409"));
+  const panel = (canEdit: boolean) => (
+    <TaskWeekPanel data={data} task={task} monday={monday} today={monday} canEdit={canEdit} />
+  );
+  const refresh = renderInEnglish(panel(false));
+  expect(screen.queryByText(otherBinding.title)).not.toBeInTheDocument();
+  expect(
+    screen.queryByRole("button", { name: messages.time.taskWeek.unbind }),
+  ).not.toBeInTheDocument();
+  refresh(panel(true));
+  expect(screen.queryByText(messages.time.taskWeek.excluded)).not.toBeInTheDocument();
+  const remove = screen.getByRole("button", { name: messages.time.taskWeek.unbind });
+  await act(async () => fireEvent.click(remove));
+  expect(hooks.mutate).toHaveBeenCalledExactlyOnceWith({
+    goalId: closed.id,
+    revision: 3,
+    action: "exclude",
+    taskIds: [task.id],
+  });
+  expect(screen.getByRole("alert")).toHaveTextContent(messages.time.taskWeek.stale);
+  expect(screen.getByText(closed.title)).toBeVisible();
+  expect(remove).toBeEnabled();
+});
+
+it("loads the goal history only on expansion and distinguishes loading, error, and empty results", async () => {
+  const unplaced = { ...task, project_id: null };
+  const panel = () => <TaskWeekPanel data={data} task={unplaced} monday={monday} today={monday} />;
+  hooks.goals.mockImplementation((_workspace, scope) => (scope.taskId ? { isPending: true } : {}));
+  const refresh = renderInEnglish(panel());
+  expect(hooks.goals).toHaveBeenLastCalledWith(null, { weekStart: monday });
+  expect(
+    screen.queryByRole("heading", { name: messages.time.taskWeek.currentGoals }),
+  ).not.toBeInTheDocument();
+  expect(screen.queryByRole("status")).not.toBeInTheDocument();
+
+  await userEvent.click(screen.getByText(messages.time.taskWeek.history));
+  expect(await screen.findByRole("status")).toHaveTextContent(messages.common.loading);
+  expect(hooks.goals).toHaveBeenLastCalledWith("family", { taskId: task.id });
+
+  hooks.goals.mockImplementation((_workspace, scope) => (scope.taskId ? { isError: true } : {}));
+  refresh(panel());
+  expect(screen.getByRole("alert")).toHaveTextContent(messages.time.taskWeek.loadError);
+
+  hooks.goals.mockReturnValue({});
+  refresh(panel());
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  expect(screen.getByText(messages.time.taskWeek.noHistory)).toBeVisible();
 });

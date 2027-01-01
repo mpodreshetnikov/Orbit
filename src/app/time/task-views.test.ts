@@ -215,6 +215,21 @@ describe("Time task view helpers", () => {
     expect(taskIdentifier(first)).toBe("task-a");
   });
 
+  it("keeps every current and former identifier with its own task", () => {
+    const former = { task_id: "task-a", identifier: "HOME-17", is_current: false };
+    const other = { task_id: "task-b", identifier: "HOME-18", is_current: true };
+    const later = { task_id: "task-a", identifier: "WORK-7", is_current: false };
+    const current = { task_id: "task-a", identifier: "STUDIO-4", is_current: true };
+
+    expect(aliasesByTask([former, other, later, current])).toEqual(
+      new Map([
+        ["task-a", [former, later, current]],
+        ["task-b", [other]],
+      ]),
+    );
+    expect(aliasesByTask([])).toEqual(new Map());
+  });
+
   it("filters the blocked view to open blocked tasks and excludes closed or archived blockers", () => {
     const openBlocked = task({ id: "task-blocked", title: "Open blocker" });
     const closedBlocked = task({

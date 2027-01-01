@@ -64,6 +64,26 @@ describe("task list selection", () => {
       { task_id: visible[taskBatchLimit].id, revision: taskBatchLimit + 1 },
     ]);
   });
+
+  it("carries an existing selection into phone mode and clears it when phone mode ends", () => {
+    const { result } = renderHook(useTaskListSelection);
+    const tasks = visible.slice(0, 3);
+    act(() => result.current.toggle(tasks[0].id, false, tasks));
+
+    act(() => result.current.togglePhone());
+    expect(result.current.phoneMode).toBe(true);
+    expect(result.current.items(tasks)).toEqual([{ task_id: tasks[0].id, revision: 1 }]);
+
+    act(() => result.current.toggle(tasks[2].id, true, tasks));
+    expect(result.current.items(tasks)).toEqual([
+      { task_id: tasks[0].id, revision: 1 },
+      { task_id: tasks[1].id, revision: 2 },
+      { task_id: tasks[2].id, revision: 3 },
+    ]);
+    act(() => result.current.togglePhone());
+    expect(result.current.phoneMode).toBe(false);
+    expect(result.current.items(tasks)).toEqual([]);
+  });
 });
 
 function phoneToolbar(attachGoal?: () => void) {

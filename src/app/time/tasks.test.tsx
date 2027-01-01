@@ -44,6 +44,8 @@ vi.mock("@/hooks/use-time-plans", async (load) => ({
 vi.mock("@/hooks/use-time-recurrences", async (load) => ({
   ...(await load<typeof import("@/hooks/use-time-recurrences")>()),
   useTimeRecurringPlanTask: () => ({}),
+  useTimeRecurrenceSeries: () => ({ data: [] }),
+  useTimeRecurrenceMutation: () => ({ isPending: false }),
 }));
 vi.mock("@/hooks/use-time-goals", async (load) => ({
   ...(await load<typeof import("@/hooks/use-time-goals")>()),
@@ -236,14 +238,14 @@ beforeEach(() => {
 afterEach(() => vi.useRealTimers());
 
 describe("Time tasks screen", () => {
-  it("creates a task in the selected team and project, then shows the saved task notice", async () => {
-    const { user, mutateAsync } = show();
-    await user.click(screen.getByRole("button", { name: "New task" }));
+  it("opens the created task from the saved notice even while its detail is loading", async () => {
+    const { refresh, mutateAsync } = show();
+    fireEvent.click(screen.getByRole("button", { name: "New task" }));
     const dialog = within(screen.getByRole("dialog"));
-    await user.type(dialog.getByLabelText("Task title"), "Inspect orchard");
-    await user.selectOptions(dialog.getByLabelText("Project"), "project-1");
-    await user.selectOptions(dialog.getByLabelText("Direction"), "direction-1");
-    await user.click(dialog.getByRole("button", { name: "Create" }));
+    fireEvent.change(dialog.getByLabelText("Task title"), { target: { value: "Inspect orchard" } });
+    fireEvent.change(dialog.getByLabelText("Project"), { target: { value: "project-1" } });
+    fireEvent.change(dialog.getByLabelText("Direction"), { target: { value: "direction-1" } });
+    await act(async () => fireEvent.click(dialog.getByRole("button", { name: "Create" })));
     expect(mutateAsync).toHaveBeenCalledWith(
       expect.objectContaining({
         type: "create",
@@ -253,7 +255,28 @@ describe("Time tasks screen", () => {
       }),
     );
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
-    expect(screen.getByRole("status")).toHaveTextContent("Task created.");
+    const notice = screen.getByRole("status");
+    expect(notice).toHaveTextContent("Task created.");
+
+    const created = { ...task, id: "task-new", title: "Inspect orchard", number: 2 };
+    hooks.useTimeTaskDetail.mockImplementation((_workspace, id) => ({
+      isPending: id === created.id,
+    }));
+    fireEvent.click(within(notice).getByRole("button", { name: "Open task" }));
+    expect(
+      within(screen.getByRole("dialog")).getByRole("heading", { name: "Loading..." }),
+    ).toBeVisible();
+
+    taskSnapshot([task, created]);
+    hooks.useTimeTaskDetail.mockImplementation((_workspace, id) => ({
+      data: id === created.id ? { ...detail, id, title: created.title } : undefined,
+    }));
+    refresh();
+    const card = screen.getByRole("dialog", { name: created.title });
+    expect(within(card).getByText("HOME-2", { exact: true })).toBeVisible();
+    fireEvent.click(within(card).getByRole("button", { name: "Close" }));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(screen.queryByText("Task created.")).not.toBeInTheDocument();
   });
 
   it("filters by title and shows the all-task view after a completed transition", async () => {
@@ -720,6 +743,267 @@ it("starts a phone reorder only after holding the grip", async () => {
     vi.useRealTimers();
     Reflect.deleteProperty(document, "elementFromPoint");
   }
+});
+
+async function pointerDrop(
+  source: string,
+  destination: string,
+  height: number,
+  preview?: () => void,
+) {
+  const grip = screen.getByRole("button", { name: `Drag to move ${source}` });
+  const destinationRow = screen.getByText(destination, { exact: true }).closest("li")!;
+  const bounds = vi
+    .spyOn(destinationRow, "getBoundingClientRect")
+    .mockReturnValue(new DOMRect(0, 100, 400, 40));
+  const hitTest = Object.getOwnPropertyDescriptor(document, "elementFromPoint");
+  Object.defineProperty(document, "elementFromPoint", {
+    configurable: true,
+    value: () => destinationRow,
+  });
+  const pointer = { pointerId: 7, pointerType: "mouse", button: 0, clientX: 24 };
+  try {
+    fireEvent.pointerDown(grip, { ...pointer, clientY: 200 });
+    fireEvent.pointerMove(grip, { ...pointer, clientY: 100 + height });
+    preview?.();
+    await act(async () => fireEvent.pointerUp(grip, { ...pointer, clientY: 100 + height }));
+  } finally {
+    if (hitTest) Object.defineProperty(document, "elementFromPoint", hitTest);
+    else Reflect.deleteProperty(document, "elementFromPoint");
+    bounds.mockRestore();
+  }
+}
+
+it("confirms a pointer move to an ungrouped project before saving", async () => {
+  const target = {
+    ...task,
+    id: "destination",
+    number: 2,
+    title: "Prepare berries",
+    project_id: "berries",
+    direction_id: null,
+  };
+  const batch = vi.fn().mockResolvedValue({
+    group_id: "drop-move",
+    results: [{ index: 0, status: "applied" }],
+  });
+  const { refresh, mutateAsync } = show({ mutateAsync: batch, isPending: false } as never, [
+    task,
+    target,
+  ]);
+  const catalog = hooks.useTimeCatalog();
+  hooks.useTimeCatalog.mockReturnValue({
+    ...catalog,
+    data: {
+      ...catalog.data,
+      projects: [
+        ...catalog.data.projects,
+        { ...catalog.data.projects[0], id: "berries", number: 2, name: "Berries" },
+      ],
+      teams: [...catalog.data.teams, { project_id: "berries", team_id: task.team_id }],
+    },
+  });
+  refresh();
+
+  await pointerDrop(task.title, target.title, 36);
+
+  const dialog = within(screen.getByRole("dialog", { name: "Move to Berries" }));
+  expect(dialog.getByText(task.title, { exact: true })).toBeVisible();
+  expect(mutateAsync).not.toHaveBeenCalled();
+  expect(batch).not.toHaveBeenCalled();
+  await act(async () => fireEvent.click(dialog.getByRole("button", { name: "Apply" })));
+  expect(batch).toHaveBeenCalledExactlyOnceWith({
+    items: [{ task_id: task.id, revision: task.revision }],
+    action: { type: "move", project_id: "berries", direction_id: null },
+  });
+  expect(await screen.findByText("1 changed · 0 unchanged · 0 failed")).toBeVisible();
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+});
+
+it.each([
+  { zone: "before", height: 4, offset: "2px", order: ["source", "task-1", "middle"] },
+  { zone: "after", height: 36, offset: "-2px", order: ["source", "middle"] },
+])(
+  "shows the insertion line $zone the whole task family",
+  async ({ zone, height, offset, order }) => {
+    const child = {
+      ...task,
+      id: "child",
+      number: 2,
+      title: "Choose seedlings",
+      parent_task_id: task.id,
+    };
+    const grandchild = {
+      ...task,
+      id: "grandchild",
+      number: 3,
+      title: "Check the seed packet",
+      parent_task_id: child.id,
+    };
+    const sibling = { ...task, id: "middle", number: 4, title: "Water trees", sort_order: 10 };
+    const source = {
+      ...task,
+      id: "source",
+      number: 5,
+      title: "Refill pond",
+      sort_order: 20,
+      revision: 6,
+    };
+    const rows = [task, child, grandchild, sibling, source];
+    const batch = vi.fn().mockResolvedValue({
+      group_id: "sort-family",
+      results: order.map((_, index) => ({ index, status: "applied" })),
+    });
+    show({ mutateAsync: batch, isPending: false } as never, rows, {
+      features: {
+        query: featureQuery({ labels: [], assignments: [], relations: [] }),
+        mutation: featureMutation(),
+      },
+    });
+    const marked = (zone === "before" ? task : grandchild).id;
+    const rowElements = rows.map(
+      (row) => [row.id, screen.getByText(row.title, { exact: true }).closest("li")!] as const,
+    );
+
+    await pointerDrop(source.title, task.title, height, () => {
+      for (const [id, row] of rowElements) {
+        expect(row.style.boxShadow).toBe(
+          id === marked ? `inset 0 ${offset} hsl(var(--primary))` : "",
+        );
+      }
+    });
+
+    expect(batch).toHaveBeenCalledExactlyOnceWith({
+      items: order.map((id) => ({ task_id: id, revision: id === source.id ? 6 : 1 })),
+      action: {
+        type: "reorder",
+        team_id: task.team_id,
+        project_id: task.project_id,
+        direction_id: task.direction_id,
+        parent_task_id: null,
+      },
+    });
+    expect(rowElements.map(([, row]) => row.style.boxShadow)).toEqual(["", "", "", "", ""]);
+  },
+);
+
+it("rejects drops onto a closed direction and onto the source itself", async () => {
+  const closed = {
+    ...task,
+    id: "closed-direction-task",
+    number: 2,
+    title: "Closed orchard",
+    direction_id: "closed-direction",
+  };
+  const batch = vi.fn();
+  const { refresh, mutateAsync } = show(
+    { mutateAsync: batch, isPending: false } as never,
+    [task, closed],
+    {
+      features: {
+        query: featureQuery({ labels: [], assignments: [], relations: [] }),
+        mutation: featureMutation(),
+      },
+    },
+  );
+  const catalog = hooks.useTimeCatalog();
+  hooks.useTimeCatalog.mockReturnValue({
+    ...catalog,
+    data: {
+      ...catalog.data,
+      directions: [
+        ...catalog.data.directions,
+        {
+          ...catalog.data.directions[0],
+          id: closed.direction_id,
+          name: "Closed",
+          closed_at: "2027-01-03",
+        },
+      ],
+    },
+  });
+  refresh();
+
+  expect(screen.getByText(closed.title, { exact: true })).toBeVisible();
+  expect(screen.queryByRole("button", { name: `Drag to move ${closed.title}` })).toBeNull();
+  await pointerDrop(task.title, closed.title, 20);
+  await pointerDrop(task.title, task.title, 20);
+
+  expect(mutateAsync).not.toHaveBeenCalled();
+  expect(batch).not.toHaveBeenCalled();
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+});
+
+it("limits archived selections to restoration or trash and clears the selection when changing views", () => {
+  const archived = {
+    ...task,
+    id: "archived",
+    number: 2,
+    title: "Collect apples",
+    state_id: done.id,
+    archived_at: "2027-01-03T00:00:00Z",
+  };
+  show({ mutateAsync: vi.fn(), isPending: false } as never, [task, archived]);
+  const view = screen.getByLabelText("View");
+  fireEvent.change(view, { target: { value: "archive" } });
+  const selection = () => screen.getByRole("checkbox", { name: `Select ${archived.title}` });
+  fireEvent.click(selection());
+  fireEvent.click(screen.getByRole("button", { name: "Bulk edit" }));
+  const bulkDialog = within(screen.getByRole("dialog", { name: "Bulk edit" }));
+  const action = bulkDialog.getByLabelText("Action");
+  expect(
+    within(action)
+      .getAllByRole("option")
+      .map((option) => option.textContent),
+  ).toEqual(["Choose an action", "Restore from archive", "Move to Trash"]);
+  fireEvent.click(bulkDialog.getByRole("button", { name: "Cancel" }));
+  expect(selection()).toBeChecked();
+  fireEvent.change(view, { target: { value: "active" } });
+  expect(screen.getByText(task.title, { exact: true })).toBeVisible();
+  fireEvent.change(view, { target: { value: "archive" } });
+  expect(selection()).not.toBeChecked();
+});
+
+it.each([
+  ["Move…", "Change project", "Apply", { type: "move", project_id: null, direction_id: null }],
+  ["Move to Trash", "Move to Trash", "Move to Trash", { type: "trash", keep_children: true }],
+] as const)("opens the root task's %s form", async (item, title, apply, action) => {
+  const child = {
+    ...task,
+    id: "child",
+    number: 2,
+    title: "Order trees",
+    parent_task_id: task.id,
+  };
+  const batch = vi.fn().mockResolvedValue({
+    group_id: "row-batch",
+    results: [{ index: 0, status: "applied" }],
+  });
+  show({ mutateAsync: batch, isPending: false } as never, [task, child], {
+    features: {
+      query: featureQuery({ labels: [], assignments: [], relations: [] }),
+      mutation: featureMutation(),
+    },
+  });
+  fireEvent.keyDown(screen.getByRole("button", { name: `Actions for ${task.title}` }), {
+    key: "Enter",
+  });
+  fireEvent.click(screen.getByRole("menuitem", { name: item }));
+  const dialog = within(screen.getByRole("dialog", { name: title }));
+  expect(dialog.getByText(task.title, { exact: true })).toBeVisible();
+  if (action.type === "move") {
+    fireEvent.change(dialog.getByLabelText("Project"), { target: { value: "none" } });
+  } else {
+    const family = dialog.getByLabelText("Subtasks");
+    expect(family).toHaveDisplayValue("Move subtasks to Trash with their parent");
+    fireEvent.change(family, { target: { value: "keep" } });
+  }
+  await act(async () => fireEvent.click(dialog.getByRole("button", { name: apply })));
+  expect(batch).toHaveBeenCalledExactlyOnceWith({
+    items: [{ task_id: task.id, revision: task.revision }],
+    action,
+  });
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
 });
 
 describe("Task screen boundaries", () => {
@@ -1524,6 +1808,73 @@ it("resets dependent filters and hands off deleted tasks without changing the cu
   expect(screen.getByText(task.title, { exact: true })).toBeVisible();
 });
 
+it("keeps workspace labels across teams and resets a team-specific label when it is unavailable", () => {
+  const otherTeam = { ...workspace.teams[0], id: "work", key: "WORK", name: "Work" };
+  const otherState = { ...todo, id: "work-todo", name: "Work queue", team_id: otherTeam.id };
+  const other = {
+    ...task,
+    id: "other",
+    title: "Send report",
+    team_id: otherTeam.id,
+    state_id: otherState.id,
+  };
+  const shared = {
+    id: "shared-label",
+    name: "Urgent review",
+    team_id: null,
+    color: "#0284c7",
+    archived_at: null,
+    is_group: false,
+    parent_label_id: null,
+    revision: 1,
+  };
+  const home = { ...shared, id: "home-label", name: "Yard work", team_id: task.team_id };
+  const { refresh } = show(undefined, [task, other], {
+    features: {
+      query: featureQuery({
+        labels: [shared, home],
+        assignments: [
+          { task_id: other.id, label_id: shared.id },
+          { task_id: task.id, label_id: home.id },
+        ],
+        relations: [],
+      }),
+      mutation: featureMutation(),
+    },
+    initialWorkspace: {
+      ...workspace,
+      teams: [...workspace.teams, otherTeam],
+      links: [...workspace.links, { ...workspace.links[0], team_id: otherTeam.id }],
+    },
+  });
+  taskSnapshot([task, other], { states: [todo, done, otherState] });
+  refresh();
+
+  fireEvent.click(screen.getByRole("button", { name: /More filters/ }));
+  const label = screen.getByLabelText("Filter by label");
+  const team = screen.getByLabelText("Filter by team");
+  fireEvent.change(label, { target: { value: shared.id } });
+  fireEvent.change(team, { target: { value: otherTeam.id } });
+  expect(label).toHaveValue(shared.id);
+  expect(screen.getByText(other.title, { exact: true })).toBeVisible();
+
+  fireEvent.change(team, { target: { value: task.team_id } });
+  expect(label).toHaveValue(shared.id);
+  expect(screen.getByRole("status")).toHaveTextContent("No tasks match these filters.");
+  fireEvent.change(label, { target: { value: home.id } });
+  expect(screen.getByText(task.title, { exact: true })).toBeVisible();
+
+  fireEvent.change(team, { target: { value: otherTeam.id } });
+  expect(label).toHaveValue("");
+  expect(within(label).queryByRole("option", { name: "Yard work · Home" })).toBeNull();
+  expect(screen.getByText(other.title, { exact: true })).toBeVisible();
+
+  fireEvent.change(team, { target: { value: "" } });
+  expect(label).toHaveValue("");
+  expect(screen.getByText(task.title, { exact: true })).toBeVisible();
+  expect(screen.getByText(other.title, { exact: true })).toBeVisible();
+});
+
 it.each([
   ["todo", false, ["todo", "done"]],
   ["triage", false, ["todo", "done", "triage"]],
@@ -2016,6 +2367,47 @@ it("opens and adds the detail task to a goal for the workspace week", async () =
   expect(schedule.getByLabelText("Date", { exact: true })).toHaveValue("2027-01-03");
   expect(schedule.getByText("HOME-1 · Plan garden")).toBeVisible();
 });
+
+it.each(["row", "detail"] as const)(
+  "opens a recurrence from the task %s with its displayed placement and local date",
+  (entry) => {
+    vi.setSystemTime(new Date("2027-01-04T02:00:00Z"));
+    show(undefined, [task], {
+      planning: true,
+      initialWorkspace: {
+        ...workspace,
+        settings: { ...workspace.settings, time_zone: "America/Los_Angeles" },
+      },
+    });
+    const updated = { title: "Revised garden layout", project_id: null, direction_id: null };
+    hooks.useTimeTaskDetail.mockReturnValue({ data: { ...detail, ...updated, revision: 3 } });
+
+    if (entry === "row") {
+      fireEvent.keyDown(screen.getByRole("button", { name: `Actions for ${task.title}` }), {
+        key: "Enter",
+      });
+      fireEvent.click(screen.getByRole("menuitem", { name: messages.time.repeat.repeat }));
+    } else {
+      fireEvent.click(screen.getByText(task.title, { exact: true }));
+      fireEvent.click(
+        within(screen.getByRole("region", { name: "Planning" })).getByRole("button", {
+          name: messages.time.repeat.repeat,
+        }),
+      );
+    }
+
+    const modal = screen.getByRole("dialog", { name: messages.time.repeat.create });
+    const form = within(modal);
+    expect(form.getByLabelText(messages.time.repeat.startsOn)).toHaveValue("2027-01-03");
+    expect(form.getByLabelText(messages.time.planner.slotTitle)).toHaveValue(
+      entry === "row" ? task.title : updated.title,
+    );
+    expect(form.getByLabelText("Project")).toHaveValue(entry === "row" ? task.project_id : "");
+    expect(form.getByLabelText("Direction")).toHaveValue(entry === "row" ? task.direction_id : "");
+    fireEvent.click(form.getByRole("button", { name: messages.common.cancel }));
+    expect(modal).not.toBeInTheDocument();
+  },
+);
 
 it("builds bulk-edit choices from the selected team's workflow and available entities", () => {
   const agent = { ...member, id: "agent", display_name: "Robot", kind: "agent" as const };

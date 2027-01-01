@@ -1,5 +1,5 @@
 import React from "react";
-import { act, render, renderHook, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, renderHook, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createTranslator, NextIntlClientProvider } from "next-intl";
 import { describe, expect, it, vi } from "vitest";
@@ -198,6 +198,26 @@ describe("task batch actions", () => {
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     expect(mutateAsync).toHaveBeenLastCalledWith({ undo: "change-group" });
   });
+
+  it.each([
+    new TimeTaskError("42501"),
+    Object.assign(new Error("Unexpected update failure"), { code: "PT409" }),
+  ])("keeps Undo available after a non-stale failure", async (failure) => {
+    const { batch, mutateAsync } = makeBatch();
+    mutateAsync.mockResolvedValueOnce(applied).mockRejectedValueOnce(failure);
+    renderFeedback(batch);
+
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Apply changes" })));
+    const undo = screen.getByRole("button", { name: labels("undo") });
+    await act(async () => fireEvent.click(undo));
+
+    expect(screen.getByRole("alert")).toHaveTextContent(labels("errors.undoFailed"));
+    expect(screen.getByRole("status")).toHaveTextContent(
+      labels("report", { applied: 2, skipped: 0, failed: 0 }),
+    );
+    expect(undo).toBeEnabled();
+    expect(mutateAsync).toHaveBeenLastCalledWith({ undo: "change-group" });
+  });
 });
 
 describe("task batch report details", () => {
@@ -221,25 +241,28 @@ describe("task batch report details", () => {
     expect(items[0]).toHaveTextContent(labels("placementReset"));
   });
 
-  it("labels failures individually and omits the identifier separator when absent", async () => {
+  it.each([
+    ["forbidden", "errors.forbidden"],
+    ["subtask_completion_choice_required", "errors.family"],
+    ["invalid", "errors.invalid"],
+  ] as const)("shows the %s failure next to the correct task", async (code, message) => {
     const { batch, mutateAsync } = makeBatch();
     mutateAsync.mockResolvedValue({
       group_id: null,
       results: [
         { index: 0, status: "failed", code: "stale_revision" },
-        { index: 1, status: "failed", code: "forbidden" },
+        { index: 1, status: "failed", code },
       ],
     });
-    const user = userEvent.setup();
     renderFeedback(batch);
 
-    await user.click(screen.getByRole("button", { name: "Apply changes" }));
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Apply changes" })));
 
-    const list = within(await screen.findByRole("list"));
-    expect(list.getByText("OPS-1 · Plan the release")).toBeVisible();
-    expect(list.getByText("Prepare the checklist", { exact: true })).toBeVisible();
-    expect(list.getByText(labels("errors.stale"))).toBeVisible();
-    expect(list.getByText(labels("errors.forbidden"))).toBeVisible();
+    const [release, checklist] = within(await screen.findByRole("list")).getAllByRole("listitem");
+    expect(within(release).getByText("OPS-1 · Plan the release")).toBeVisible();
+    expect(within(release).getByText(labels("errors.stale"))).toBeVisible();
+    expect(within(checklist).getByText("Prepare the checklist", { exact: true })).toBeVisible();
+    expect(within(checklist).getByText(labels(message))).toBeVisible();
     expect(screen.queryByRole("button", { name: labels("undo") })).not.toBeInTheDocument();
   });
 });

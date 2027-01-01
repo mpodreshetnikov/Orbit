@@ -46,41 +46,51 @@ type TaskBatchEntry = {
 export type TaskBatchResult = { group_id: string | null; results: TaskBatchEntry[] };
 type TaskBatchRequest = { items: TaskBatchItem[]; action: TaskBatchAction } | { undo: string };
 
-function object(value: Json | undefined) {
-  return typeof value === "object" && value !== null && !Array.isArray(value) ? value : null;
+function readObject(value: Json) {
+  if (
+    Array.isArray(value) ||
+    value === null ||
+    // Stryker disable next-line ConditionalExpression: scalar JSON lacks the required named fields and fails result validation.
+    typeof value !== "object"
+  ) {
+    throw new TimeTaskError();
+  }
+  return value;
+}
+
+function isInteger(value: Json | undefined): value is number {
+  return Number.isInteger(value);
 }
 
 function readResult(value: Json, itemCount: number): TaskBatchResult {
-  const result = object(value);
+  const { group_id, results } = readObject(value);
   if (
-    !result ||
-    (result.group_id !== null && typeof result.group_id !== "string") ||
-    !Array.isArray(result.results) ||
-    result.results.length !== itemCount
+    (group_id !== null && typeof group_id !== "string") ||
+    !Array.isArray(results) ||
+    results.length !== itemCount
   ) {
     throw new TimeTaskError();
   }
   const seen = new Set<number>();
-  const entries = result.results.map((value): TaskBatchEntry => {
-    const row = object(value);
+  const entries = results.map((value): TaskBatchEntry => {
+    const row = readObject(value);
+    const index = row.index;
     if (
-      !row ||
-      typeof row.index !== "number" ||
-      !Number.isInteger(row.index) ||
-      row.index < 0 ||
-      row.index >= itemCount ||
-      seen.has(row.index) ||
+      !isInteger(index) ||
+      index < 0 ||
+      index >= itemCount ||
+      seen.has(index) ||
       (row.status !== "applied" && row.status !== "skipped" && row.status !== "failed")
     ) {
       throw new TimeTaskError();
     }
-    seen.add(row.index);
-    const entry: TaskBatchEntry = { index: row.index, status: row.status };
+    seen.add(index);
+    const entry: TaskBatchEntry = { index, status: row.status };
     if (typeof row.code === "string") entry.code = row.code;
     if (row.warning === "placement_reset") entry.warning = row.warning;
     return entry;
   });
-  return { group_id: result.group_id, results: entries };
+  return { group_id, results: entries };
 }
 
 export function useTimeTaskBatch(workspaceId: string) {

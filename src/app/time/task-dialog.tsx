@@ -109,13 +109,11 @@ export function TaskCreateDialog({
   const locked = Boolean(initial.parent);
   const canCreate = teams.some((team) => team.id === teamId);
   const availableProject = projects.some((project) => project.id === projectId);
+  const availableDirection = directions.some(
+    (direction) => direction.id === directionId && direction.projectId === projectId,
+  );
   const invalidProject = !locked && Boolean(projectId) && !availableProject;
-  const invalidDirection =
-    !locked &&
-    Boolean(directionId) &&
-    !directions.some(
-      (direction) => direction.id === directionId && direction.projectId === projectId,
-    );
+  const invalidDirection = !locked && Boolean(directionId) && !availableDirection;
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -125,13 +123,7 @@ export function TaskCreateDialog({
       ? { parent_task_id: initial.parent.id }
       : {
           project_id: availableProject ? projectId : null,
-          direction_id:
-            availableProject &&
-            directions.some(
-              (direction) => direction.id === directionId && direction.projectId === projectId,
-            )
-              ? directionId
-              : null,
+          direction_id: availableProject && availableDirection ? directionId : null,
         };
     void save({ type: "create", title, teamId, requestId, fields }).then((success) => {
       if (success) close();

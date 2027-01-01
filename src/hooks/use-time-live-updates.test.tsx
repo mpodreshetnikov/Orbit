@@ -152,6 +152,7 @@ it("coalesces valid updates, ignores unknown features, and moves to a fresh work
   const receive = io.on.mock.calls[0][2];
   act(() => {
     receive({ new: { feature: 12 } });
+    receive({ new: { feature: ["inbox"] } });
     receive({ new: { feature: "toString" } });
     vi.advanceTimersByTime(50);
   });

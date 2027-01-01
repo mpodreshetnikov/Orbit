@@ -313,6 +313,24 @@ describe("Time task mutations", () => {
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
   });
 
+  it("rejects a denied task creation and invalidates only the affected workspace data", async () => {
+    const { wrapper, cache } = setup();
+    const local = ["time-tasks", "user-a", "workspace-a", "list"];
+    const remote = ["time-tasks", "user-a", "workspace-b", "list"];
+    const catalog = ["time-catalog", "user-a", "workspace-a", "projects"];
+    for (const key of [local, remote, catalog]) cache.setQueryData(key, []);
+    io.failures.time_create_task = { code: "42501" };
+    const { result } = renderHook(() => useTimeTaskMutation("workspace-a"), { wrapper });
+
+    await expect(result.current.mutateAsync(cases[0][0])).rejects.toMatchObject({
+      code: "42501",
+    });
+    expect(cache.getQueryState(local)?.isInvalidated).toBe(true);
+    expect(cache.getQueryState(remote)?.isInvalidated).toBe(false);
+    expect(cache.getQueryState(catalog)?.isInvalidated).toBe(false);
+    expect(io.rpc).toHaveBeenCalledTimes(1);
+  });
+
   it("does not send a request when signed out and refetches only on a conflict or denial", async () => {
     const { wrapper, cache } = setup();
     const invalidate = vi.spyOn(cache, "invalidateQueries");

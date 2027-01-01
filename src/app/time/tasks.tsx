@@ -742,12 +742,18 @@ export function TimeTasks({
         className={cn(
           "flex min-w-0 items-center gap-1 border-b p-1 last:border-b-0 sm:gap-2 sm:px-2",
           selectedForBatch && "bg-muted/50",
-          drop === "before" && "shadow-[inset_0_2px_var(--color-primary)]",
-          drop === "after" && "shadow-[inset_0_-2px_var(--color-primary)]",
           (drop === "inside" || drop === "move" || drop === "topLevel") &&
             "bg-primary/10 ring-2 ring-inset ring-primary",
         )}
-        style={depth > 0 ? { marginInlineStart: depth * 20 } : undefined}
+        style={{
+          marginInlineStart: depth > 0 ? depth * 20 : undefined,
+          boxShadow:
+            drop === "before"
+              ? "inset 0 2px hsl(var(--primary))"
+              : drop === "after"
+                ? "inset 0 -2px hsl(var(--primary))"
+                : undefined,
+        }}
       >
         {batch && writableTeam(task) && (
           <TaskSelectionBox
@@ -1128,8 +1134,11 @@ export function TimeTasks({
                 label={t("teamFilter")}
                 value={teamFilter}
                 onChange={(event) => {
-                  setTeamFilter(event.target.value);
+                  const teamId = event.target.value;
+                  setTeamFilter(teamId);
                   setStateFilter("");
+                  const labelTeamId = labelsById.get(labelFilter)?.team_id;
+                  if (teamId && labelTeamId && labelTeamId !== teamId) setLabelFilter("");
                 }}
               >
                 <option value="">{t("allTeams")}</option>

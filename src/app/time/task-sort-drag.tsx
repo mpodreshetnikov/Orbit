@@ -87,19 +87,19 @@ export function useTaskSortDrag({
       if (gesture?.timer !== undefined) window.clearTimeout(gesture.timer);
       if (gesture?.frame !== undefined) window.cancelAnimationFrame(gesture.frame);
     };
+    // Stryker disable next-line ArrayDeclaration: both [] and one constant string keep the listener for the mounted lifetime.
   }, []);
 
   function hovered(gesture: Gesture) {
     const { x, y } = gesture.point;
     const element = document.elementFromPoint?.(x, y)?.closest<HTMLElement>("[data-task-sort-row]");
-    const id = element?.dataset.taskSortRow;
-    return id && element
-      ? resolve.current(gesture.source, id, y, element.getBoundingClientRect())
-      : undefined;
+    if (!element) return;
+    const id = element.dataset.taskSortRow;
+    return id ? resolve.current(gesture.source, id, y, element.getBoundingClientRect()) : undefined;
   }
 
   function tick(gesture: Gesture) {
-    if (active.current !== gesture || !gesture.active) return;
+    if (active.current !== gesture) return;
     edgeScroll(gesture.point, gesture.scrollable);
     const drop = hovered(gesture);
     setPreview((previous) =>
