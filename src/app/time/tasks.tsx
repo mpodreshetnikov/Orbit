@@ -1587,6 +1587,18 @@ export function TimeTasks({
     />
   );
 
+  const featureLoadFeedback = features?.query.isError && !offline && (
+    <div
+      role="alert"
+      className="flex items-center justify-between gap-2 rounded-lg border p-3 text-sm"
+    >
+      {t("featureLoadError")}
+      <Button size="sm" variant="outline" onClick={() => void features.query.refetch()}>
+        {common("retry")}
+      </Button>
+    </div>
+  );
+
   const renderList = () => (
     <>
       {renderFilters()}
@@ -1621,17 +1633,7 @@ export function TimeTasks({
           {error}
         </p>
       )}
-      {features?.query.isError && !offline && (
-        <div
-          role="alert"
-          className="flex items-center justify-between gap-2 rounded-lg border p-3 text-sm"
-        >
-          {t("featureLoadError")}
-          <Button size="sm" variant="outline" onClick={() => void features.query.refetch()}>
-            {common("retry")}
-          </Button>
-        </div>
-      )}
+      {featureLoadFeedback}
       {relatedError && !selected && !managingLabels && (
         <p role="alert" className="text-sm text-destructive">
           {relatedError}
@@ -1937,6 +1939,7 @@ export function TimeTasks({
             }}
             descriptionDrafts={descriptionDrafts.current}
             statusDisabled={!featureReady}
+            statusFeedback={taskOverlay && featureLoadFeedback}
             blockers={
               isClosedTask(stateById.get(selected.state_id))
                 ? undefined

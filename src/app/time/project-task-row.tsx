@@ -26,7 +26,6 @@ import {
 } from "./task-timing";
 import { TaskTransitionDialog, taskTransitionIntent, type TaskTransition } from "./task-transition";
 import {
-  aliasesByTask,
   isClosedTask,
   localizedState,
   taskChildren,
@@ -74,10 +73,13 @@ export function ProjectTaskRowsProvider({
   const mutation = useTimeTaskMutation(workspaceId);
   const [transition, setTransition] = useState<TaskTransition>();
   const [completionId, setCompletionId] = useState<string>();
-  const tasks = query.data?.tasks ?? [];
-  const taskById = new Map(tasks.map((task) => [task.id, task]));
-  const childrenById = taskChildren(tasks);
-  const aliases = aliasesByTask(query.data?.identifiers ?? []);
+  const taskById = new Map(query.data?.tasks.map((task) => [task.id, task]));
+  const childrenById = query.data ? taskChildren(query.data.tasks) : new Map<string, TimeTask[]>();
+  const identifiers = new Map(
+    query.data?.identifiers
+      .filter((item) => item.is_current)
+      .map((item) => [item.task_id, item.identifier]),
+  );
   const teamKeys = new Map(data.teams.map((team) => [team.id, team.key]));
   const joined = new Set(
     data.links.filter((link) => link.member_id === data.me.id).map((link) => link.team_id),
@@ -85,8 +87,11 @@ export function ProjectTaskRowsProvider({
   const activeTeams = new Set(
     data.teams.filter((team) => !team.archived_at && joined.has(team.id)).map((team) => team.id),
   );
-  const states = query.data?.states ?? [];
-  const stateById = new Map(states.map((state) => [state.id, state]));
+  const states = query.data?.states;
+  const stateById = new Map(states?.map((state) => [state.id, state]));
+  const policyByTeam = new Map(
+    query.data?.teams.map((team) => [team.id, team.subtask_close_policy]),
+  );
   const blockers = groupByTask(features.data?.relations ?? [], (relation) =>
     relation.type === "blocks" ? relation.related_task_id : null,
   );
@@ -104,11 +109,7 @@ export function ProjectTaskRowsProvider({
         : null;
 
   function identifier(task: TimeTask) {
-    return taskIdentifier(
-      task,
-      teamKeys.get(task.team_id),
-      aliases.get(task.id)?.find((item) => item.is_current)?.identifier,
-    );
+    return taskIdentifier(task, teamKeys.get(task.team_id), identifiers.get(task.id));
   }
 
   async function apply(intent: TaskTransition, mode?: "parent" | "all") {
@@ -145,8 +146,7 @@ export function ProjectTaskRowsProvider({
       task,
       state,
       current: stateById.get(task.state_id),
-      policy:
-        query.data?.teams.find((team) => team.id === task.team_id)?.subtask_close_policy ?? "ask",
+      policy: policyByTeam.get(task.team_id) ?? "ask",
       openSubtasks: taskDescendants(task.id, childrenById).filter(
         (child) => !child.archived_at && !isClosedTask(stateById.get(child.state_id)),
       ),
@@ -166,22 +166,22 @@ export function ProjectTaskRowsProvider({
     const state = stateById.get(task.state_id);
     const writable =
       canWrite && !query.isError && !task.archived_at && activeTeams.has(task.team_id);
+    const closed = Boolean(task.completed_at || task.canceled_at || isClosedTask(state));
     const next =
-      !state?.is_duplicate_state &&
-      features.data &&
-      !features.isError &&
-      states.find(
-        (candidate) =>
-          candidate.team_id === task.team_id &&
-          candidate.is_type_default &&
-          candidate.type === (isClosedTask(state) ? "unstarted" : "completed"),
-      );
+      writable && !state?.is_duplicate_state && features.data && !features.isError
+        ? states?.find(
+            (candidate) =>
+              candidate.team_id === task.team_id &&
+              candidate.is_type_default &&
+              candidate.type === (closed ? "unstarted" : "completed"),
+          )
+        : undefined;
     return {
       identifier: identifier(task),
       state,
       writable,
       busy: busy || offline,
-      toggleStatus: next && writable ? () => requestStatus(task, next) : undefined,
+      toggleStatus: next ? () => requestStatus(task, next) : undefined,
     };
   }
 

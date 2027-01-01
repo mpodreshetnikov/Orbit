@@ -49,6 +49,10 @@ export type TaskCreateContext = {
   parent?: TimeTask;
 };
 type SaveAction = (action: TimeTaskAction) => Promise<boolean>;
+type TaskCreateAction = Extract<TimeTaskAction, { type: "create" }>;
+export type TaskCreateSubmission = TaskCreateAction & {
+  fields: NonNullable<TaskCreateAction["fields"]>;
+};
 const noTaskChoices: readonly TaskChoice[] = [];
 
 function subscribeOnline(onChange: () => void) {
@@ -126,7 +130,7 @@ export function TaskCreateDialog({
   offline: boolean;
   error: string | null;
   close: () => void;
-  save: SaveAction;
+  save: (action: TaskCreateSubmission) => Promise<boolean>;
 }) {
   const t = useTranslations("time.task");
   const common = useTranslations("common");
@@ -320,6 +324,7 @@ export function TaskCard({
   placement,
   descriptionDrafts,
   statusDisabled,
+  statusFeedback,
   blockers = [],
   save,
   resetError,
@@ -351,6 +356,7 @@ export function TaskCard({
   placement?: TaskCardPlacement;
   descriptionDrafts?: Map<string, TaskDescriptionDraft>;
   statusDisabled?: boolean;
+  statusFeedback?: ReactNode;
   blockers?: { id: string; label: string }[];
   save: SaveAction;
   resetError: () => void;
@@ -535,6 +541,7 @@ export function TaskCard({
             {[team, project, direction].filter(Boolean).join(" · ")}
           </SheetDescription>
         </SheetHeader>
+        {statusFeedback}
         <TaskSelect
           label={t("status")}
           value={detail.state_id}

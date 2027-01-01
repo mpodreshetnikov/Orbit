@@ -299,24 +299,36 @@ export function TimeCatalog({
     }
   }, [projectId, currentProjectVisible, catalog.data]);
 
-  function openProject(id: string, origin = id) {
+  function openProject(id: string, origin = id, revealDirectionId?: string) {
     catalogPosition.current = rememberPosition(origin);
     setProjectId(id);
     setProjectSearch("");
     setShowClosed(false);
     setCreatedTask(undefined);
-    setExpanded(storedBranches(branchStorage(id)));
+    const saved = storedBranches(branchStorage(id));
+    if (revealDirectionId) changeExpansion(expandThrough(revealDirectionId, saved), id);
+    else setExpanded(saved);
     restorePosition.current = { ids: [], scrollTop: 0 };
   }
 
-  function changeExpansion(next: Set<string>) {
+  function changeExpansion(next: Set<string>, id = projectId) {
     setExpanded(next);
-    if (!projectId) return;
+    if (!id) return;
     try {
-      localStorage.setItem(branchStorage(projectId), JSON.stringify([...next]));
+      localStorage.setItem(branchStorage(id), JSON.stringify([...next]));
     } catch {
       // The current view still keeps the expanded branches.
     }
+  }
+
+  function expandThrough(directionId: string, branches: Set<string>) {
+    const next = new Set(branches);
+    let direction = directionsById.get(directionId);
+    while (direction) {
+      next.add(direction.id);
+      direction = directionsById.get(direction.parentId ?? "");
+    }
+    return next;
   }
 
   function toggleBranch(id: string) {
@@ -1397,16 +1409,9 @@ export function TimeCatalog({
           data={data}
           onClose={() => setTaskDialog(undefined)}
           onCreated={(id, directionId) => {
-            if (!current) openProject(taskDialog.projectId, taskDialog.projectId);
-            else if (directionId && !projectQuery) {
-              const next = new Set(expanded);
-              let direction = directionsById.get(directionId);
-              while (direction) {
-                next.add(direction.id);
-                direction = directionsById.get(direction.parentId ?? "");
-              }
-              changeExpansion(next);
-            }
+            if (!current) openProject(taskDialog.projectId, taskDialog.projectId, directionId);
+            else if (directionId && !projectQuery)
+              changeExpansion(expandThrough(directionId, expanded));
             setCreatedTask(id);
             if (restorePosition.current) {
               restorePosition.current.ids.unshift(id);
