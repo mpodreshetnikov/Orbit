@@ -49,8 +49,14 @@ function createDialog(overrides: Partial<ComponentProps<typeof TaskCreateDialog>
     close,
     ...overrides,
   };
-  render(localized(<TaskCreateDialog {...props} />));
-  return { save, close };
+  const { rerender } = render(localized(<TaskCreateDialog {...props} />));
+  return {
+    save,
+    close,
+    update(next: Partial<ComponentProps<typeof TaskCreateDialog>>) {
+      rerender(localized(<TaskCreateDialog {...props} {...next} />));
+    },
+  };
 }
 
 function submitForm(title = "Plan a release") {
@@ -162,6 +168,90 @@ describe("create a Time task", () => {
     });
     expect(close).toHaveBeenCalledOnce();
   });
+
+  it("keeps an unscoped single team and the project selector editable", () => {
+    createDialog({ teams: [teams[0]] });
+    const team = screen.getByRole("combobox", { name: labels.team });
+    expect(team).toBeEnabled();
+    expect(team).toHaveValue(teams[0].id);
+    expect(within(team).getAllByRole("option")).toHaveLength(1);
+    expect(screen.getByRole("combobox", { name: labels.project })).toBeEnabled();
+  });
+
+  it("allows switching between two eligible teams without unlocking the project", async () => {
+    const onTeamChange = vi.fn();
+    const { save } = createDialog({
+      initial: { projectId: projects[0].id, teamId: teams[0].id },
+      projectScope: { chooseTeamAgain: false, onTeamChange },
+    });
+    const team = screen.getByRole("combobox", { name: labels.team });
+    const project = screen.getByRole("combobox", { name: labels.project });
+    expect(team).toBeEnabled();
+    expect(project).toBeDisabled();
+    expect(project).toHaveValue(projects[0].id);
+    expect(
+      within(team)
+        .getAllByRole("option")
+        .map((option) => option.textContent),
+    ).toEqual([teams[0].name, teams[1].name]);
+
+    fireEvent.change(team, { target: { value: teams[1].id } });
+    expect(team).toHaveValue(teams[1].id);
+    expect(onTeamChange).toHaveBeenCalledOnce();
+    await act(async () => submitForm());
+    expect(save).toHaveBeenCalledExactlyOnceWith({
+      type: "create",
+      title: "Plan a release",
+      teamId: teams[1].id,
+      requestId: expect.any(String),
+      fields: { project_id: projects[0].id, direction_id: null },
+    });
+  });
+
+  it.each([
+    ["the chosen team disappears", teams[1], false],
+    ["the server asks for confirmation again", teams[0], true],
+  ] as const)(
+    "keeps the draft and requires a new selection when %s",
+    async (_, remaining, chooseTeamAgain) => {
+      const onTeamChange = vi.fn();
+      const projectScope = { chooseTeamAgain: false, onTeamChange };
+      const { save, update } = createDialog({
+        initial: { projectId: projects[0].id, teamId: teams[0].id },
+        teams: [teams[0]],
+        projectScope,
+      });
+      const title = screen.getByRole("textbox", { name: labels.title });
+      const team = screen.getByRole("combobox", { name: labels.team });
+      const create = screen.getByRole("button", { name: labels.create });
+      expect(team).toBeDisabled();
+      fireEvent.change(title, { target: { value: "A draft worth keeping" } });
+
+      update({ teams: [remaining], projectScope: { chooseTeamAgain, onTeamChange } });
+
+      expect(title).toHaveValue("A draft worth keeping");
+      expect(team).toBeEnabled();
+      expect(team).toHaveValue("");
+      expect(within(team).getByRole("option", { name: labels.chooseTeam })).toBeDisabled();
+      expect(create).toBeDisabled();
+      fireEvent.change(team, { target: { value: remaining.id } });
+      update({ teams: [remaining], projectScope });
+      expect(team).toHaveValue(remaining.id);
+      expect(team).toBeDisabled();
+      expect(
+        within(team).queryByRole("option", { name: labels.chooseTeam }),
+      ).not.toBeInTheDocument();
+
+      await act(async () => fireEvent.click(create));
+      expect(save).toHaveBeenCalledExactlyOnceWith({
+        type: "create",
+        title: "A draft worth keeping",
+        teamId: remaining.id,
+        requestId: expect.any(String),
+        fields: { project_id: projects[0].id, direction_id: null },
+      });
+    },
+  );
 
   it.each([true, false])("handles Escape with an active save set to %s", (busy) => {
     const { close } = createDialog({ busy, error: "The prior save failed" });
@@ -297,6 +387,22 @@ function taskCard(overrides: Partial<ComponentProps<typeof TaskCard>> = {}) {
     },
   };
 }
+
+it("enters edit mode once after saving becomes available and stays closed after Cancel", () => {
+  const { save, update } = taskCard({ initialEdit: true, busy: true });
+  expect(screen.queryByRole("textbox", { name: labels.title })).not.toBeInTheDocument();
+
+  update({ busy: false });
+
+  const title = screen.getByRole("textbox", { name: labels.title });
+  expect(title).toHaveValue(detail.title);
+  fireEvent.change(title, { target: { value: "Unsaved planting plan" } });
+  expect(title).toHaveValue("Unsaved planting plan");
+  fireEvent.click(screen.getByRole("button", { name: messages.common.cancel }));
+  expect(screen.queryByRole("textbox", { name: labels.title })).not.toBeInTheDocument();
+  expect(screen.getByRole("heading", { name: detail.title })).toBeVisible();
+  expect(save).not.toHaveBeenCalled();
+});
 
 describe("Time task card placement", () => {
   const delegateLabel = messages.time.taskEditor.delegate;
