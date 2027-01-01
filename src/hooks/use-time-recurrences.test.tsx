@@ -128,6 +128,8 @@ it("preserves the original date of each nearest occurrence across a full results
     cache.getQueryData(["time-plans", "actor", workspace, "recurrence-nearest", member, today]),
   ).toEqual(nearest);
   expect(requests.map(({ params }) => params.get("offset"))).toEqual(["0", "500"]);
+  const firstPageSize = Number(requests[0].params.get("limit"));
+  expect(Number(requests[1].params.get("offset"))).toBe(firstPageSize);
   for (const { params } of requests) {
     expect(params.get("order")).toBe("plan_date.asc,id.asc");
     expect(params.get("plan_date")).toBe("gte.2028-03-01");

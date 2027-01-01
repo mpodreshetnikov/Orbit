@@ -533,6 +533,7 @@ describe("Time report export", () => {
       format: "csv",
       rowCount: count,
     });
+    expect(createUrl.mock.calls[0][0].type).toBe("text/csv;charset=utf-8");
     const csv = await new Promise<string>((resolve, reject) => {
       const reader = new FileReader();
       reader.onload = () => resolve(String(reader.result));

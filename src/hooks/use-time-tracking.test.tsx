@@ -234,6 +234,27 @@ describe("Work interval boundaries", () => {
     }
   });
 
+  it("loads each task's complete history when switching tasks", async () => {
+    io.fetch
+      .mockResolvedValueOnce(Response.json([{ id: "first-entry" }]))
+      .mockResolvedValueOnce(Response.json([{ id: "second-entry" }]));
+    const { result, rerender } = renderHook(
+      (taskId: string) => useTimeWorkEntries("home", { taskId }),
+      { ...setup(), initialProps: "first" },
+    );
+    await waitFor(() => expect(result.current.data).toEqual([{ id: "first-entry" }]));
+    rerender("second");
+    await waitFor(() => expect(result.current.data).toEqual([{ id: "second-entry" }]));
+
+    const queries = io.fetch.mock.calls.map(([url]) => new URL(String(url)).searchParams);
+    expect(queries.map((query) => query.get("session.task_id"))).toEqual(["eq.first", "eq.second"]);
+    for (const query of queries) {
+      for (const filter of ["or", "start_at", "member_id", "session.plan_id", "id"]) {
+        expect(query.has(filter), filter).toBe(false);
+      }
+    }
+  });
+
   it("queries only deleted or hidden intervals in the trash view", async () => {
     io.fetch.mockResolvedValueOnce(Response.json([]));
     const { result } = renderHook(
@@ -244,6 +265,7 @@ describe("Work interval boundaries", () => {
     const query = new URL(String(io.fetch.mock.calls[0][0])).searchParams;
     expect(query.get("or")).toBe("(deleted_at.not.is.null,hidden_by_session.is.true)");
     expect(query.get("member_id")).toBe("eq.member");
+    expect(query.has("session.task_id")).toBe(false);
     expect(query.has("deleted_at")).toBe(false);
     expect(query.has("hidden_by_session")).toBe(false);
     expect(query.has("session.deleted_at")).toBe(false);

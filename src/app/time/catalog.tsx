@@ -357,8 +357,8 @@ export function TimeCatalog({
             (drop.zone === "inside"
               ? "bg-teal-200/50 dark:bg-teal-900/50"
               : drop.zone === "before"
-                ? "shadow-[inset_0_2px_var(--color-teal-600)]"
-                : "shadow-[inset_0_-2px_var(--color-teal-600)]"),
+                ? "shadow-[inset_0_2px_theme(colors.teal.600)]"
+                : "shadow-[inset_0_-2px_theme(colors.teal.600)]"),
         )}
         style={{ marginInlineStart: Math.min(depth, 5) * 13 }}
         onDragOver={(event) => {

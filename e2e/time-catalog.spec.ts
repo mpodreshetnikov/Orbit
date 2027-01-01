@@ -240,6 +240,9 @@ test("Time tasks support editing, subtasks, status, filters, reload, and a 390px
       .getByLabel("Description", { exact: true })
       .fill("Created by the responsive task flow.");
     await dialog.getByRole("button", { name: "Save", exact: true }).click();
+    // A refreshed title can appear while the edit form still shows the prior revision.
+    await expect(dialog.getByRole("button", { name: "Edit", exact: true })).toBeVisible();
+    await expect(dialog.getByLabel("Description", { exact: true })).toHaveCount(0);
     await expect(dialog.getByRole("heading", { name: editedTitle, exact: true })).toBeVisible();
     const note = dialog.getByText("Created by the responsive task flow.", { exact: true });
     await expect(note).toBeVisible();
@@ -302,6 +305,11 @@ test("Time tasks support editing, subtasks, status, filters, reload, and a 390px
     await selectMobileView("All tasks");
     await search.fill(editedTitle);
     await expect(page.getByText(editedTitle, { exact: true })).toBeVisible();
+    await page.getByText(editedTitle, { exact: true }).click();
+    await expect(dialog.getByRole("heading", { name: editedTitle, exact: true })).toBeVisible();
+    await expect(note).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeHidden();
     await search.fill(childTitle);
     await expect(page.getByText(childTitle, { exact: true })).toBeVisible();
     await expect

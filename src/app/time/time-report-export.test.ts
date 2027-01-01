@@ -174,3 +174,16 @@ it("groups task aliases by day and sums clipped overlap per member without repea
   expect(unassigned[2]).toBe("Unassigned review");
   expect(unassigned[8]).toBe("");
 });
+
+it("marks a daily task summary as edited when only the later interval was corrected", () => {
+  const first = { ...baseRow, is_edited: false };
+  const later = {
+    ...baseRow,
+    interval_id: "two",
+    start_at: "2028-02-29T15:00:00Z",
+    end_at: "2028-02-29T16:00:00Z",
+  };
+  const members = { ana: "Ana" };
+  expect(workSummaryRows([first], members)[0][11]).toBe(false);
+  expect(workSummaryRows([first, later], members)[0][11]).toBe(true);
+});

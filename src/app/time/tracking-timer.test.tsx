@@ -205,9 +205,12 @@ describe("Work timer", () => {
       },
     });
     const user = show({ children: <ParticipantEditButton sessionId="other" /> });
+    expect(screen.getByRole("button", { name: "Finish A-1" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Finish Parallel review" })).toBeEnabled();
     await user.click(screen.getByRole("button", { name: "Edit participant" }));
     const dialog = within(screen.getByRole("dialog", { name: "Edit start time" }));
     const moment = dialog.getByLabelText("Date and time");
+    expect(dialog.queryByRole("button", { name: "Keep the time" })).not.toBeInTheDocument();
     expect(moment).toHaveValue("2026-01-02T10:00");
     fireEvent.change(moment, { target: { value: "2026-01-02T10:05" } });
     await user.click(dialog.getByRole("button", { name: "Save" }));
@@ -220,10 +223,12 @@ describe("Work timer", () => {
   it("uses the latest running revision and keeps a stop control with tracking hidden", async () => {
     mock.timer.mockReturnValue({ data: running });
     const user = show({ tracking: false });
+    mock.command.mockResolvedValueOnce({ ...stopped, discarded: [] });
     expect(screen.getByText("Running")).toBeVisible();
     expect(screen.queryByRole("button", { name: "Pause" })).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Stop" }));
     expect(mock.command).toHaveBeenLastCalledWith({ revision: 6, action: { type: "stop" } });
+    expect(mock.success).not.toHaveBeenCalled();
   });
 
   it("counts parallel seconds once and rejects a nonexistent wall-clock time", () => {
@@ -589,8 +594,8 @@ describe("Timer sessions and header", () => {
           {
             session_id: "parallel",
             start_at: "2026-01-02T09:04:00Z",
-            end_at: null,
-            task_identifier_snapshot: "B-2",
+            end_at: "2026-01-02T09:08:00Z",
+            task_identifier_snapshot: "B-1",
           },
           {
             session_id: "deleted",
@@ -599,6 +604,13 @@ describe("Timer sessions and header", () => {
             deleted_at: "2026-01-02T09:09:00Z",
           },
           { ...running.intervals[0], task_title_snapshot: "Review snapshot" },
+          {
+            session_id: "parallel",
+            start_at: "2026-01-02T09:08:00Z",
+            end_at: null,
+            task_identifier_snapshot: "B-2",
+            task_title_snapshot: "Parallel task",
+          },
           {
             ...running.intervals[0],
             task_title_snapshot: "Deleted primary entry",
@@ -610,9 +622,7 @@ describe("Timer sessions and header", () => {
     });
     const user = show();
     expect(screen.getByText("Review snapshot")).toBeVisible();
-    expect(screen.getByLabelText("Running · 0:10:30")).toHaveTextContent(
-      "Running · 0:10:30 · A-1",
-    );
+    expect(screen.getByLabelText("Running · 0:10:30")).toHaveTextContent("Running · 0:10:30 · A-1");
     expect(
       screen.queryByRole("button", { name: /Finish (Finished|Deleted) work/ }),
     ).not.toBeInTheDocument();
@@ -810,6 +820,7 @@ describe("Timer lifecycle boundaries", () => {
     expect(view.container).toBeEmptyDOMElement();
     view.rerender(timerTree());
     expect(screen.getByRole("button", { name: "Start timer" })).toBeEnabled();
+    expect(screen.queryByRole("region", { name: "Work timer" })).not.toBeInTheDocument();
     view.unmount();
     expect(document.title).toBe("Work overview");
   });
@@ -853,7 +864,9 @@ describe("Timer lifecycle boundaries", () => {
     expect(screen.getByRole("button", { name: "Stop" })).toBeEnabled();
     fireEvent.keyDown(screen.getByRole("button", { name: "Timer actions" }), { key: "Enter" });
     expect(screen.getByRole("menuitem", { name: "Pause at…" })).toBeVisible();
-    expect(screen.queryByRole("menuitem", { name: "Continue without a task" })).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("menuitem", { name: "Continue without a task" }),
+    ).not.toBeInTheDocument();
     expect(screen.queryByRole("menuitem", { name: "Edit start time" })).not.toBeInTheDocument();
   });
 
