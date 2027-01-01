@@ -331,6 +331,62 @@ describe("Time task mutations", () => {
     expect(io.rpc).toHaveBeenCalledTimes(1);
   });
 
+  const linkedCreate = {
+    type: "create",
+    teamId: "team-a",
+    title: "Project task",
+    requestId: "project-request",
+    fields: { project_id: "project-a", direction_id: "direction-a" },
+    requireLinkedProjectTeam: true,
+  } satisfies TimeTaskAction;
+
+  it("requires a linked team for project quick creation and refreshes the catalog on conflict", async () => {
+    const { wrapper, cache } = setup();
+    const tasks = ["time-tasks", "user-a", "workspace-a", "list"];
+    const local = ["time-catalog", "user-a", "workspace-a", "projects"];
+    const remote = ["time-catalog", "user-a", "workspace-b", "projects"];
+    for (const key of [tasks, local, remote]) cache.setQueryData(key, []);
+    io.failures.time_create_task = { code: "PT409" };
+    const { result } = renderHook(() => useTimeTaskMutation("workspace-a"), { wrapper });
+
+    await expect(result.current.mutateAsync(linkedCreate)).rejects.toMatchObject({ code: "PT409" });
+
+    expect(io.rpc).toHaveBeenCalledWith("time_create_task", {
+      p_workspace_id: "workspace-a",
+      p_team_id: "team-a",
+      p_title: "Project task",
+      p_request_id: "project-request",
+      p_fields: {
+        project_id: "project-a",
+        direction_id: "direction-a",
+        require_linked_project_team: true,
+      },
+    });
+    expect(cache.getQueryState(tasks)?.isInvalidated).toBe(true);
+    expect(cache.getQueryState(local)?.isInvalidated).toBe(true);
+    expect(cache.getQueryState(remote)?.isInvalidated).toBe(false);
+  });
+
+  it.each([
+    ["an ordinary create conflict", "PT409", cases[0][0]],
+    ["a task edit conflict", "PT409", cases[1][0]],
+    ["a linked create denial", "42501", linkedCreate],
+  ] as const)(
+    "refreshes tasks without invalidating the catalog for %s",
+    async (_reason, code, action) => {
+      const { wrapper, cache } = setup();
+      const tasks = ["time-tasks", "user-a", "workspace-a", "list"];
+      const catalog = ["time-catalog", "user-a", "workspace-a", "projects"];
+      for (const key of [tasks, catalog]) cache.setQueryData(key, []);
+      io.failures[action.type === "create" ? "time_create_task" : "time_update_task"] = { code };
+      const { result } = renderHook(() => useTimeTaskMutation("workspace-a"), { wrapper });
+
+      await expect(result.current.mutateAsync(action)).rejects.toMatchObject({ code });
+      expect(cache.getQueryState(tasks)?.isInvalidated).toBe(true);
+      expect(cache.getQueryState(catalog)?.isInvalidated).toBe(false);
+    },
+  );
+
   it("does not send a request when signed out and refetches only on a conflict or denial", async () => {
     const { wrapper, cache } = setup();
     const invalidate = vi.spyOn(cache, "invalidateQueries");
