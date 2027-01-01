@@ -43,6 +43,10 @@ export function isClosedTask(task: TimeTaskState | undefined) {
   return task?.type === "completed" || task?.type === "canceled";
 }
 
+export function isOpenTask(state: TimeTaskState | undefined) {
+  return state?.type === "backlog" || state?.type === "unstarted" || state?.type === "started";
+}
+
 export function taskIdentifier(task: TimeTask, teamKey?: string, current?: string) {
   return teamKey ? `${teamKey}-${task.number}` : (current ?? task.id);
 }
@@ -138,6 +142,7 @@ export type TaskCriteria = {
   search: string;
   teamId?: string;
   projectId?: string;
+  scopeProjectId?: string | null;
   directionId?: string;
   stateId?: string;
   assigneeId?: string;
@@ -173,20 +178,23 @@ export function buildTaskSections(
   const needle = criteria.search.trim().toLocaleLowerCase(locale);
   const filtered = tasks
     .filter((task) => {
+      const state = display.states.get(task.state_id);
+      if (criteria.scopeProjectId !== undefined && task.project_id !== criteria.scopeProjectId)
+        return false;
+      if (criteria.scopeProjectId === null && !isOpenTask(state)) return false;
       const identifier = display.identifier(task).toLocaleLowerCase(locale);
       const aliases = display.aliases.get(task.id);
-      if (
-        needle &&
+      const exact =
+        Boolean(needle) &&
         (criteria.referenceId === task.id ||
           task.id === needle ||
           identifier === needle ||
-          aliases?.some((alias) => alias.identifier.toLocaleLowerCase(locale) === needle))
-      )
-        return true;
+          aliases?.some((alias) => alias.identifier.toLocaleLowerCase(locale) === needle));
+      if (exact && criteria.scopeProjectId === undefined) return true;
       if (
         !matchesTaskView(
           task,
-          display.states.get(task.state_id),
+          state,
           view,
           criteria.memberId,
           criteria.today,
@@ -207,6 +215,7 @@ export function buildTaskSections(
         return false;
       return (
         !needle ||
+        exact ||
         task.title.toLocaleLowerCase(locale).includes(needle) ||
         identifier.includes(needle) ||
         aliases?.some((alias) => alias.identifier.toLocaleLowerCase(locale).includes(needle))

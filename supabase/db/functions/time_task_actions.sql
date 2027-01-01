@@ -4,7 +4,7 @@ BEGIN
   IF jsonb_typeof(p_patch) IS DISTINCT FROM 'object' OR p_patch - (
     ARRAY['description','state_id','project_id','direction_id','parent_task_id','assignee_member_id',
       'delegate_member_id','priority','estimate','due_date','sort_order','color_index'] ||
-    CASE WHEN p_creating THEN '{}'::text[] ELSE ARRAY['title','team_id'] END
+    CASE WHEN p_creating THEN ARRAY['require_linked_project_team'] ELSE ARRAY['title','team_id'] END
   ) <> '{}' THEN
     RAISE invalid_parameter_value USING MESSAGE = 'Invalid task fields';
   END IF;
@@ -13,6 +13,7 @@ BEGIN
     WHEN key IN ('estimate','color_index') THEN jsonb_typeof(value) <> 'null'
       AND (jsonb_typeof(value) <> 'number' OR value::text !~ '^-?[0-9]+$')
     WHEN key = 'sort_order' THEN jsonb_typeof(value) <> 'number'
+    WHEN key = 'require_linked_project_team' THEN jsonb_typeof(value) <> 'boolean'
     WHEN key IN ('team_id','state_id','title') THEN jsonb_typeof(value) <> 'string'
     ELSE jsonb_typeof(value) NOT IN ('string','null') END
   ) THEN
@@ -153,8 +154,22 @@ BEGIN
     v_task.milestone_id := v_parent.milestone_id;
     v_task.priority := coalesce(v_task.priority,v_parent.priority);
   END IF;
-  PERFORM public.time_require_task_team(p_workspace_id,v_task.team_id);
-  PERFORM public.time_attach_task_project(p_workspace_id,v_task.team_id,v_task.project_id,v_task.direction_id,v_actor);
+  IF p_fields->'require_linked_project_team' = 'true'::jsonb THEN
+    -- Project team and membership changes take the same workspace lock as creation.
+    IF v_task.team_id IS DISTINCT FROM p_team_id OR NOT EXISTS (
+      SELECT FROM public.time_project_teams pt
+      JOIN public.time_teams t ON t.workspace_id = pt.workspace_id AND t.id = pt.team_id
+      WHERE pt.workspace_id = p_workspace_id AND pt.project_id = v_task.project_id AND pt.team_id = v_task.team_id
+        AND t.archived_at IS NULL AND public.time_is_team_member(t.id)
+    ) THEN
+      RAISE SQLSTATE 'PT409' USING MESSAGE = 'project_team_unavailable';
+    END IF;
+    PERFORM public.time_catalog_open_project(p_workspace_id,v_task.project_id,false);
+    PERFORM public.time_catalog_parent(p_workspace_id,v_task.project_id,v_task.direction_id,NULL);
+  ELSE
+    PERFORM public.time_require_task_team(p_workspace_id,v_task.team_id);
+    PERFORM public.time_attach_task_project(p_workspace_id,v_task.team_id,v_task.project_id,v_task.direction_id,v_actor);
+  END IF;
   INSERT INTO public.time_tasks (workspace_id,team_id,title,description,state_id,project_id,direction_id,parent_task_id,
     milestone_id,assignee_member_id,delegate_member_id,priority,estimate,due_date,sort_order,color_index,
     creator_member_id,created_by,updated_by)

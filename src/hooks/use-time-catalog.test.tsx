@@ -61,7 +61,15 @@ function builder(key: string, type: "table" | "rpc", rpcName?: string) {
     then: (resolve: (value: unknown) => unknown, reject: (error: unknown) => unknown) => {
       const failure = io.failures[key];
       if (failure) return Promise.resolve({ data: null, error: failure }).then(resolve, reject);
-      if (type === "rpc") return Promise.resolve({ data: null, error: null }).then(resolve, reject);
+      if (type === "rpc") {
+        const ids: Record<string, string> = {
+          time_create_project: "project-new",
+          time_create_direction: "direction-new",
+          time_create_weekly_goal: "goal-new",
+        };
+        const data = ids[key] ?? null;
+        return Promise.resolve({ data, error: null }).then(resolve, reject);
+      }
       const rows = io.rows[key];
       const data = rows === null ? null : (rows ?? []).slice(start, end + 1);
       return Promise.resolve({ data, error: null }).then(resolve, reject);
@@ -280,7 +288,9 @@ describe("Time catalog mutations", () => {
   it.each(cases)("routes %j to its scoped RPC", async (action, name, args) => {
     const { wrapper } = setup();
     const { result } = renderHook(() => useTimeCatalogMutation("workspace-a"), { wrapper });
-    await result.current.mutateAsync(action);
+    expect(await result.current.mutateAsync(action)).toBe(
+      action.type === "createProject" ? "project-new" : undefined,
+    );
     expect(io.rpc).toHaveBeenCalledWith(name, args);
     expect(io.authorization).toHaveBeenCalledWith(expect.anything(), "user-a");
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
