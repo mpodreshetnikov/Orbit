@@ -151,6 +151,24 @@ describe("Timer command idempotency and refresh", () => {
     expect(cache.getQueryData(timerKey)).toMatchObject(running);
   });
 
+  it("does not commit an empty timer reply and keeps the original retry key", async () => {
+    io.fetch
+      .mockResolvedValueOnce(Response.json(null))
+      .mockResolvedValueOnce(Response.json(running));
+    const { wrapper } = setup();
+    const { result } = renderHook(() => useTimeTimerCommand("home"), { wrapper });
+    const command = { revision: 2, action: { type: "pause" } } as const;
+    await act(async () => {
+      await expect(result.current.mutateAsync(command)).rejects.toThrow(
+        "Time tracking request failed",
+      );
+      await result.current.mutateAsync(command);
+    });
+    const [first, second] = calls();
+    expect(first.args.p_request_id).toEqual(expect.any(String));
+    expect(second.args.p_request_id).toBe(first.args.p_request_id);
+  });
+
   it("uses a separate request ID when the revision or action changes after a failure", async () => {
     io.fetch
       .mockResolvedValueOnce(Response.json({ code: "PT409", message: "stale" }, { status: 409 }))
@@ -302,6 +320,15 @@ describe("Work interval boundaries", () => {
         }),
       ).rejects.toMatchObject({ code: "PT409", details: "revision", reason: "stale" });
     });
+    const mutations = cache.getMutationCache();
+    expect(
+      mutations
+        .findAll({ mutationKey: entryKey.slice(0, 4), exact: true })
+        .map((mutation) => mutation.state.status),
+    ).toContain("error");
+    expect(
+      mutations.findAll({ mutationKey: ["time-tracking", "user-b", "home", "entries"] }),
+    ).toHaveLength(0);
     const [create, change] = calls();
     expect(create).toEqual({
       method: "time_create_work_entry",

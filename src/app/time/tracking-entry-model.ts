@@ -16,13 +16,9 @@ export function trackingDurationMinutes(value: string) {
 }
 
 function clock(value: string) {
-  const trimmed = value.trim();
-  const normalized = /^\d{3,4}$/.test(trimmed)
-    ? trimmed.padStart(4, "0").replace(/^(\d{2})(\d{2})$/, "$1:$2")
-    : /^\d{1,2}:\d{2}$/.test(trimmed)
-      ? trimmed.padStart(5, "0")
-      : trimmed;
-  return /^([01]\d|2[0-3]):[0-5]\d$/.test(normalized) ? normalized : null;
+  // Normalize HMM, HHMM, H:MM and HH:MM. trackingInstant validates the local time.
+  const parts = /^(\d{1,2}):?(\d{2})$/.exec(value.trim());
+  return parts ? `${parts[1].padStart(2, "0")}:${parts[2]}` : null;
 }
 
 export type EntryRange = { start_at: string; end_at: string };
@@ -51,14 +47,12 @@ export function trackingEntryRange({
 
   let finish: number;
   if (mode === "duration") {
-    const minutes = trackingDurationMinutes(duration);
-    if (!minutes) return null;
+    const minutes = trackingDurationMinutes(duration) ?? 0;
     finish = startAtMs + minutes * 60_000;
   } else {
     const endClock = clock(end);
-    if (!endClock) return null;
-    const endDate = endClock < startClock ? shiftPlanDate(date, 1) : date;
-    const endAt = trackingInstant(`${endDate}T${endClock}`, zone);
+    const endDate = endClock && endClock < startClock ? shiftPlanDate(date, 1) : date;
+    const endAt = endClock && trackingInstant(`${endDate}T${endClock}`, zone);
     if (!endAt) return null;
     finish = Date.parse(endAt);
   }
@@ -79,22 +73,24 @@ export function trackingAlternatives(range: EntryRange, existing: TrackingRange[
     }))
     .filter((entry) => entry.end > entry.start)
     .sort((a, b) => a.start - b.start);
-  const free = [];
+  // Gaps are chronological, so stable sorting keeps the earlier choice on ties.
+  // Both searches below discard gaps shorter than a minute, including overlaps.
   let previous = first;
-  for (const entry of busy) {
-    if (entry.start > previous) free.push({ start: previous, end: entry.start });
+  const free = busy.map((entry) => {
+    const gap = { start: previous, end: entry.start };
     previous = Math.max(previous, entry.end);
-  }
-  if (previous < last) free.push({ start: previous, end: last });
+    return gap;
+  });
+  free.push({ start: previous, end: last });
 
   const shifts = free
     .filter((gap) => gap.end - gap.start >= duration)
     .map((gap) => Math.min(Math.max(start, gap.start), gap.end - duration))
-    .sort((a, b) => Math.abs(a - start) - Math.abs(b - start) || a - b);
+    .sort((a, b) => Math.abs(a - start) - Math.abs(b - start));
   const [trim] = free
     .map((gap) => ({ start: Math.max(start, gap.start), end: Math.min(end, gap.end) }))
     .filter((gap) => gap.end - gap.start >= 60_000)
-    .sort((a, b) => b.end - b.start - (a.end - a.start) || a.start - b.start);
+    .sort((a, b) => b.end - b.start - (a.end - a.start));
   const [shift] = shifts;
   const asRange = (from: number, to: number) => ({
     start_at: new Date(from).toISOString(),

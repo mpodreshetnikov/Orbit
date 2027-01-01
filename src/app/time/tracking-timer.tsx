@@ -25,6 +25,7 @@ import {
   useTimeTimer,
   useTimeTimerCommand,
   type TrackingTarget,
+  type TrackingTimerSnapshot,
   type TrackingTimerAction,
 } from "@/hooks/use-time-tracking";
 import type { TimeWorkspace } from "@/hooks/use-time-workspace";
@@ -76,13 +77,12 @@ export function TrackingTimerProvider({
   const catalogLabels = useTranslations("time.catalog");
   const { workspace, me, settings } = data;
   const canUse = me.kind === "human" && me.role !== "guest";
-  const show = settings.show_time_tracking;
+  const show = canUse && settings.show_time_tracking;
   const query = useTimeTimer(workspace.id, canUse ? me.id : "");
   const mutation = useTimeTimerCommand(workspace.id);
   const { mutateAsync: restoreWork } = useTimeWorkMutation(workspace.id);
   const [dialog, open] = useState<TimerDialog>();
   const [error, setError] = useState("");
-  const [invalidMoment, setInvalidMoment] = useState(false);
   const hiddenAt = useRef<number | null>(null);
   const state = query.data?.state;
   const clockOffset = query.data?.clockOffset ?? 0;
@@ -132,11 +132,11 @@ export function TrackingTimerProvider({
 
   const openStart = useCallback(
     (target?: TrackingTarget) => {
-      if (!canUse || !show || pending || !query.data) return;
+      if (!show || pending || !query.data) return;
       setError("");
       open({ kind: "picker", mode: "start", target });
     },
-    [canUse, pending, query.data, show],
+    [pending, query.data, show],
   );
 
   const toggle = useCallback(() => {
@@ -188,8 +188,12 @@ export function TrackingTimerProvider({
     return () => document.removeEventListener("visibilitychange", onVisibility);
   }, [clockOffset, running, show]);
 
+  // A role change can arrive while a picker is open. Do not retain its task
+  // selection for a later grant or keep a keyboard shortcut active for guests.
+  if (!canUse && dialog) open(undefined);
+
   const editInterval =
-    dialog?.kind === "moment" && dialog.action === "edit_start"
+    dialog && "sessionId" in dialog
       ? query.data?.intervals.find(
           (interval) =>
             interval.session_id === dialog.sessionId && !interval.end_at && !interval.deleted_at,
@@ -210,6 +214,11 @@ export function TrackingTimerProvider({
         ? t("away")
         : t(momentHeading);
 
+  function dismiss() {
+    setError("");
+    open(undefined);
+  }
+
   return (
     <TimerContext.Provider
       value={{
@@ -225,22 +234,12 @@ export function TrackingTimerProvider({
         run,
         open: (next) => {
           setError("");
-          setInvalidMoment(false);
           open(next);
         },
       }}
     >
       {children}
-      <Dialog
-        open={Boolean(dialog)}
-        onOpenChange={(value) => {
-          if (!value) {
-            setError("");
-            setInvalidMoment(false);
-            open(undefined);
-          }
-        }}
-      >
+      <Dialog open={Boolean(dialog)} onOpenChange={dismiss}>
         <DialogContent className="max-h-[90dvh] w-[calc(100%-1rem)] max-w-lg overflow-y-auto rounded-xl p-4 sm:p-6">
           <DialogHeader>
             <DialogTitle>{dialogTitle}</DialogTitle>
@@ -257,7 +256,7 @@ export function TrackingTimerProvider({
               target={dialog.target}
               pending={pending}
               submit={run}
-              close={() => open(undefined)}
+              close={dismiss}
             />
           )}
           {dialog?.kind === "moment" && (
@@ -270,13 +269,13 @@ export function TrackingTimerProvider({
                   zone,
                 );
                 if (!moment || Date.parse(moment) > Date.now() + clockOffset) {
-                  setInvalidMoment(true);
+                  setError(t("invalidMoment"));
                   return;
                 }
-                setInvalidMoment(false);
-                if (dialog.action === "edit_start" && dialog.sessionId) {
+                if (dialog.action === "edit_start") {
+                  if (!dialog.sessionId) return;
                   void run({ type: "edit_start", at: moment, session_id: dialog.sessionId });
-                } else if (dialog.action !== "edit_start") {
+                } else {
                   void run({ type: dialog.action, at: moment });
                 }
               }}
@@ -293,13 +292,8 @@ export function TrackingTimerProvider({
                   )}
                 />
               </Label>
-              {invalidMoment && (
-                <p role="alert" className="text-sm text-destructive">
-                  {t("invalidMoment")}
-                </p>
-              )}
               <div className="flex justify-end gap-2">
-                <Button type="button" variant="ghost" onClick={() => open(undefined)}>
+                <Button type="button" variant="ghost" onClick={dismiss}>
                   {common("cancel")}
                 </Button>
                 <Button type="submit" disabled={pending}>
@@ -310,7 +304,7 @@ export function TrackingTimerProvider({
           )}
           {dialog?.kind === "away" && (
             <div className="flex flex-wrap gap-2">
-              <Button size="sm" onClick={() => open(undefined)}>
+              <Button size="sm" onClick={dismiss}>
                 {t("keepTime")}
               </Button>
               <Button
@@ -350,29 +344,32 @@ export function TrackingTimerProvider({
   );
 }
 
+const emptySessions: TrackingTimerSnapshot["sessions"] = [];
+const emptyIntervals: TrackingTimerSnapshot["intervals"] = [];
+
 export function TrackingTimerHeader() {
+  const controls = useTrackingTimer();
+  if (!controls?.canUse) return null;
+  return <TimerDisplay controls={controls} />;
+}
+
+function TimerDisplay({ controls }: { controls: TimerControls }) {
   const t = useTranslations("time.tracking");
   const common = useTranslations("common");
-  const controls = useTrackingTimer();
-  const snapshot = controls?.query.data;
+  const snapshot = controls.query.data;
   const state = snapshot?.state;
   const running = state?.status === "running";
-  const displayDetails = controls?.show ?? true;
   const [now, setNow] = useState(() => Date.now());
-  const baseTitle = useRef<string | null>(null);
-  const primary =
-    snapshot?.sessions.find((session) => session.id === state?.primary_session_id) ??
-    snapshot?.sessions[0];
-  const primaryIntervals =
-    snapshot?.intervals.filter(
-      (interval) => interval.session_id === primary?.id && !interval.deleted_at,
-    ) ?? [];
-  const participants =
-    snapshot?.sessions.filter((session) => !session.finished_at && !session.deleted_at) ?? [];
-  const current = primaryIntervals.at(-1);
+  const sessions = snapshot?.sessions ?? emptySessions;
+  const groupIntervals = (snapshot?.intervals ?? emptyIntervals).filter(
+    (interval) => !interval.deleted_at,
+  );
+  const primaryId = state?.primary_session_id;
+  const primary = sessions.find((session) => session.id === primaryId) ?? sessions[0];
+  const participants = sessions.filter((session) => !session.finished_at && !session.deleted_at);
+  const current = groupIntervals.findLast((interval) => interval.session_id === primary?.id);
   const title = current?.task_title_snapshot ?? primary?.title ?? t("noTask");
   const code = current?.task_identifier_snapshot;
-  const groupIntervals = snapshot?.intervals.filter((interval) => !interval.deleted_at) ?? [];
   const elapsed = trackingElapsed(
     trackingUnionSeconds(groupIntervals, now + (snapshot?.clockOffset ?? 0)),
   );
@@ -384,22 +381,15 @@ export function TrackingTimerHeader() {
   }, [running]);
 
   useEffect(() => {
-    if (running) {
-      baseTitle.current ??= document.title;
-      document.title = displayDetails ? `● ${elapsed} ${code ?? title}` : `● ${t("running")}`;
-    } else if (baseTitle.current !== null) {
-      document.title = baseTitle.current;
-      baseTitle.current = null;
-    }
-  }, [running, elapsed, code, title, displayDetails, t]);
-  useEffect(
-    () => () => {
-      if (baseTitle.current !== null) document.title = baseTitle.current;
-    },
-    [],
-  );
+    if (!running) return;
+    const previous = document.title;
+    document.title = controls.show ? `● ${elapsed} ${code ?? title}` : `● ${t("running")}`;
+    return () => {
+      document.title = previous;
+    };
+  }, [running, elapsed, code, title, controls.show, t]);
 
-  if (!controls?.canUse || (!controls.show && !state)) return null;
+  if (!controls.show && !state) return null;
   const status = t(state?.status ?? "stopped");
   const enabled = Boolean(snapshot) && !controls.pending && !controls.query.isError;
   const controlClass = "size-8 shrink-0";
@@ -551,8 +541,8 @@ export function TrackingTimerHeader() {
       {grouped && controls.show && (
         <ul className="mt-1 flex flex-wrap gap-1">
           {participants.map((session) => {
-            const interval = snapshot?.intervals.findLast(
-              (interval) => interval.session_id === session.id && !interval.deleted_at,
+            const interval = groupIntervals.findLast(
+              (interval) => interval.session_id === session.id,
             );
             const label = interval?.task_identifier_snapshot ?? session.title ?? t("noTask");
             return (

@@ -216,7 +216,7 @@ export function TrackingTaskPanel({
   const t = useTranslations("time.tracking");
   const show = data.settings.show_time_tracking;
   const tracking = useTrackingTimer();
-  const canUse = Boolean(tracking?.canUse);
+  const canUse = tracking?.canUse;
   const query = useTimeWorkEntries(show ? data.workspace.id : undefined, { taskId: task.id });
   if (!show) return null;
   const entries = query.data ?? [];
@@ -244,7 +244,7 @@ export function TrackingTaskPanel({
             <Button
               size="sm"
               variant="ghost"
-              onClick={() => tracking?.openStart({ taskId: task.id })}
+              onClick={() => tracking.openStart({ taskId: task.id })}
             >
               <Play aria-hidden />
               {t("start")}
@@ -346,12 +346,7 @@ export function TrackingTrash({ data }: { data: TimeWorkspace }) {
         })}
       </ul>
       {purge && (
-        <Dialog
-          open
-          onOpenChange={(open) => {
-            if (!open) setPurge(undefined);
-          }}
-        >
+        <Dialog open onOpenChange={() => setPurge(undefined)}>
           <DialogContent>
             <DialogHeader>
               <DialogTitle>{catalog("purge")}</DialogTitle>

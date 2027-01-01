@@ -21,14 +21,11 @@ export type TrackingDaySlice = {
 export function trackingDaySlices(entries: TrackingEntry[], date: string, now: number) {
   const ranges = new Map<string, { from: number; to: number }>();
   return entries.flatMap<TrackingDaySlice>((record) => {
-    let day = ranges.get(record.tz);
-    if (!day) {
-      day = {
-        from: Date.parse(localDayStartUtc(date, record.tz)),
-        to: Date.parse(localDayStartUtc(shiftPlanDate(date, 1), record.tz)),
-      };
-      ranges.set(record.tz, day);
-    }
+    const day = ranges.get(record.tz) ?? {
+      from: Date.parse(localDayStartUtc(date, record.tz)),
+      to: Date.parse(localDayStartUtc(shiftPlanDate(date, 1), record.tz)),
+    };
+    ranges.set(record.tz, day);
     const start = Date.parse(record.start_at);
     const end = record.end_at ? Date.parse(record.end_at) : now;
     const from = Math.max(start, day.from);
@@ -70,19 +67,20 @@ export function trackingScalePositions(slices: TrackingDaySlice[], date: string)
       const start = startClipped ? 0 : planMinute(trackingClock(new Date(from), record.tz));
       const midnight = Date.parse(localDayStartUtc(next, record.tz));
       const endClock = to === midnight ? 1440 : planMinute(trackingClock(new Date(to), record.tz));
-      const end = endClock < start ? Math.min(1440, start + (to - from) / 60_000) : endClock;
+      // A repeated local hour can end at exactly the same clock reading.
+      const end = endClock <= start ? Math.min(1440, start + (to - from) / 60_000) : endClock;
       return { ...slice, start, end: Math.max(start + 1, end), lane: 0, lanes: 1 };
     })
     .sort((a, b) => a.start - b.start || b.end - a.end);
 
   let group: ScaleSlice[] = [];
-  let edges: number[] = [];
+  const edges = new Array<number>();
   let right = -Infinity;
   for (const item of items) {
     if (item.start >= right) {
       for (const previous of group) previous.lanes = edges.length;
       group = [];
-      edges = [];
+      edges.length = 0;
     }
     const free = edges.findIndex((end) => end <= item.start);
     item.lane = free < 0 ? edges.length : free;

@@ -627,9 +627,139 @@ describe("Manual overlap recovery", () => {
     await user.click(dialog.getByRole("button", { name: "Save" }));
     expect(dialog.getByRole("alert")).toHaveTextContent("This interval overlaps recorded time.");
     expect(dialog.queryByText(/Original task.*09:00/)).not.toBeInTheDocument();
+    expect(dialog.queryByRole("list")).not.toBeInTheDocument();
     expect(
       dialog.queryByRole("button", { name: /Shift to|Trim to|Work in parallel/ }),
     ).not.toBeInTheDocument();
     expect(dialog.getByRole("button", { name: "Change manually" })).toBeEnabled();
+  });
+});
+
+describe("Time entry corrections", () => {
+  it.each([
+    ["Start", "09:05", "09:05", "10:00"],
+    ["End", "09:55", "09:00", "09:55"],
+  ])("replaces the precise timestamps when only %s changes", async (label, value, start, end) => {
+    mock.entries.mockReturnValue({ data: [existing] });
+    const { user, dialog } = open({ kind: "edit", intervalId: existing.id });
+    await user.click(dialog.getByRole("button", { name: "Enter a duration" }));
+    await user.click(dialog.getByRole("button", { name: "Enter an end time" }));
+    fireEvent.change(dialog.getByLabelText(label), { target: { value } });
+    await user.click(dialog.getByRole("button", { name: "Save" }));
+    expect(lastMutation().action).toEqual({
+      type: "edit_interval",
+      start_at: `2026-01-02T${start}:00.000Z`,
+      end_at: `2026-01-02T${end}:00.000Z`,
+    });
+  });
+
+  it("only offers existing tasks in details, retaining a missing task until the selection changes", async () => {
+    mock.entries.mockReturnValue({ data: [existing] });
+    mock.tasks.mockReturnValue({
+      data: { tasks: [{ id: "another", team_id: "a", number: 2, title: "Next" }] },
+    });
+    const { user, dialog } = open({ kind: "edit", intervalId: existing.id });
+    const interval = dialog.getByRole("button", { name: "Interval", pressed: true });
+    const details = dialog.getByRole("button", { name: "Work details", pressed: false });
+    expect(interval).toHaveClass("bg-secondary");
+    expect(details).not.toHaveClass("bg-secondary");
+    await user.click(details);
+    expect(details).toHaveAttribute("aria-pressed", "true");
+    expect(interval).toHaveAttribute("aria-pressed", "false");
+    expect(dialog.getByLabelText("Note")).toHaveValue("Original note");
+    const title = dialog.getByLabelText("Work title (optional)");
+    expect(title).toHaveValue("Work title");
+    const select = dialog.getByRole("combobox", { name: "Task" });
+    expect(select).toHaveDisplayValue("Original task");
+    expect(within(select).getAllByRole("option")).toHaveLength(3);
+    expect(within(select).queryByRole("option", { name: "Create a task" })).toBeNull();
+    await user.selectOptions(select, "another");
+    expect(within(select).getAllByRole("option")).toHaveLength(2);
+    fireEvent.change(title, { target: { value: "  Renamed  " } });
+    await user.click(dialog.getByRole("button", { name: "Save" }));
+    expect(lastMutation().action).toEqual({
+      type: "update_session",
+      task_id: "another",
+      title: "Renamed",
+      note: "Original note",
+    });
+  });
+
+  it("allows unassigned work while team and timer information is unavailable", async () => {
+    mock.tasks.mockReturnValue({});
+    mock.catalog.mockReturnValue({});
+    mock.timer.mockReturnValue({ query: {} });
+    const { dialog, user } = open({ kind: "create" }, { ...workspace, links: [] });
+    expect(dialog.getAllByRole("option")).toHaveLength(1);
+    expect(dialog.getByRole("option", { name: "Without a task" })).toBeVisible();
+    await user.click(dialog.getByRole("button", { name: "Save" }));
+    expect(lastMutation().fields).toEqual({
+      start_at: "2026-01-04T13:30:00.000Z",
+      end_at: "2026-01-04T14:30:00.000Z",
+    });
+  });
+
+  it("keeps a planned task visible while loading and offers creation only once", async () => {
+    mock.catalog.mockReturnValue({});
+    const { dialog, user } = open({ kind: "create", taskId: "unloaded", title: "Planned work" });
+    const select = dialog.getByRole("combobox", { name: "Task" });
+    expect(select).toHaveDisplayValue("Planned work");
+    await user.selectOptions(select, "new");
+    expect(within(select).getAllByRole("option")).toHaveLength(2);
+    await user.selectOptions(select, "");
+    expect(within(select).getAllByRole("option")).toHaveLength(2);
+    expect(select).toHaveDisplayValue("Without a task");
+  });
+
+  it.each([new TimeTrackingError("OTHER"), { code: "PT409" }])(
+    "distinguishes a save failure from a version conflict (%#)",
+    async (error) => {
+      mock.mutate.mockRejectedValueOnce(error);
+      const { dialog, user, close } = open();
+      await user.click(dialog.getByRole("button", { name: "Save" }));
+      expect(dialog.getByRole("alert")).toHaveTextContent("Could not save the tracking change.");
+      expect(close).not.toHaveBeenCalled();
+    },
+  );
+
+  it("excludes work starting exactly at the end and disallows parallel work for multiple conflicts", async () => {
+    mock.mutate.mockRejectedValueOnce(new TimeTrackingError("23P01"));
+    mock.entries.mockImplementation((workspaceId) => ({
+      data: workspaceId
+        ? [
+            { ...existing, end_at: "2026-01-02T09:30:00Z" },
+            {
+              ...existing,
+              id: "second",
+              start_at: "2026-01-02T09:30:00Z",
+              end_at: "2026-01-02T10:00:00Z",
+            },
+            {
+              ...existing,
+              id: "next",
+              start_at: "2026-01-02T10:00:00Z",
+              end_at: "2026-01-02T11:00:00Z",
+            },
+          ]
+        : [],
+    }));
+    const { dialog, user } = open();
+    await user.click(dialog.getByRole("button", { name: "Save" }));
+    expect(dialog.getAllByRole("listitem").map((item) => item.textContent)).toEqual([
+      "Original task · Jan 2 · 09:00–09:30",
+      "Original task · Jan 2 · 09:30–10:00",
+    ]);
+    expect(dialog.queryByRole("button", { name: "Work in parallel" })).toBeNull();
+  });
+
+  it("never converts an interval edit to parallel work even with a single conflict", async () => {
+    mock.mutate.mockRejectedValueOnce(new TimeTrackingError("23P01"));
+    mock.entries.mockReturnValue({
+      data: [existing, { ...existing, id: "second", task_title_snapshot: "Collision" }],
+    });
+    const { dialog, user } = open({ kind: "edit", intervalId: existing.id });
+    await user.click(dialog.getByRole("button", { name: "Save" }));
+    expect(dialog.getByRole("listitem")).toHaveTextContent("Collision");
+    expect(dialog.queryByRole("button", { name: "Work in parallel" })).toBeNull();
   });
 });

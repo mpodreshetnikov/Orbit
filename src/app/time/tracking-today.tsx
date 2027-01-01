@@ -169,7 +169,7 @@ const accents = {
     "border-amber-600/60 bg-amber-100 text-amber-950 dark:bg-amber-950 dark:text-amber-200",
 };
 type Edge = "start" | "end";
-type Drag = { id: string; edge: Edge; y: number; delta: number };
+type Drag = { pointerId: number; id: string; edge: Edge; y: number; delta: number };
 type ScalePosition = ReturnType<typeof trackingScalePositions>[number];
 
 export function TrackingActualScale({
@@ -221,6 +221,17 @@ export function TrackingActualScale({
   }
 
   function handle(item: ScalePosition, edge: Edge, title: string) {
+    function currentDrag(pointerId: number) {
+      const active = drag.current;
+      return active?.pointerId === pointerId && active.id === item.record.id && active.edge === edge
+        ? active
+        : null;
+    }
+    function cancel(event: React.PointerEvent) {
+      if (!currentDrag(event.pointerId)) return;
+      drag.current = null;
+      setDraft(undefined);
+    }
     return (
       <button
         type="button"
@@ -231,27 +242,32 @@ export function TrackingActualScale({
           edge === "start" ? "top-0" : "bottom-0",
         )}
         onPointerDown={(event) => {
-          if (event.button !== 0) return;
-          drag.current = { id: item.record.id, edge, y: event.clientY, delta: 0 };
+          if (event.button !== 0 || drag.current) return;
+          drag.current = {
+            pointerId: event.pointerId,
+            id: item.record.id,
+            edge,
+            y: event.clientY,
+            delta: 0,
+          };
           event.currentTarget.setPointerCapture(event.pointerId);
           event.preventDefault();
         }}
         onPointerMove={(event) => {
-          if (!drag.current || drag.current.id !== item.record.id || drag.current.edge !== edge)
-            return;
-          drag.current.delta = Math.round(((event.clientY - drag.current.y) * 60) / hourHeight);
-          setDraft({ ...drag.current });
+          const active = currentDrag(event.pointerId);
+          if (!active) return;
+          const delta = Math.round(((event.clientY - active.y) * 60) / hourHeight);
+          drag.current = { ...active, delta };
+          setDraft(drag.current);
         }}
-        onPointerUp={() => {
-          const moved = drag.current;
-          drag.current = null;
-          setDraft(undefined);
-          if (moved) update(item.record, edge, moved.delta);
+        onPointerUp={(event) => {
+          const moved = currentDrag(event.pointerId);
+          if (!moved) return;
+          cancel(event);
+          update(item.record, edge, moved.delta);
         }}
-        onPointerCancel={() => {
-          drag.current = null;
-          setDraft(undefined);
-        }}
+        onPointerCancel={cancel}
+        onLostPointerCapture={cancel}
         onKeyDown={(event) => {
           if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
           event.preventDefault();

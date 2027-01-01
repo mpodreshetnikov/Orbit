@@ -12,7 +12,12 @@ import messages from "@/messages/en.json";
 import { TrackingRecordList, TrackingTaskPanel, TrackingTrash } from "./tracking-records";
 import { TrackingTimerProvider } from "./tracking-timer";
 
-const hooks = vi.hoisted(() => ({ entries: vi.fn(), mutate: vi.fn(), timer: vi.fn() }));
+const hooks = vi.hoisted(() => ({
+  entries: vi.fn(),
+  mutate: vi.fn(),
+  timer: vi.fn(),
+  snapshot: vi.fn(),
+}));
 
 vi.mock("@/hooks/use-time-tracking-entries", () => ({
   useTimeWorkEntries: hooks.entries,
@@ -20,7 +25,7 @@ vi.mock("@/hooks/use-time-tracking-entries", () => ({
 }));
 vi.mock("@/hooks/use-time-tracking", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/hooks/use-time-tracking")>()),
-  useTimeTimer: () => ({ data: { clockOffset: 0, sessions: [], intervals: [] } }),
+  useTimeTimer: hooks.snapshot,
   useTimeTimerCommand: () => ({ mutateAsync: hooks.timer }),
 }));
 vi.mock("@/hooks/use-time-tasks", () => ({
@@ -106,6 +111,9 @@ beforeEach(() => {
   hooks.entries.mockReset().mockReturnValue({ data: [] });
   hooks.mutate.mockReset().mockResolvedValue({});
   hooks.timer.mockReset().mockResolvedValue({});
+  hooks.snapshot
+    .mockReset()
+    .mockReturnValue({ data: { clockOffset: 0, sessions: [], intervals: [] } });
 });
 
 afterEach(() => vi.useRealTimers());
@@ -254,6 +262,8 @@ describe("Tracking for a task", () => {
       true,
     );
     expect(screen.getByText("Estimate 2:00 · Actual 2:30 · 125%")).toBeVisible();
+    expect(screen.getAllByRole("listitem")).toHaveLength(3);
+    expect(screen.getAllByText(/Mar 8 · Manual/)).toHaveLength(3);
     await user.click(screen.getByRole("button", { name: "Start timer" }));
     const dialog = within(screen.getByRole("dialog", { name: "Start timer" }));
     expect(dialog.getByRole("radio", { name: /Prune trees/ })).toBeChecked();
@@ -295,6 +305,7 @@ describe("Tracking for a task", () => {
     hooks.entries.mockReturnValue({});
     rerender(<TrackingTaskPanel data={data} task={task} />);
     expect(screen.getByText("0:00 recorded")).toBeVisible();
+    expect(screen.queryByText(messages.time.tracking.emptyRecords)).toBeNull();
     const hidden = { ...data, settings: { ...data.settings, show_time_tracking: false } };
     rerender(<TrackingTaskPanel data={hidden} task={task} />);
     expect(screen.queryByRole("heading", { name: "Recorded time" })).not.toBeInTheDocument();
@@ -354,6 +365,7 @@ describe("Deleted time records", () => {
     await user.click(purge());
     dialog = within(screen.getByRole("dialog", { name: "Delete permanently" }));
     await user.click(dialog.getByRole("button", { name: "Delete permanently" }));
+    expect(await screen.findByText(messages.time.tracking.saveError)).toBeVisible();
     expect(dialog.getByRole("button", { name: "Delete permanently" })).toBeEnabled();
     await user.click(dialog.getByRole("button", { name: "Delete permanently" }));
     expect(await screen.findByText("Time record deleted")).toBeVisible();
@@ -418,3 +430,39 @@ it("omits work actions on archived tasks and uses actual time when estimates are
   expect(hooks.entries).toHaveBeenLastCalledWith(undefined, { taskId: task.id });
   expect(screen.queryByText("1:00 recorded")).not.toBeInTheDocument();
 });
+
+it("uses the timer's server clock only after it becomes available", () => {
+  hooks.snapshot.mockReturnValue({});
+  hooks.entries.mockReturnValue({ data: [entry({ end_at: null })] });
+  const panel = () => <TrackingTaskPanel data={data} task={task} />;
+  const { rerender } = view(panel(), true);
+  expect(screen.getByText("3:00 recorded")).toBeVisible();
+  hooks.snapshot.mockReturnValue({ data: { clockOffset: 300_000, sessions: [], intervals: [] } });
+  rerender(panel());
+  expect(screen.getByText("3:05 recorded")).toBeVisible();
+});
+
+it("keeps all individually trashed intervals from a single live session", () => {
+  hooks.entries.mockReturnValue({
+    data: [
+      entry({ id: "one", task_title_snapshot: "First interval", deleted_at: endAt }),
+      entry({ id: "two", task_title_snapshot: "Second interval", deleted_at: endAt }),
+    ],
+  });
+  view(<TrackingTrash data={data} />);
+  expect(hooks.entries).toHaveBeenLastCalledWith("family", { memberId: "ana", trash: true });
+  expect(screen.getAllByRole("button", { name: "Restore" })).toHaveLength(2);
+  expect(screen.getByText("First interval")).toBeVisible();
+  expect(screen.getByText("Second interval")).toBeVisible();
+});
+
+it.each([new TimeTrackingError("OTHER"), { code: "PT409" }])(
+  "reports a non-versioned delete failure without an undo action (%#)",
+  async (error) => {
+    hooks.mutate.mockRejectedValueOnce(error);
+    const { user } = view(<TrackingRecordList data={data} entries={[entry({})]} />);
+    await action(user, "Move record to trash");
+    expect(await screen.findByText(messages.time.tracking.saveError)).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Undo" })).toBeNull();
+  },
+);

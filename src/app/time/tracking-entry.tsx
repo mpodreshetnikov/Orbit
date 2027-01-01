@@ -91,12 +91,7 @@ export function TrackingEntryDialog({
   const entry = record.data?.[0];
   const zone = entry?.tz ?? data.settings.time_zone ?? data.workspace.time_zone;
   return (
-    <Dialog
-      open
-      onOpenChange={(open) => {
-        if (!open) onClose();
-      }}
-    >
+    <Dialog open onOpenChange={onClose}>
       <DialogContent className={dialogClass}>
         <DialogHeader>
           <DialogTitle>{t(editing ? "editRecord" : "addTime")}</DialogTitle>
@@ -108,10 +103,10 @@ export function TrackingEntryDialog({
           </p>
         ) : (
           <TrackingEntryForm
-            key={entry?.id ?? "new"}
+            key={entry?.id}
             data={data}
             zone={zone}
-            target={target.kind === "create" ? target : undefined}
+            defaults={editing ? undefined : target}
             entry={entry}
             onClose={onClose}
           />
@@ -125,13 +120,13 @@ function TrackingEntryForm({
   data,
   zone,
   entry,
-  target,
+  defaults = {},
   onClose,
 }: {
   data: TimeWorkspace;
   zone: string;
   entry?: TrackingEntry;
-  target?: NewTarget;
+  defaults?: Omit<NewTarget, "kind">;
   onClose: () => void;
 }) {
   const t = useTranslations("time.tracking");
@@ -146,13 +141,13 @@ function TrackingEntryForm({
   const now = Date.now() + clockOffset;
   const today = localDay(new Date(now), zone);
   const initialStart = trackingLocalInput(
-    entry?.start_at ?? target?.startAt ?? now - 60 * 60_000,
+    entry?.start_at ?? defaults.startAt ?? now - 60 * 60_000,
     zone,
   );
   const initialEnd = trackingLocalInput(entry?.end_at ?? now, zone);
-  const [date, setDate] = useState(target?.date ?? initialStart.slice(0, 10));
+  const [date, setDate] = useState(defaults.date ?? initialStart.slice(0, 10));
   const [mode, setMode] = useState<"duration" | "end">(entry ? "end" : "duration");
-  const [taskId, setTaskId] = useState(entry?.session.task_id ?? target?.taskId ?? "");
+  const [taskId, setTaskId] = useState(entry?.session.task_id ?? defaults.taskId ?? "");
   const [tab, setTab] = useState<"interval" | "details">("interval");
   const [feedback, setFeedback] = useState<"invalidRange" | "saveError" | "staleRecord">();
   const [conflict, setConflict] = useState<{
@@ -176,7 +171,7 @@ function TrackingEntryForm({
       .map((team) => team.project_id),
   );
   const start =
-    target?.date && target.date !== initialStart.slice(0, 10) ? "09:00" : initialStart.slice(-5);
+    defaults.date && defaults.date !== initialStart.slice(0, 10) ? "09:00" : initialStart.slice(-5);
 
   function report(error: unknown) {
     setFeedback(
@@ -234,10 +229,6 @@ function TrackingEntryForm({
       setFeedback("invalidRange");
       return;
     }
-    if (entry) {
-      void save(range);
-      return;
-    }
     const project = text("project");
     const title = text("title");
     if (taskId === "new" && (!text("newTitle") || !teamId)) {
@@ -256,7 +247,9 @@ function TrackingEntryForm({
         : taskId
           ? { task_id: taskId }
           : {}),
-      ...(target?.planId && taskId === (target.taskId ?? "") ? { plan_id: target.planId } : {}),
+      ...(defaults.planId && taskId === (defaults.taskId ?? "")
+        ? { plan_id: defaults.planId }
+        : {}),
       ...(title ? { title } : {}),
       ...(text("note") ? { note: text("note") } : {}),
     };
@@ -276,7 +269,7 @@ function TrackingEntryForm({
           {!forDetails && teams.length > 0 && <option value="new">{t("newTask")}</option>}
           {taskId && taskId !== "new" && !tasks.some((task) => task.id === taskId) && (
             <option value={taskId}>
-              {entry?.task_title_snapshot ?? target?.title ?? t("task")}
+              {entry?.task_title_snapshot ?? defaults.title ?? t("task")}
             </option>
           )}
           {tasks.map((task) => (
@@ -315,6 +308,7 @@ function TrackingEntryForm({
       )}
       {entry && tab === "details" ? (
         <form
+          key="details"
           className={formClass}
           onSubmit={(event) => {
             event.preventDefault();
@@ -389,7 +383,7 @@ function TrackingEntryForm({
           </div>
         </form>
       ) : (
-        <form className={formClass} onSubmit={submit}>
+        <form key="interval" className={formClass} onSubmit={submit}>
           {!entry && (
             <>
               {taskOptions(false)}
@@ -438,7 +432,7 @@ function TrackingEntryForm({
               {!taskId && (
                 <Label className="grid gap-1">
                   {t("optionalTitle")}
-                  <Input name="title" defaultValue={target?.title} maxLength={500} />
+                  <Input name="title" defaultValue={defaults.title} maxLength={500} />
                 </Label>
               )}
             </>
@@ -486,7 +480,7 @@ function TrackingEntryForm({
                   name="duration"
                   required
                   placeholder="1:30"
-                  defaultValue={target?.durationMinutes ?? "1:00"}
+                  defaultValue={defaults.durationMinutes ?? "1:00"}
                 />
               </Label>
             ) : (
@@ -591,9 +585,7 @@ function OverlapChoices({
     (entry) =>
       Date.parse(entry.start_at) < end && (entry.end_at ? Date.parse(entry.end_at) : now) > start,
   );
-  const options = matching.length
-    ? trackingAlternatives(range, other, now)
-    : { shift: undefined, trim: undefined };
+  const options = matching.length ? trackingAlternatives(range, other, now) : undefined;
   const rangeLabel = (candidate: { start_at: string; end_at: string | null }) => {
     const start = new Date(candidate.start_at);
     const clock = trackingClock(start, zone);
@@ -615,7 +607,7 @@ function OverlapChoices({
         </ul>
       )}
       <div className="flex flex-wrap gap-1">
-        {options.shift && (
+        {options?.shift && (
           <Button
             size="sm"
             variant="outline"
@@ -625,7 +617,7 @@ function OverlapChoices({
             {t("shiftRange", { range: rangeLabel(options.shift) })}
           </Button>
         )}
-        {options.trim && (
+        {options?.trim && (
           <Button
             size="sm"
             variant="outline"

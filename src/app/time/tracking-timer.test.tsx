@@ -854,6 +854,33 @@ describe("Timer lifecycle boundaries", () => {
     expect(document.title).toBe("Changed while paused");
   });
 
+  it("does not display a prior participant's task after the sessions disappear", () => {
+    mock.timer.mockReturnValue({ data: { ...running, sessions: [] } });
+    show();
+    expect(screen.getByText("Without a task")).toBeVisible();
+    expect(document.title).not.toContain("A-1");
+    expect(screen.getByRole("button", { name: "Stop" })).toBeEnabled();
+  });
+
+  it("does not use a previous session or leak its title without a timer state", () => {
+    document.title = "Work overview";
+    mock.timer.mockReturnValue({ data: { ...running, state: null } });
+    show();
+    expect(screen.getByRole("button", { name: "Start timer" })).toBeEnabled();
+    expect(document.title).toBe("Work overview");
+  });
+
+  it("restores the original title and removes controls when access is revoked mid-session", () => {
+    document.title = "Work overview";
+    mock.timer.mockReturnValue({ data: running });
+    const view = render(timerTree());
+    expect(document.title).toMatch(/A-1$/);
+    view.rerender(timerTree({ data: { ...workspace, me: { ...workspace.me, role: "guest" } } }));
+    expect(view.container).toBeEmptyDOMElement();
+    expect(document.title).toBe("Work overview");
+    view.unmount();
+  });
+
   it("keeps the active timer operable when no participant is in the refreshed snapshot", () => {
     mock.timer.mockReturnValue({
       data: { ...running, sessions: [], intervals: [] },
@@ -912,4 +939,16 @@ describe("Timer lifecycle boundaries", () => {
     expect(screen.getByRole("dialog", { name: "Edit start time" })).toBeVisible();
     expect(mock.command).not.toHaveBeenCalled();
   });
+});
+
+it("closes a pending timer picker and releases Space as soon as the user becomes a guest", () => {
+  const view = render(timerTree());
+  fireEvent.keyDown(document.body, { key: " ", code: "Space" });
+  expect(screen.getByRole("dialog", { name: "Start timer" })).toBeVisible();
+  view.rerender(timerTree({ data: { ...workspace, me: { ...workspace.me, role: "guest" } } }));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(fireEvent.keyDown(document.body, { key: " ", code: "Space" })).toBe(true);
+  view.rerender(timerTree());
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(mock.command).not.toHaveBeenCalled();
 });

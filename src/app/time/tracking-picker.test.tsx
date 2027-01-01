@@ -223,8 +223,12 @@ describe("Timer work choices", () => {
       target: { planId: "past-slot", taskId: closed.id, title: "Earlier review" },
     });
     expect(radio("Earlier review")).toBeChecked();
+    expect(radio("Earlier review").closest("label")?.querySelector("svg")).toBeVisible();
+    expect(screen.queryByLabelText("Work title (optional)")).not.toBeInTheDocument();
     const confirm = screen.getByRole("checkbox", { name: "Track time on this closed task" });
     expect(confirm).toBeRequired();
+    fireEvent.submit(confirm.closest("form")!);
+    expect(submit).not.toHaveBeenCalled();
     await press("Switch task");
     expect(submit).not.toHaveBeenCalled();
     fireEvent.click(confirm);
@@ -237,6 +241,7 @@ describe("Timer work choices", () => {
     fireEvent.click(radio("Without a task"));
     expect(screen.queryByRole("radio", { name: "Earlier review" })).not.toBeInTheDocument();
     expect(screen.queryByLabelText("Track time on this closed task")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Work title (optional)")).not.toBeInTheDocument();
     await press("Switch task");
     expect(submit).toHaveBeenLastCalledWith({ type: "switch" });
   });
@@ -300,4 +305,65 @@ describe("Timer work choices", () => {
     expect(screen.getByText("Could not load all tasks or plan slots.")).toBeVisible();
     expect(screen.getByText("Could not save the tracking change.")).toBeVisible();
   });
+});
+
+it("keeps a missing task disabled and hides empty groups when no teams are available", () => {
+  mock.tasks.mockReturnValue({ isError: true });
+  mock.plans.mockReturnValue({});
+  mock.catalog.mockReturnValue({});
+  show({
+    data: { ...data, settings: { ...data.settings, default_team_id: null }, links: [] },
+    target: { taskId: "unavailable" },
+  });
+  expect(screen.getAllByRole("radio")).toHaveLength(1);
+  expect(screen.queryAllByRole("heading")).toHaveLength(0);
+  expect(screen.getByRole("alert")).toHaveTextContent("Could not load all tasks or plan slots.");
+  expect(screen.getByRole("button", { name: "Start timer" })).toBeDisabled();
+});
+
+it("filters plans independently of task choices and checks closed work on the selected slot", async () => {
+  mock.plans.mockReturnValue({
+    data: [
+      { id: "review", team_id: "a", task_id: review.id, title: null },
+      { id: "elsewhere", team_id: "b", title: "Garden visit" },
+      { id: "closed-plan", team_id: "a", task_id: closed.id, title: "Closed slot" },
+    ],
+  });
+  const { submit } = show({ target: { planId: "closed-plan", taskId: closed.id } });
+  expect(radio("Closed slot")).toBeChecked();
+  expect(screen.getByRole("checkbox", { name: "Track time on this closed task" })).toBeRequired();
+  fireEvent.click(radio("Garden visit"));
+  expect(screen.queryByLabelText("Track time on this closed task")).toBeNull();
+  expect(screen.queryByLabelText("Work title (optional)")).toBeNull();
+  await press("Start timer");
+  expect(submit).toHaveBeenCalledExactlyOnceWith({ type: "start", plan_id: "elsewhere" });
+  fireEvent.change(screen.getByRole("combobox", { name: "Team" }), { target: { value: "a" } });
+  expect(screen.queryByRole("radio", { name: "Garden visit" })).toBeNull();
+  fireEvent.change(screen.getByRole("searchbox"), { target: { value: "DELIVERY" } });
+  const results = screen.getAllByRole("radio", { name: "A-2 · Review delivery" });
+  expect(results.map((input) => input.getAttribute("value"))).toEqual([
+    "plan:review",
+    "task:review",
+  ]);
+  expect(results[0].closest("label")?.querySelector("svg")).toBeVisible();
+  expect(results[1].closest("label")?.querySelector("svg")).toBeNull();
+  fireEvent.change(screen.getByRole("searchbox"), { target: { value: "no matches" } });
+  expect(screen.queryAllByRole("heading")).toHaveLength(0);
+});
+
+it("starts a separate creation request after the failed title changes", async () => {
+  mock.catalog.mockReturnValue({});
+  mock.create.mockRejectedValueOnce(new Error("offline"));
+  const { submit } = show();
+  fireEvent.click(radio("Create a task"));
+  const title = screen.getByLabelText("Task title");
+  fireEvent.change(title, { target: { value: "Earlier" } });
+  await press("Start timer");
+  expect(submit).not.toHaveBeenCalled();
+  fireEvent.change(title, { target: { value: "Replacement" } });
+  await press("Start timer");
+  const [first, second] = mock.create.mock.calls;
+  expect(second[0].requestId).not.toBe(first[0].requestId);
+  expect(second[0].title).toBe("Replacement");
+  expect(submit).toHaveBeenCalledExactlyOnceWith({ type: "start", task_id: "created" });
 });
