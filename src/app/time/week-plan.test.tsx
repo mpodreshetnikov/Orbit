@@ -4,7 +4,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import userEvent from "@testing-library/user-event";
 import { NextIntlClientProvider } from "next-intl";
 import { renderToString } from "react-dom/server";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { plannerDefaults, type TimePlan } from "@/hooks/use-time-plans";
 import type { TimeWorkspace } from "@/hooks/use-time-workspace";
 import messages from "@/messages/en.json";
@@ -1823,4 +1823,614 @@ it("falls back to my plan when an active peer no longer shares a team", () => {
   expect(changed.teammates).toEqual([me]);
   expect(changed.memberId).toBe(me.id);
   expect(changed.myTeams).toEqual([]);
+});
+
+describe("Planner action boundaries", () => {
+  const planner = messages.time.planner;
+
+  it("shows a continuing all-day slot and keeps an overnight event on its start day", async () => {
+    const continuing = plan("workshop", "Design workshop", {
+      plan_date: "2028-03-14",
+      time_mode: "all_day",
+      span_days: 2,
+    });
+    const overnight = plan("overnight", "Night shift", {
+      plan_date: "2028-03-14",
+      source: "calendar",
+      time_mode: "timed",
+      starts_at: "2028-03-14T23:00:00Z",
+      duration_minutes: 120,
+    });
+    backend({
+      // The range RPC returns overlapping events even when they started before the requested day.
+      respond: ({ endpoint }) =>
+        endpoint === "time_calendar_range" ? Response.json([continuing, overnight]) : undefined,
+    });
+    show({ view: "day" });
+    const list = within(await screen.findByRole("list", { name: planner.daySlots }));
+    expect(list.getByRole("button", { name: "Design workshop" })).toBeVisible();
+    expect(list.queryByRole("button", { name: "Night shift" })).not.toBeInTheDocument();
+  });
+
+  it("reports a rejected move and clears the error after a successful retry", async () => {
+    let failed = false;
+    const entry = plan("meeting", "Roadmap review");
+    const request = backend({
+      plans: [entry],
+      respond: ({ endpoint }) => {
+        if (endpoint === "time_apply_plan_action" && !failed) {
+          failed = true;
+          return failure("42501", 403);
+        }
+      },
+    });
+    show({ view: "list" });
+    const source = await screen.findByRole("button", { name: "Roadmap review" });
+    const destination = button("Thursday, March 16");
+    const dataTransfer = { getData: () => entry.id };
+    fireEvent.drop(destination, { dataTransfer });
+    expect(await screen.findByRole("alert")).toHaveTextContent(planner.saveError);
+    expect(source).toBeVisible();
+
+    fireEvent.drop(destination, { dataTransfer });
+    await waitFor(() => expect(request("time_apply_plan_action")).toHaveLength(2));
+    fireEvent.click(destination);
+    const list = within(await screen.findByRole("list", { name: planner.daySlots }));
+    expect(await list.findByRole("button", { name: "Roadmap review" })).toBeVisible();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    const move = {
+      p_workspace_id: "w",
+      p_plan_id: entry.id,
+      p_expected_revision: 5,
+      p_action: { type: "move", plan_date: "2028-03-16" },
+    };
+    expect(request("time_apply_plan_action")).toEqual([move, move]);
+  });
+
+  it("keeps the first and last slots in place when there is no reorder neighbor", async () => {
+    const request = backend({
+      plans: [
+        plan("first", "First review", { sort_order: 0 }),
+        plan("last", "Last review", { sort_order: 1 }),
+      ],
+    });
+    show({ view: "list" });
+    const first = await screen.findByRole("button", { name: "First review" });
+    const list = within(first.closest("ul")!);
+    const changeOrder = async (slot: string, command: string) => {
+      fireEvent.keyDown(list.getByRole("button", { name: `Actions for ${slot}` }), {
+        key: "Enter",
+      });
+      await act(async () => fireEvent.click(screen.getByRole("menuitem", { name: command })));
+    };
+
+    await changeOrder("First review", planner.moveUp);
+    await changeOrder("Last review", planner.moveDown);
+    expect(
+      list
+        .getAllByRole("button", { name: /^(First|Last) review$/ })
+        .map((slot) => slot.textContent),
+    ).toEqual(["First review", "Last review"]);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(request("time_reorder_plans")).toEqual([]);
+
+    await changeOrder("First review", planner.moveDown);
+    await waitFor(() => {
+      expect(
+        list
+          .getAllByRole("button", { name: /^(First|Last) review$/ })
+          .map((slot) => slot.textContent),
+      ).toEqual(["Last review", "First review"]);
+    });
+    expect(request("time_reorder_plans")).toEqual([
+      {
+        p_workspace_id: "w",
+        p_member_id: me.id,
+        p_plan_date: today,
+        p_items: [
+          { id: "last", revision: 5 },
+          { id: "first", revision: 5 },
+        ],
+      },
+    ]);
+  });
+
+  it("ignores an unrelated key and announces the month layout after its shortcut", async () => {
+    backend();
+    show({ view: "week" });
+    await screen.findByRole("region", { name: planner.weekGrid });
+    const calendar = screen.getByRole("region", { name: planner.weekHeading });
+    const current = within(calendar).getByRole("button", { name: planner.currentWeek });
+    current.focus();
+    expect(fireEvent.keyDown(current, { key: "x" })).toBe(true);
+    expect(new URLSearchParams(location.search).get("date")).toBe(today);
+    expect(fireEvent.keyDown(current, { key: "ArrowRight" })).toBe(false);
+    expect(new URLSearchParams(location.search).get("date")).toBe("2028-03-22");
+
+    fireEvent.keyDown(current, { key: "3" });
+    const month = within(screen.getByRole("region", { name: planner.monthHeading }));
+    expect(month.getByRole("heading", { name: planner.monthHeading, level: 2 })).toBeVisible();
+    expect(await month.findByRole("region", { name: planner.monthCalendar })).toBeVisible();
+  });
+
+  it("keeps the last supported date selected when asked to go another day forward", async () => {
+    const request = backend();
+    show({ date: "9999-12-31", view: "day" });
+    await screen.findByRole("region", { name: planner.dayGrid });
+    fireEvent.click(button(planner.followingPeriod));
+    expect(screen.getByText("December 31, 9999", { exact: true })).toBeVisible();
+    expect(new URLSearchParams(location.search).get("date")).toBe("9999-12-31");
+    expect(request("time_calendar_range")).toEqual([
+      { p_workspace_id: "w", p_member_id: me.id, p_from: "9999-12-31", p_to: "9999-12-31" },
+    ]);
+
+    fireEvent.click(button(planner.previousPeriod));
+    expect(screen.getByText("December 30, 9999", { exact: true })).toBeVisible();
+    expect(new URLSearchParams(location.search).get("date")).toBe("9999-12-30");
+  });
+});
+
+describe("Week planner controls", () => {
+  const text = messages.time.planner;
+  const viewButtons = [text.week, text.dayView, text.monthView, text.byDays];
+
+  it.each([
+    ["week", text.week, text.previousWeek, text.followingWeek, text.currentWeek, "2028-03-08"],
+    ["list", text.byDays, text.previousWeek, text.followingWeek, text.currentWeek, "2028-03-08"],
+    ["day", text.dayView, text.previousPeriod, text.followingPeriod, text.today, "2028-03-14"],
+    ["month", text.monthView, text.previousPeriod, text.followingPeriod, text.today, "2028-02-15"],
+  ] as const)(
+    "presents the active %s layout and navigates its own period",
+    (view, active, previous, following, current, previousDate) => {
+      backend();
+      show({ view });
+      const navigation = within(screen.getByRole("group", { name: text.calendarNavigation }));
+      const layouts = within(screen.getByRole("group", { name: text.agenda }));
+      for (const name of viewButtons) {
+        const control = layouts.getByRole("button", { name });
+        expect(control).toHaveAttribute("aria-pressed", String(name === active));
+        if (name === active) expect(control).toHaveClass("bg-secondary");
+        else expect(control).not.toHaveClass("bg-secondary");
+      }
+      expect(navigation.getByRole("button", { name: current })).toBeVisible();
+      if (view === "week" || view === "list")
+        expect(navigation.getByRole("button", { name: text.nextWeek })).toBeVisible();
+      else
+        expect(navigation.queryByRole("button", { name: text.nextWeek })).not.toBeInTheDocument();
+      fireEvent.click(navigation.getByRole("button", { name: previous }));
+      expect(new URLSearchParams(location.search).get("date")).toBe(previousDate);
+      fireEvent.click(navigation.getByRole("button", { name: following }));
+      expect(new URLSearchParams(location.search).get("date")).toBe(today);
+    },
+  );
+
+  it("uses the split day layout only when the day details are displayed", async () => {
+    backend({ plans: [plan("review", "Architecture review", { notes: "Confirm the decisions" })] });
+    show({ view: "week" });
+    const splitColumns = "xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]";
+    const week = await screen.findByRole("region", { name: text.weekGrid });
+    expect(week.parentElement).not.toHaveClass(splitColumns);
+    expect(screen.queryByRole("list", { name: text.daySlots })).not.toBeInTheDocument();
+    fireEvent.click(button(text.dayView));
+    const day = await screen.findByRole("region", { name: text.dayGrid });
+    const list = within(await screen.findByRole("list", { name: text.daySlots }));
+    expect(day.parentElement).toHaveClass("grid", splitColumns);
+    expect(list.getByText("Confirm the decisions", { exact: true })).toBeVisible();
+  });
+
+  it("keeps trash confirmation neutral and shows a stale save as an error", async () => {
+    const requests = backend({
+      plans: [plan("review", "Architecture review")],
+      respond: ({ endpoint }) =>
+        endpoint === "time_save_planner_preferences" ? failure("PT409", 409) : undefined,
+    });
+    const user = show({ view: "week" });
+    await user.click(
+      await screen.findByRole("button", { name: "Actions for Architecture review" }),
+    );
+    await user.click(screen.getByRole("menuitem", { name: "Move slot to trash" }));
+    const removed = await screen.findByText(text.removed, { exact: true });
+    expect(removed).toHaveAttribute("role", "status");
+    expect(removed).not.toHaveClass("text-destructive");
+    await user.click(button(text.settings));
+    const settings = within(screen.getByRole("dialog", { name: text.settings }));
+    expect(settings.queryByRole("alert")).not.toBeInTheDocument();
+    fireEvent.change(settings.getByRole("spinbutton", { name: text.dayGoalMinutes }), {
+      target: { value: "300" },
+    });
+    await user.click(settings.getByRole("button", { name: text.save }));
+    expect(await settings.findByRole("alert")).toHaveTextContent(text.saveError);
+    const stale = screen.getByText(text.stale, { exact: true });
+    expect(stale).toHaveAttribute("role", "alert");
+    expect(stale).toHaveClass("text-destructive");
+    expect(requests("time_save_planner_preferences")).toEqual([
+      { p_workspace_id: "w", p_patch: { goal_minutes: 300 } },
+    ]);
+  });
+
+  it("clips overlapping all-day records to the agenda range until more days are requested", async () => {
+    const rows = [
+      plan("earlier", "Long design review", {
+        plan_date: "2028-03-11",
+        time_mode: "all_day",
+        span_days: 4,
+      }),
+      plan("later", "Quarterly workshop", {
+        plan_date: "2028-03-18",
+        time_mode: "all_day",
+        span_days: 4,
+      }),
+    ];
+    const requests = backend({
+      respond: ({ endpoint }) =>
+        endpoint === "time_calendar_range" ? Response.json(rows) : undefined,
+    });
+    show({ view: "list" });
+    const summary = (date: string) =>
+      screen.queryByText(date, { exact: true, selector: "summary" });
+    expect(
+      await screen.findByText("Monday, March 13", { exact: true, selector: "summary" }),
+    ).toBeVisible();
+    expect(summary("Sunday, March 19")).toBeVisible();
+    expect(summary("Saturday, March 11")).not.toBeInTheDocument();
+    expect(summary("Tuesday, March 21")).not.toBeInTheDocument();
+    fireEvent.click(button(text.loadEarlierDays));
+    expect(
+      await screen.findByText("Saturday, March 11", { exact: true, selector: "summary" }),
+    ).toBeVisible();
+    expect(summary("Tuesday, March 21")).not.toBeInTheDocument();
+    fireEvent.click(button(text.loadLaterDays));
+    expect(
+      await screen.findByText("Tuesday, March 21", { exact: true, selector: "summary" }),
+    ).toBeVisible();
+    expect(requests("time_calendar_range").at(-1)).toEqual({
+      p_workspace_id: "w",
+      p_member_id: me.id,
+      p_from: "2028-03-06",
+      p_to: "2028-03-26",
+    });
+  });
+
+  it("opens a fresh draft when an open slot editor receives a different link for the same date", async () => {
+    const requests = backend({
+      plans: [plan("first", "Architecture review"), plan("second", "Budget review")],
+    });
+    const cache = new QueryClient();
+    const frame = (initialPlanId: string) => (
+      <QueryClientProvider client={cache}>
+        <NextIntlClientProvider locale="en" timeZone="UTC" messages={messages}>
+          <WeekPlanner data={workspace} initialDate={today} initialPlanId={initialPlanId} />
+        </NextIntlClientProvider>
+      </QueryClientProvider>
+    );
+    window.history.replaceState(null, "", `/time?section=planner&view=day&date=${today}`);
+    const { rerender } = render(frame("first"));
+    const first = within(await screen.findByRole("dialog", { name: text.edit }));
+    const title = await first.findByRole("textbox", { name: text.slotTitle });
+    expect(title).toHaveValue("Architecture review");
+    fireEvent.change(title, { target: { value: "Unsaved notes" } });
+    rerender(frame("second"));
+    const second = within(await screen.findByRole("dialog", { name: text.edit }));
+    expect(await second.findByRole("textbox", { name: text.slotTitle })).toHaveValue(
+      "Budget review",
+    );
+    expect(requests("time_apply_plan_action")).toEqual([]);
+  });
+});
+
+describe("Planner source boundaries", () => {
+  const accounts = () =>
+    Response.json([{ id: "account", status: "active", settings: { backfill_days: 0 } }]);
+  const calendars = () =>
+    Response.json([
+      {
+        id: "calendar",
+        account_id: "account",
+        state: "active",
+        read_enabled: true,
+        visible_in_view: true,
+      },
+    ]);
+  const googleBackend = ({ respond, plans }: Options = {}) => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => Response.json({ enabled: true })),
+    );
+    return backend({
+      plans,
+      respond: (request) => {
+        const reply = respond?.(request);
+        if (reply) return reply;
+        if (request.endpoint === "time_calendar_list_accounts") return accounts();
+        if (request.endpoint === "time_calendar_list_calendars") return calendars();
+        if (request.endpoint === "time_calendar_request_range")
+          return Response.json({ status: "outside", clipped: false });
+      },
+    });
+  };
+
+  it.each([
+    { blocked: "view", visible: 5 },
+    { blocked: "hide-weekends", visible: 7 },
+  ] as const)(
+    "keeps the working planner preference when storage blocks $blocked",
+    async ({ blocked, visible }) => {
+      backend();
+      const read = vi.fn((key: string) => {
+        if (key === `time:calendar:${blocked}:w:ana`)
+          throw new DOMException("Storage blocked", "SecurityError");
+        return key === "time:calendar:view:w:ana" ? "week" : "1";
+      });
+      vi.stubGlobal("localStorage", { getItem: read });
+      show();
+      const grid = within(
+        await screen.findByRole("region", { name: messages.time.planner.weekGrid }),
+      );
+      expect(grid.getAllByRole("heading", { level: 3 })).toHaveLength(visible);
+      expect(button(messages.time.planner.week)).toHaveAttribute("aria-pressed", "true");
+      expect(read).toHaveBeenCalledWith("time:calendar:view:w:ana");
+      expect(read).toHaveBeenCalledWith("time:calendar:hide-weekends:w:ana");
+    },
+  );
+
+  it("leaves browser preferences alone on the server", () => {
+    const browser = window;
+    const read = vi.fn(() => "1");
+    vi.stubGlobal("localStorage", { getItem: read });
+    vi.stubGlobal("window", undefined);
+    let markup: string;
+    try {
+      markup = renderToString(
+        <QueryClientProvider client={new QueryClient()}>
+          <NextIntlClientProvider locale="en" timeZone="UTC" messages={messages}>
+            <WeekPlanner data={workspace} initialDate={today} />
+          </NextIntlClientProvider>
+        </QueryClientProvider>,
+      );
+    } finally {
+      vi.stubGlobal("window", browser);
+    }
+    const container = document.createElement("div");
+    container.innerHTML = markup;
+    expect(
+      within(container).getByRole("button", { name: messages.time.planner.week }),
+    ).toHaveAttribute("aria-pressed", "true");
+    expect(read).not.toHaveBeenCalled();
+  });
+
+  it("retains both agenda extensions without expanding day, week, or month queries", async () => {
+    const requests = backend();
+    const range = (p_from: string, p_to: string) => ({
+      p_workspace_id: "w",
+      p_member_id: me.id,
+      p_from,
+      p_to,
+    });
+    const loadRange = async (control: string, from: string, to: string) => {
+      fireEvent.click(await screen.findByRole("button", { name: control }));
+      await waitFor(() => expect(requests("time_calendar_range").at(-1)).toEqual(range(from, to)));
+    };
+    show({ view: "list" });
+    await loadRange(messages.time.planner.loadEarlierDays, "2028-03-06", "2028-03-19");
+    await loadRange(messages.time.planner.loadLaterDays, "2028-03-06", "2028-03-26");
+    await loadRange(messages.time.planner.dayView, today, today);
+    expect(
+      await screen.findByRole("region", { name: messages.time.planner.dayGrid }),
+    ).toBeVisible();
+    await loadRange(messages.time.planner.week, "2028-03-13", "2028-03-19");
+    expect(
+      await screen.findByRole("region", { name: messages.time.planner.weekGrid }),
+    ).toBeVisible();
+    await loadRange(messages.time.planner.monthView, "2028-02-28", "2028-04-09");
+    expect(
+      await screen.findByRole("region", { name: messages.time.planner.monthCalendar }),
+    ).toBeVisible();
+    await loadRange(messages.time.planner.byDays, "2028-03-06", "2028-03-26");
+    expect(await screen.findByRole("group", { name: messages.time.planner.days })).toBeVisible();
+  });
+
+  it("can open a weekend day even when week and month hide weekends", async () => {
+    const date = "2028-03-11";
+    localStorage.setItem("time:calendar:hide-weekends:w:ana", "1");
+    const requests = googleBackend({
+      plans: [plan("weekend", "Weekend planning", { plan_date: date })],
+    });
+    show({ date, view: "day" });
+    const grid = within(await screen.findByRole("region", { name: messages.time.planner.dayGrid }));
+    expect(grid.getByRole("button", { name: "Weekend planning" })).toBeVisible();
+    expect(await screen.findByText(messages.time.googleCalendar.rangeOutside)).toBeVisible();
+    expect(requests("time_calendar_request_range")).toEqual([
+      { p_workspace_id: "w", p_from: date, p_to: date },
+    ]);
+  });
+
+  it("limits Google month requests to the last visible weekday when weekends are hidden", async () => {
+    localStorage.setItem("time:calendar:hide-weekends:w:ana", "1");
+    const requests = googleBackend();
+    show({ date: "2028-03-08", view: "month" });
+    const month = within(
+      await screen.findByRole("region", { name: messages.time.planner.monthCalendar }),
+    );
+    expect(month.getByRole("button", { name: "Friday, April 7, 2028" })).toBeVisible();
+    expect(
+      month.queryByRole("button", { name: "Saturday, April 8, 2028" }),
+    ).not.toBeInTheDocument();
+    expect(await screen.findByText(messages.time.googleCalendar.rangeOutside)).toBeVisible();
+    expect(requests("time_calendar_range")).toEqual([
+      { p_workspace_id: "w", p_member_id: me.id, p_from: "2028-02-28", p_to: "2028-04-09" },
+    ]);
+    expect(requests("time_calendar_request_range")).toEqual([
+      { p_workspace_id: "w", p_from: "2028-02-28", p_to: "2028-04-07" },
+    ]);
+  });
+
+  it("keeps Agenda usable during the first roster load and clears roster errors when leaving the import window", async () => {
+    const first = Promise.withResolvers<Response>();
+    const retry = Promise.withResolvers<Response>();
+    const loadRoster = vi
+      .fn()
+      .mockReturnValueOnce(first.promise)
+      .mockReturnValueOnce(retry.promise);
+    const requests = googleBackend({
+      respond: ({ endpoint }) =>
+        endpoint === "time_calendar_list_accounts" ? loadRoster() : undefined,
+    });
+    show({ date: "2028-03-08", view: "day" });
+    await waitFor(() => expect(loadRoster).toHaveBeenCalledOnce());
+    expect(await screen.findByText(messages.time.planner.emptyDay)).toBeVisible();
+    expect(screen.queryByText(messages.time.googleCalendar.rangeLoading)).not.toBeInTheDocument();
+    first.resolve(failure("503", 503));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      messages.time.googleCalendar.rangeRosterError,
+    );
+    fireEvent.click(button(messages.time.googleCalendar.rangeRetry));
+    expect(await screen.findByText(messages.time.googleCalendar.rangeLoading)).toBeVisible();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.queryByText(messages.time.planner.emptyDay)).not.toBeInTheDocument();
+    retry.resolve(failure("503", 503));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      messages.time.googleCalendar.rangeRosterError,
+    );
+    fireEvent.click(button(messages.time.planner.today));
+    expect(await screen.findByText(messages.time.planner.emptyDay)).toBeVisible();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: messages.time.googleCalendar.rangeRetry }),
+    ).not.toBeInTheDocument();
+    expect(requests("time_calendar_request_range")).toEqual([]);
+  });
+
+  it("uses an available roster after a failed background refresh and renews range checks when the zone changes", async () => {
+    let accountRequest = 0;
+    let rangeRequest = 0;
+    const rosterRetry = Promise.withResolvers<Response>();
+    const date = "2028-03-08";
+    const requests = googleBackend({
+      respond: ({ endpoint }) => {
+        if (endpoint === "time_calendar_list_accounts") {
+          accountRequest++;
+          if (accountRequest === 1) return accounts();
+          if (accountRequest === 3) return rosterRetry.promise;
+          return failure("503", 503);
+        }
+        if (endpoint === "time_calendar_request_range") {
+          return Response.json(
+            rangeRequest++ === 0
+              ? { status: "outside", clipped: false }
+              : { status: "ready", clipped: true },
+          );
+        }
+      },
+    });
+    window.history.replaceState(null, "", "/time?section=planner&view=day");
+    const cache = new QueryClient();
+    const tree = (data: TimeWorkspace) => (
+      <QueryClientProvider client={cache}>
+        <NextIntlClientProvider locale="en" timeZone="UTC" messages={messages}>
+          <WeekPlanner data={data} initialDate={date} />
+        </NextIntlClientProvider>
+      </QueryClientProvider>
+    );
+    const { rerender } = render(tree(workspace));
+    expect(await screen.findByText(messages.time.googleCalendar.rangeOutside)).toBeVisible();
+    const rosterKey = ["time-plans", "user", "w", "google-calendar", "roster"];
+    await act(() => cache.invalidateQueries({ queryKey: rosterKey }));
+    expect(cache.getQueryState(rosterKey)?.status).toBe("error");
+    expect(screen.getByText(messages.time.googleCalendar.rangeOutside)).toBeVisible();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    let refetch = Promise.resolve();
+    act(() => {
+      refetch = cache.invalidateQueries({ queryKey: rosterKey });
+    });
+    await waitFor(() => expect(accountRequest).toBe(3));
+    expect(screen.getByText(messages.time.googleCalendar.rangeOutside)).toBeVisible();
+    expect(screen.queryByText(messages.time.googleCalendar.rangeLoading)).not.toBeInTheDocument();
+    rosterRetry.resolve(failure("503", 503));
+    await act(() => refetch);
+    rerender(
+      tree({ ...workspace, settings: { ...workspace.settings, time_zone: "America/New_York" } }),
+    );
+    expect(await screen.findByText(messages.time.googleCalendar.rangeClipped)).toBeVisible();
+    expect(
+      screen.queryByText(messages.time.googleCalendar.rangeRosterError),
+    ).not.toBeInTheDocument();
+    expect(requests("time_calendar_request_range")).toEqual([
+      { p_workspace_id: "w", p_from: date, p_to: date },
+      { p_workspace_id: "w", p_from: date, p_to: date },
+    ]);
+  });
+
+  it("backfills a one-day view that begins on the final eligible recurrence date", async () => {
+    const date = "2029-03-16";
+    const requests = backend({
+      respond: ({ endpoint }) =>
+        endpoint === "time_backfill_series" ? Response.json(0) : undefined,
+    });
+    show({ date, view: "day" });
+    expect(
+      await screen.findByRole("region", { name: messages.time.planner.dayGrid }),
+    ).toBeVisible();
+    await waitFor(() =>
+      expect(requests("time_backfill_series")).toEqual([{ p_workspace_id: "w", p_through: date }]),
+    );
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("keeps recurrence backfill capped as the agenda extends beyond the generation deadline", async () => {
+    const requests = backend({
+      respond: ({ endpoint }) =>
+        endpoint === "time_backfill_series" ? Response.json(0) : undefined,
+    });
+    show({ date: "2029-03-14", view: "list" });
+    await waitFor(() =>
+      expect(requests("time_backfill_series")).toEqual([
+        { p_workspace_id: "w", p_through: "2029-03-16" },
+      ]),
+    );
+    fireEvent.click(
+      await screen.findByRole("button", { name: messages.time.planner.loadLaterDays }),
+    );
+    await waitFor(() =>
+      expect(requests("time_calendar_range").at(-1)).toEqual({
+        p_workspace_id: "w",
+        p_member_id: me.id,
+        p_from: "2029-03-12",
+        p_to: "2029-03-25",
+      }),
+    );
+    expect(requests("time_backfill_series")).toEqual([
+      { p_workspace_id: "w", p_through: "2029-03-16" },
+    ]);
+    expect(await screen.findByRole("group", { name: messages.time.planner.days })).toBeVisible();
+  });
+
+  it("preserves an open slot draft while its plan query has no cached data", async () => {
+    const entry = plan("meeting", "Roadmap review", { source: "calendar" });
+    const request = Promise.withResolvers<Response>();
+    let waiting = false;
+    const requests = backend({
+      plans: [entry],
+      respond: ({ endpoint }) =>
+        endpoint === "time_calendar_range" && waiting ? request.promise : undefined,
+    });
+    const cache = new QueryClient();
+    show({ view: "week", cache });
+    fireEvent.click(await screen.findByRole("button", { name: "Roadmap review" }));
+    const editor = within(await screen.findByRole("dialog", { name: "Edit slot" }));
+    const title = await editor.findByRole("textbox", { name: "Title" });
+    fireEvent.change(title, { target: { value: "Unsaved review" } });
+    waiting = true;
+    let reload = Promise.resolve();
+    act(() => {
+      reload = cache.resetQueries({ queryKey: ["time-plans", "user", "w", "range"] });
+    });
+    await waitFor(() => expect(requests("time_calendar_range")).toHaveLength(2));
+    expect(title).toHaveValue("Unsaved review");
+    expect(title).toBeEnabled();
+    request.resolve(Response.json([{ ...entry, is_read_only: true }]));
+    await act(() => reload);
+    await waitFor(() => expect(title).toBeDisabled());
+    expect(title).toHaveValue("Unsaved review");
+    expect(editor.getByText(messages.time.googleCalendar.lockedFields)).toBeVisible();
+  });
 });

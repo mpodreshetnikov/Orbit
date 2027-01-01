@@ -65,6 +65,7 @@ import type { TimeWorkspace } from "@/hooks/use-time-workspace";
 import { cn } from "@/lib/utils";
 import { CalendarSettingsDialog, calendarFeedback } from "./calendar-settings";
 import { localDay } from "./task-views";
+import { isCalendarDay } from "./time-day";
 import { PlanDayList, type PlanCommand } from "./week-plan-day";
 import { WeekPlanEditor, plannerSelectClass, type PlanEditorTarget } from "./week-plan-editor";
 import { PlanWeekGrid } from "./week-plan-grid";
@@ -110,17 +111,22 @@ const viewLabels = {
   list: ["byDays", List],
 } as const;
 
+function readPlannerStorage(key: string) {
+  if (typeof window !== "undefined") {
+    try {
+      return localStorage.getItem(key);
+    } catch {
+      // Storage restrictions leave the planner on its default preferences.
+    }
+  }
+}
+
 function rememberedView(key: string) {
   if (typeof window === "undefined") return undefined;
   const params = new URLSearchParams(window.location.search);
   const requested =
     params.get("section") === "planner" ? parseCalendarView(params.get("view")) : undefined;
-  if (requested) return requested;
-  try {
-    return parseCalendarView(localStorage.getItem(key));
-  } catch {
-    return undefined;
-  }
+  return requested ?? parseCalendarView(readPlannerStorage(key));
 }
 
 export function WeekPlanner({
@@ -160,23 +166,21 @@ export function WeekPlanner({
     data.me.kind === "human" && ["member", "admin", "owner"].includes(data.me.role);
   const calendarAvailability = useTimeCalendarAvailability(calendarEligible);
   const calendarEnabled = calendarEligible && calendarAvailability.data === true;
-  useEffect(() => {
-    if (!calendarResult) return;
-    const url = new URL(window.location.href);
-    url.searchParams.delete("calendar");
-    window.history.replaceState(window.history.state, "", url);
-  }, [calendarResult]);
+  useEffect(
+    () => {
+      if (!calendarResult) return;
+      const url = new URL(window.location.href);
+      url.searchParams.delete("calendar");
+      window.history.replaceState(window.history.state, "", url);
+    },
+    // Stryker disable next-line ArrayDeclaration: the feedback only changes by clearing it, when the effect returns without updating the URL.
+    [calendarResult],
+  );
   const viewKey = `time:calendar:view:${workspaceId}:${data.me.id}`;
   const [view, setView] = useState<CalendarView | undefined>(() => rememberedView(viewKey));
   const [extended, setExtended] = useState({ earlier: 0, later: 0 });
   const weekendsKey = `time:calendar:hide-weekends:${workspaceId}:${data.me.id}`;
-  const [hideWeekends, setHideWeekends] = useState(() => {
-    try {
-      return typeof window !== "undefined" && localStorage.getItem(weekendsKey) === "1";
-    } catch {
-      return false;
-    }
-  });
+  const [hideWeekends, setHideWeekends] = useState(() => readPlannerStorage(weekendsKey) === "1");
   const [notice, setNotice] = useState<"saveError" | "stale" | "removed">();
   const own = memberId === data.me.id;
   const memberZone = useTimePlannerMemberZone(workspaceId, own ? undefined : memberId);
@@ -220,12 +224,14 @@ export function WeekPlanner({
       : googleRange.clipped
         ? "rangeClipped"
         : undefined;
-  const checkingAfterError =
-    checkGoogleRange && !calendarRoster.data && calendarRoster.errorUpdatedAt > 0;
-  const googleLoading =
-    googleRange.status === "pending" || (checkingAfterError && calendarRoster.isFetching);
+  const retryingRoster =
+    checkGoogleRange &&
+    !calendarRoster.data &&
+    calendarRoster.errorUpdatedAt > 0 &&
+    calendarRoster.isFetching;
+  const googleLoading = googleRange.status === "pending" || retryingRoster;
   const googleIssue =
-    checkingAfterError && calendarRoster.isError
+    checkGoogleRange && calendarRoster.isLoadingError
       ? "rangeRosterError"
       : googleRange.status === "error"
         ? googleRange.connectionError
@@ -235,9 +241,7 @@ export function WeekPlanner({
   const lastBackfill = shiftPlanDate(today, 366);
   const through =
     own && range.to > shiftPlanDate(today, 90) && range.from <= lastBackfill
-      ? range.to < lastBackfill
-        ? range.to
-        : lastBackfill
+      ? [range.to, lastBackfill].sort()[0]
       : undefined;
   const backfill = useTimeRecurrenceBackfill(workspaceId, through);
   const plans = useTimePlans(workspaceId, range);
@@ -245,6 +249,7 @@ export function WeekPlanner({
   const catalog = useTimeCatalog(workspaceId);
   const mutation = useTimePlanMutation(workspaceId);
   const sorted = sortPlanSlots(
+    // Stryker disable next-line ArrayDeclaration: a fallback string has no slot date or ID, and the calendar body is loading while plans are absent.
     makePlanSlots(plans.data ?? [], data, tasks.data, catalog.data, google("busy")),
     preferences.planner_sort,
     locale,
@@ -255,18 +260,22 @@ export function WeekPlanner({
           (slot) => slot.plan.id === initialPlanId && (slot.editable || slot.plan.calendar),
         )
       : undefined;
-  const currentPlan = editor?.plan && plans.data?.find(({ id }) => id === editor.plan?.id);
-  const editorTarget: PlanEditorTarget | undefined =
-    editor?.plan && currentPlan
-      ? {
-          ...editor,
-          plan: {
-            ...editor.plan,
-            calendar: currentPlan.calendar,
-            is_read_only: currentPlan.is_read_only,
-          },
-        }
-      : (editor ?? (linkedSlot && { date: linkedSlot.plan.plan_date, plan: linkedSlot.plan }));
+  let editorTarget: PlanEditorTarget | undefined =
+    editor ?? (linkedSlot && { date: linkedSlot.plan.plan_date, plan: linkedSlot.plan });
+  if (editor?.plan) {
+    const editedPlan = editor.plan;
+    const currentPlan = plans.data?.find(({ id }) => id === editedPlan.id);
+    if (currentPlan) {
+      editorTarget = {
+        ...editor,
+        plan: {
+          ...editedPlan,
+          calendar: currentPlan.calendar,
+          is_read_only: currentPlan.is_read_only,
+        },
+      };
+    }
+  }
   const slots = sorted.filter(
     ({ plan, task }) =>
       (source === "all" || plan.source === source) &&
@@ -327,10 +336,16 @@ export function WeekPlanner({
       .filter((slot) => slot.editable && slot.plan.plan_date === plan.plan_date)
       .map((slot) => slot.plan);
     const index = list.findIndex(({ id }) => id === plan.id);
+    const moving = list[index];
     const neighbor = list[index + by];
-    if (!neighbor) return;
-    [list[index], list[index + by]] = [neighbor, plan];
-    void save({ type: "reorder", memberId: plan.member_id, date: plan.plan_date, plans: list });
+    if (!moving || !neighbor) return;
+    [list[index], list[index + by]] = [neighbor, moving];
+    void save({
+      type: "reorder",
+      memberId: moving.member_id,
+      date: moving.plan_date,
+      plans: list,
+    });
   }
 
   function drag(event: DragEvent, slot: PlanSlot) {
@@ -366,7 +381,7 @@ export function WeekPlanner({
   }
 
   function navigateDate(date: string) {
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return;
+    if (!isCalendarDay(date)) return;
     if (weekDates(date)[0] !== weekDates(selected)[0]) setExtended({ earlier: 0, later: 0 });
     setSelected(date);
     setDismissedLink(true);
@@ -434,6 +449,9 @@ export function WeekPlanner({
       : []),
     { label: t("trash"), icon: Trash2, open: () => setTrash(true) },
   ];
+  const weekNavigation = agenda === "week" || agenda === "list";
+  const dayView = agenda === "day";
+  const noticeIsError = notice !== undefined && notice !== "removed";
 
   return (
     <section className="min-w-0 space-y-2 sm:space-y-3" aria-label={heading} onKeyDown={keyboard}>
@@ -494,17 +512,15 @@ export function WeekPlanner({
           <Button
             variant="ghost"
             size="icon"
-            aria-label={t(
-              agenda === "week" || agenda === "list" ? "previousWeek" : "previousPeriod",
-            )}
+            aria-label={t(weekNavigation ? "previousWeek" : "previousPeriod")}
             onClick={() => navigateDate(shiftCalendarPeriod(agenda, selected, -1))}
           >
             <ChevronLeft aria-hidden />
           </Button>
           <Button variant="outline" size="sm" onClick={() => navigateDate(today)}>
-            {t(agenda === "week" || agenda === "list" ? "currentWeek" : "today")}
+            {t(weekNavigation ? "currentWeek" : "today")}
           </Button>
-          {(agenda === "week" || agenda === "list") && (
+          {weekNavigation && (
             <Button variant="ghost" size="sm" onClick={() => navigateDate(shiftPlanDate(today, 7))}>
               {t("nextWeek")}
             </Button>
@@ -512,9 +528,7 @@ export function WeekPlanner({
           <Button
             variant="ghost"
             size="icon"
-            aria-label={t(
-              agenda === "week" || agenda === "list" ? "followingWeek" : "followingPeriod",
-            )}
+            aria-label={t(weekNavigation ? "followingWeek" : "followingPeriod")}
             onClick={() => navigateDate(shiftCalendarPeriod(agenda, selected, 1))}
           >
             <ChevronRight aria-hidden />
@@ -529,13 +543,14 @@ export function WeekPlanner({
           >
             {calendarViews.map((value) => {
               const [name, Icon] = viewLabels[value];
+              const selectedView = agenda === value;
               return (
                 <Button
                   key={value}
-                  variant={agenda === value ? "secondary" : "ghost"}
+                  variant={selectedView ? "secondary" : "ghost"}
                   size="sm"
                   className="gap-1 px-2 text-xs sm:px-2.5 sm:text-sm max-[479px]:[&_svg]:hidden"
-                  aria-pressed={agenda === value}
+                  aria-pressed={selectedView}
                   disabled={mutation.isPending}
                   onClick={() => changeView(value)}
                 >
@@ -690,8 +705,8 @@ export function WeekPlanner({
       )}
       {notice && (
         <p
-          role={notice === "removed" ? "status" : "alert"}
-          className={cn("text-sm", notice !== "removed" && "text-destructive")}
+          role={noticeIsError ? "alert" : "status"}
+          className={noticeIsError ? "text-sm text-destructive" : "text-sm"}
         >
           {t(notice)}
         </p>
@@ -721,11 +736,11 @@ export function WeekPlanner({
           </Button>
         </div>
       )}
-      {!loading && !failed && (agenda === "week" || agenda === "day") && (
+      {!loading && !failed && (agenda === "week" || dayView) && (
         <div
           className={cn(
             "min-w-0",
-            agenda === "day" && "grid gap-3 xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]",
+            dayView && "grid gap-3 xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]",
           )}
         >
           <PlanWeekGrid
@@ -742,7 +757,7 @@ export function WeekPlanner({
             onDragStart={drag}
             pending={mutation.isPending}
           />
-          {agenda === "day" && (
+          {dayView && (
             <section className="min-w-0 space-y-2">
               <h3 className="text-sm font-semibold">{t("daySlots")}</h3>
               <PlanDayList slots={active} {...controls} showNotes />
@@ -776,7 +791,7 @@ export function WeekPlanner({
             select={navigateDate}
             onDrop={drop}
             controls={controls}
-            visibleRange={{ from: range.from, to: range.to }}
+            visibleRange={range}
           />
           <div className="flex flex-wrap justify-between gap-2">
             <Button
@@ -798,7 +813,7 @@ export function WeekPlanner({
       )}
       {editorTarget && (
         <WeekPlanEditor
-          key={`${editorTarget.plan?.id ?? editorTarget.taskId ?? "new"}:${editorTarget.date}:${editorTarget.intent ?? "edit"}`}
+          key={`${editorTarget.plan?.id}:${editorTarget.taskId}:${editorTarget.date}:${editorTarget.intent}`}
           data={data}
           target={editorTarget}
           onClose={() => {
@@ -823,7 +838,7 @@ export function WeekPlanner({
           goal={preferences.goal_minutes}
           weekendsHidden={hideWeekends}
           busy={mutation.isPending}
-          error={notice === "saveError" || notice === "stale"}
+          error={noticeIsError}
           onClose={() => setSettings(false)}
           onSave={async (goal, weekendsHidden) => {
             if (!(await save({ type: "preferences", patch: { goal_minutes: goal } }))) return;
