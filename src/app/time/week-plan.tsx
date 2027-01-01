@@ -1,0 +1,1009 @@
+"use client";
+
+import React, {
+  useEffect,
+  useState,
+  useSyncExternalStore,
+  type DragEvent,
+  type KeyboardEvent,
+} from "react";
+import { useLocale, useTranslations } from "next-intl";
+import {
+  CalendarDays,
+  CalendarRange,
+  Cloud,
+  Clock3,
+  ChevronLeft,
+  ChevronRight,
+  Info,
+  List,
+  LoaderCircle,
+  MoreHorizontal,
+  Plus,
+  Repeat2,
+  Settings2,
+  SlidersHorizontal,
+  Trash2,
+} from "lucide-react";
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { useTimeCatalog } from "@/hooks/use-time-catalog";
+import {
+  useTimeCalendarAvailability,
+  useTimeCalendarRange,
+  useTimeCalendarRoster,
+} from "@/hooks/use-time-calendar";
+import {
+  plannerDefaults,
+  TimePlanError,
+  useTimePlannerPreferences,
+  useTimePlanMutation,
+  useTimePlans,
+  type PlannerAgenda,
+  type PlannerSort,
+  type TimePlan,
+  type TimePlanAction,
+} from "@/hooks/use-time-plans";
+import { useTimeRecurrenceBackfill } from "@/hooks/use-time-recurrences";
+import { useTimePlannerMemberZone } from "@/hooks/use-time-planner-member-zone";
+import { useTimeTasks } from "@/hooks/use-time-tasks";
+import type { TimeWorkspace } from "@/hooks/use-time-workspace";
+import { cn } from "@/lib/utils";
+import { CalendarSettingsDialog, calendarFeedback } from "./calendar-settings";
+import { localDay } from "./task-views";
+import { isCalendarDay } from "./time-day";
+import { PlanDayList, type PlanCommand } from "./week-plan-day";
+import { WeekPlanEditor, plannerSelectClass, type PlanEditorTarget } from "./week-plan-editor";
+import { PlanWeekGrid } from "./week-plan-grid";
+import { CalendarAgenda, CalendarMonth } from "./week-calendar";
+import { WeekCalendarDate } from "./week-calendar-date";
+import {
+  calendarDates,
+  calendarViews,
+  calendarWindow,
+  googleRangeCalendars,
+  parseCalendarView,
+  shiftCalendarPeriod,
+  type CalendarView,
+} from "./week-calendar-model";
+import { WeekRepeatEditor, type RepeatTarget } from "./week-repeat-editor";
+import { WeekRepeatList } from "./week-repeat-list";
+import {
+  makePlanSlots,
+  plannerMembers,
+  planAppearsOn,
+  planTotals,
+  planWeekday,
+  shiftPlanDate,
+  sortPlanSlots,
+  weekDates,
+  type PlanSlot,
+} from "./week-plan-model";
+
+const compactQuery = "(max-width: 639px) and (orientation: portrait)";
+const compact = () => window.matchMedia?.(compactQuery).matches ?? false;
+const notCompact = () => false;
+function watchCompact(update: () => void) {
+  const query = window.matchMedia?.(compactQuery);
+  query?.addEventListener("change", update);
+  return () => query?.removeEventListener("change", update);
+}
+
+const sorts = ["manual", "project", "priority", "time"] as const;
+const viewLabels = {
+  week: ["week", CalendarRange],
+  day: ["dayView", Clock3],
+  month: ["monthView", CalendarDays],
+  list: ["byDays", List],
+} as const;
+
+function readPlannerStorage(key: string) {
+  if (typeof window !== "undefined") {
+    try {
+      return localStorage.getItem(key);
+    } catch {
+      // Storage restrictions leave the planner on its default preferences.
+    }
+  }
+}
+
+function rememberedView(key: string) {
+  if (typeof window === "undefined") return undefined;
+  const params = new URLSearchParams(window.location.search);
+  const requested =
+    params.get("section") === "planner" ? parseCalendarView(params.get("view")) : undefined;
+  return requested ?? parseCalendarView(readPlannerStorage(key));
+}
+
+export function WeekPlanner({
+  data,
+  initialDate,
+  initialPlanId,
+}: {
+  data: TimeWorkspace;
+  initialDate?: string;
+  initialPlanId?: string;
+}) {
+  const t = useTranslations("time.planner");
+  const google = useTranslations("time.googleCalendar");
+  const repeatText = useTranslations("time.repeat");
+  const common = useTranslations("common");
+  const locale = useLocale();
+  const narrow = useSyncExternalStore(watchCompact, compact, notCompact);
+  const myZone = data.settings.time_zone ?? data.workspace.time_zone;
+  const [selected, setSelected] = useState(() => initialDate ?? localDay(new Date(), myZone));
+  const [pickedMember, setMemberId] = useState(data.me.id);
+  const { teammates, memberId } = plannerMembers(data, pickedMember);
+  const [editor, setEditor] = useState<PlanEditorTarget>();
+  const [dismissedLink, setDismissedLink] = useState(false);
+  const [settings, setSettings] = useState(false);
+  const [calendarResult, setCalendarResult] = useState(() =>
+    typeof window === "undefined" ? undefined : calendarFeedback(window.location.search),
+  );
+  const [calendarOpen, setCalendarOpen] = useState(Boolean(calendarResult));
+  const [repeats, setRepeats] = useState(false);
+  const [repeat, setRepeat] = useState<RepeatTarget>();
+  const [trash, setTrash] = useState(false);
+  const [source, setSource] = useState("all");
+  const [projectId, setProjectId] = useState("");
+  const [teamId, setTeamId] = useState("");
+  const workspaceId = data.workspace.id;
+  const calendarEligible =
+    data.me.kind === "human" && ["member", "admin", "owner"].includes(data.me.role);
+  const calendarAvailability = useTimeCalendarAvailability(calendarEligible);
+  const calendarEnabled = calendarEligible && calendarAvailability.data === true;
+  useEffect(
+    () => {
+      if (!calendarResult) return;
+      const url = new URL(window.location.href);
+      url.searchParams.delete("calendar");
+      window.history.replaceState(window.history.state, "", url);
+    },
+    // Stryker disable next-line ArrayDeclaration: the feedback only changes by clearing it, when the effect returns without updating the URL.
+    [calendarResult],
+  );
+  const viewKey = `time:calendar:view:${workspaceId}:${data.me.id}`;
+  const [view, setView] = useState<CalendarView | undefined>(() => rememberedView(viewKey));
+  const [extended, setExtended] = useState({ earlier: 0, later: 0 });
+  const weekendsKey = `time:calendar:hide-weekends:${workspaceId}:${data.me.id}`;
+  const [hideWeekends, setHideWeekends] = useState(() => readPlannerStorage(weekendsKey) === "1");
+  const [notice, setNotice] = useState<"saveError" | "stale" | "removed">();
+  const own = memberId === data.me.id;
+  const memberZone = useTimePlannerMemberZone(workspaceId, own ? undefined : memberId);
+  const today = localDay(new Date(), memberZone.data ?? myZone);
+  const preferenceQuery = useTimePlannerPreferences(workspaceId, data.me.id);
+  const preferences = preferenceQuery.data ?? plannerDefaults;
+  const agenda = view ?? (narrow || preferences.planner_agenda === "by_day" ? "list" : "week");
+  const days = calendarDates(agenda, selected);
+  const period = calendarWindow(agenda, selected, days);
+  const range = {
+    memberId,
+    from: shiftPlanDate(days[0], agenda === "list" ? -7 * extended.earlier : 0),
+    to: shiftPlanDate(days[days.length - 1], agenda === "list" ? 7 * extended.later : 0),
+  };
+  const visibleDays =
+    hideWeekends && (agenda === "week" || agenda === "month")
+      ? days.filter((date) => planWeekday(date) < 6)
+      : days;
+  const googleDates =
+    agenda === "list"
+      ? { from: range.from, to: range.to }
+      : { from: visibleDays[0], to: visibleDays[visibleDays.length - 1] };
+  const checkGoogleRange =
+    calendarEnabled &&
+    own &&
+    (source === "all" || source === "calendar") &&
+    !projectId &&
+    (googleDates.from < today || googleDates.to > shiftPlanDate(today, 90));
+  const calendarRoster = useTimeCalendarRoster(workspaceId, checkGoogleRange);
+  const googleRange = useTimeCalendarRange(
+    workspaceId,
+    googleDates,
+    { today, zone: myZone },
+    checkGoogleRange && calendarRoster.data
+      ? googleRangeCalendars(today, googleDates, calendarRoster.data)
+      : [],
+  );
+  const googleLimit =
+    googleRange.status === "outside"
+      ? "rangeOutside"
+      : googleRange.clipped
+        ? "rangeClipped"
+        : undefined;
+  const retryingRoster =
+    checkGoogleRange &&
+    !calendarRoster.data &&
+    calendarRoster.errorUpdatedAt > 0 &&
+    calendarRoster.isFetching;
+  const googleLoading = googleRange.status === "pending" || retryingRoster;
+  const googleIssue =
+    checkGoogleRange && calendarRoster.isLoadingError
+      ? "rangeRosterError"
+      : googleRange.status === "error"
+        ? googleRange.connectionError
+          ? "rangeConnectionError"
+          : "rangeError"
+        : undefined;
+  const lastBackfill = shiftPlanDate(today, 366);
+  const through =
+    own && range.to > shiftPlanDate(today, 90) && range.from <= lastBackfill
+      ? [range.to, lastBackfill].sort()[0]
+      : undefined;
+  const backfill = useTimeRecurrenceBackfill(workspaceId, through);
+  const plans = useTimePlans(workspaceId, range);
+  const tasks = useTimeTasks(workspaceId);
+  const catalog = useTimeCatalog(workspaceId);
+  const mutation = useTimePlanMutation(workspaceId);
+  const sorted = sortPlanSlots(
+    // Stryker disable next-line ArrayDeclaration: a fallback string has no slot date or ID, and the calendar body is loading while plans are absent.
+    makePlanSlots(plans.data ?? [], data, tasks.data, catalog.data, google("busy")),
+    preferences.planner_sort,
+    locale,
+  );
+  const linkedSlot =
+    !dismissedLink && initialPlanId
+      ? sorted.find(
+          (slot) => slot.plan.id === initialPlanId && (slot.editable || slot.plan.calendar),
+        )
+      : undefined;
+  let editorTarget: PlanEditorTarget | undefined =
+    editor ?? (linkedSlot && { date: linkedSlot.plan.plan_date, plan: linkedSlot.plan });
+  if (editor?.plan) {
+    const editedPlan = editor.plan;
+    const currentPlan = plans.data?.find(({ id }) => id === editedPlan.id);
+    if (currentPlan) {
+      editorTarget = {
+        ...editor,
+        plan: {
+          ...editedPlan,
+          calendar: currentPlan.calendar,
+          is_read_only: currentPlan.is_read_only,
+        },
+      };
+    }
+  }
+  const slots = sorted.filter(
+    ({ plan, task }) =>
+      (source === "all" || plan.source === source) &&
+      (!teamId || plan.team_id === teamId) &&
+      (!projectId || task?.project_id === projectId),
+  );
+  const hasCalendar = sorted.some(({ plan }) => plan.source === "calendar");
+  const activeFilters =
+    Number(!own) +
+    Number(Boolean(teamId)) +
+    Number(Boolean(projectId)) +
+    Number(source !== "all") +
+    Number(preferences.planner_sort !== "manual");
+  const active = slots.filter(({ plan }) => planAppearsOn(plan, selected));
+  const totals = planTotals(
+    slots
+      .filter(({ plan }) => plan.plan_date >= period.from && plan.plan_date <= period.to)
+      .map(({ plan }) => plan),
+  );
+  const dateFormatter = new Intl.DateTimeFormat(locale, {
+    month: "long",
+    day: "numeric",
+    year: "numeric",
+    timeZone: "UTC",
+  });
+  const dateRange =
+    agenda === "month"
+      ? new Intl.DateTimeFormat(locale, { month: "long", year: "numeric", timeZone: "UTC" }).format(
+          new Date(`${selected}T00:00:00Z`),
+        )
+      : dateFormatter.formatRange(
+          new Date(`${period.from}T00:00:00Z`),
+          new Date(`${period.to}T00:00:00Z`),
+        );
+  const canAdd = own && ["member", "admin", "owner"].includes(data.me.role);
+  const loading =
+    plans.isPending || tasks.isPending || catalog.isPending || preferenceQuery.isPending;
+  const failed = plans.isError || tasks.isError || catalog.isError || preferenceQuery.isError;
+
+  async function save(action: TimePlanAction) {
+    setNotice(undefined);
+    try {
+      await mutation.mutateAsync(action);
+      if (action.type === "apply" && action.change.type === "trash") setNotice("removed");
+      return true;
+    } catch (error) {
+      setNotice(error instanceof TimePlanError && error.code === "PT409" ? "stale" : "saveError");
+      return false;
+    }
+  }
+
+  function act(plan: TimePlan, command: PlanCommand) {
+    void save({ type: "apply", plan, change: { type: command } });
+  }
+
+  function reorder(plan: TimePlan, by: -1 | 1) {
+    const list = slots
+      .filter((slot) => slot.editable && slot.plan.plan_date === plan.plan_date)
+      .map((slot) => slot.plan);
+    const index = list.findIndex(({ id }) => id === plan.id);
+    const moving = list[index];
+    const neighbor = list[index + by];
+    if (!moving || !neighbor) return;
+    [list[index], list[index + by]] = [neighbor, moving];
+    void save({
+      type: "reorder",
+      memberId: moving.member_id,
+      date: moving.plan_date,
+      plans: list,
+    });
+  }
+
+  function drag(event: DragEvent, slot: PlanSlot) {
+    if (!slot.editable || mutation.isPending) return;
+    event.dataTransfer.effectAllowed = "move";
+    event.dataTransfer.setData("application/x-orbit-plan", slot.plan.id);
+  }
+
+  function drop(event: DragEvent, date: string) {
+    const slot = sorted.find(
+      ({ plan }) => plan.id === event.dataTransfer.getData("application/x-orbit-plan"),
+    );
+    if (!slot?.editable || mutation.isPending || slot.plan.plan_date === date) return;
+    event.preventDefault();
+    if (
+      date < today ||
+      (slot.task?.due_date && date > slot.task.due_date) ||
+      !preferences.work_weekdays.includes(planWeekday(date))
+    ) {
+      setEditor({ date, plan: slot.plan, intent: "move" });
+    } else {
+      void save({ type: "apply", plan: slot.plan, change: { type: "move", plan_date: date } });
+    }
+  }
+
+  function updateAddress(date: string, view: CalendarView) {
+    const url = new URL(window.location.href);
+    url.searchParams.set("section", "planner");
+    url.searchParams.set("date", date);
+    url.searchParams.set("view", view);
+    url.searchParams.delete("plan");
+    window.history.replaceState(null, "", url);
+  }
+
+  function navigateDate(date: string) {
+    if (!isCalendarDay(date)) return;
+    if (weekDates(date)[0] !== weekDates(selected)[0]) setExtended({ earlier: 0, later: 0 });
+    setSelected(date);
+    setDismissedLink(true);
+    updateAddress(date, agenda);
+  }
+
+  function changeView(next: CalendarView, date = selected) {
+    if (mutation.isPending) return;
+    setView(next);
+    if (weekDates(date)[0] !== weekDates(selected)[0]) setExtended({ earlier: 0, later: 0 });
+    setSelected(date);
+    setDismissedLink(true);
+    updateAddress(date, next);
+    try {
+      localStorage.setItem(viewKey, next);
+    } catch {
+      /* The current calendar view still applies. */
+    }
+    const plannerAgenda: PlannerAgenda | undefined =
+      next === "week" ? "week_grid" : next === "list" ? "by_day" : undefined;
+    if (plannerAgenda && plannerAgenda !== preferences.planner_agenda)
+      void save({ type: "preferences", patch: { planner_agenda: plannerAgenda } });
+  }
+
+  function keyboard(event: KeyboardEvent) {
+    if (
+      event.altKey ||
+      event.ctrlKey ||
+      event.metaKey ||
+      event.defaultPrevented ||
+      (event.target as HTMLElement).closest(
+        "input,select,textarea,[contenteditable=true],[role=dialog],[role=menu]",
+      )
+    )
+      return;
+    const view = calendarViews[Number(event.key) - 1];
+    if (view) changeView(view);
+    else if (event.key.toLowerCase() === "t") navigateDate(today);
+    else if (event.key === "ArrowLeft" || event.key === "ArrowRight")
+      navigateDate(shiftCalendarPeriod(agenda, selected, event.key === "ArrowLeft" ? -1 : 1));
+    else return;
+    event.preventDefault();
+  }
+
+  const controls = {
+    onOpen: setEditor,
+    onAction: act,
+    onRepeat: own ? setRepeat : undefined,
+    onDragStart: drag,
+    onReorder: preferences.planner_sort === "manual" ? reorder : undefined,
+    pending: mutation.isPending,
+    empty: googleLoading || googleIssue || googleLimit ? null : undefined,
+  };
+  const goal = own ? preferences.goal_minutes : undefined;
+  const heading = t(
+    agenda === "month" ? "monthHeading" : agenda === "day" ? "dayHeading" : "weekHeading",
+  );
+  const menu = [
+    ...(canAdd
+      ? [{ label: repeatText("heading"), icon: Repeat2, open: () => setRepeats(true) }]
+      : []),
+    { label: t("settings"), icon: Settings2, open: () => setSettings(true) },
+    ...(calendarEligible
+      ? [{ label: google("title"), icon: Cloud, open: () => setCalendarOpen(true) }]
+      : []),
+    { label: t("trash"), icon: Trash2, open: () => setTrash(true) },
+  ];
+  const weekNavigation = agenda === "week" || agenda === "list";
+  const dayView = agenda === "day";
+  const noticeIsError = notice !== undefined && notice !== "removed";
+
+  return (
+    <section className="min-w-0 space-y-2 sm:space-y-3" aria-label={heading} onKeyDown={keyboard}>
+      <header className="flex min-w-0 flex-wrap items-center justify-between gap-2 sm:items-end sm:gap-3">
+        <div className="min-w-0">
+          <h2 className="sr-only sm:not-sr-only sm:text-xl sm:font-semibold sm:tracking-tight">
+            {heading}
+          </h2>
+          <p
+            aria-live="polite"
+            className="text-base font-semibold first-letter:uppercase sm:text-sm sm:font-normal sm:text-muted-foreground"
+          >
+            {dateRange}
+          </p>
+        </div>
+        <div className="flex shrink-0 items-center gap-1.5">
+          <div className="hidden gap-2 sm:flex">
+            {menu.map(({ label, icon: Icon, open }) => (
+              <Button key={label} variant="outline" size="icon" aria-label={label} onClick={open}>
+                <Icon aria-hidden />
+              </Button>
+            ))}
+          </div>
+          {canAdd && (
+            <Button
+              onClick={() => setEditor({ date: selected })}
+              className="max-[379px]:size-9 max-[379px]:px-0"
+            >
+              <Plus aria-hidden />
+              <span className="max-[379px]:sr-only">{t("add")}</span>
+            </Button>
+          )}
+          <div className="sm:hidden">
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button variant="outline" size="icon" aria-label={t("plannerActions")}>
+                  <MoreHorizontal aria-hidden />
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                {menu.map(({ label, icon: Icon, open }) => (
+                  <DropdownMenuItem key={label} onSelect={open}>
+                    <Icon className="size-4" aria-hidden />
+                    {label}
+                  </DropdownMenuItem>
+                ))}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </div>
+        </div>
+      </header>
+      <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1.5 rounded-xl border bg-card p-1.5 sm:p-2">
+        <div
+          className="flex flex-wrap items-center gap-1"
+          role="group"
+          aria-label={t("calendarNavigation")}
+        >
+          <Button
+            variant="ghost"
+            size="icon"
+            aria-label={t(weekNavigation ? "previousWeek" : "previousPeriod")}
+            onClick={() => navigateDate(shiftCalendarPeriod(agenda, selected, -1))}
+          >
+            <ChevronLeft aria-hidden />
+          </Button>
+          <Button variant="outline" size="sm" onClick={() => navigateDate(today)}>
+            {t(weekNavigation ? "currentWeek" : "today")}
+          </Button>
+          {weekNavigation && (
+            <Button variant="ghost" size="sm" onClick={() => navigateDate(shiftPlanDate(today, 7))}>
+              {t("nextWeek")}
+            </Button>
+          )}
+          <Button
+            variant="ghost"
+            size="icon"
+            aria-label={t(weekNavigation ? "followingWeek" : "followingPeriod")}
+            onClick={() => navigateDate(shiftCalendarPeriod(agenda, selected, 1))}
+          >
+            <ChevronRight aria-hidden />
+          </Button>
+          <WeekCalendarDate date={selected} choose={navigateDate} />
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <div
+            className="flex min-w-0 flex-wrap rounded-lg bg-muted p-0.5"
+            role="group"
+            aria-label={t("agenda")}
+          >
+            {calendarViews.map((value) => {
+              const [name, Icon] = viewLabels[value];
+              const selectedView = agenda === value;
+              return (
+                <Button
+                  key={value}
+                  variant={selectedView ? "secondary" : "ghost"}
+                  size="sm"
+                  className="gap-1 px-2 text-xs sm:px-2.5 sm:text-sm max-[479px]:[&_svg]:hidden"
+                  aria-pressed={selectedView}
+                  disabled={mutation.isPending}
+                  onClick={() => changeView(value)}
+                >
+                  <Icon aria-hidden />
+                  {t(name)}
+                </Button>
+              );
+            })}
+          </div>
+          <Popover>
+            <PopoverTrigger asChild>
+              <Button
+                variant={activeFilters ? "secondary" : "outline"}
+                size="sm"
+                className="gap-1 px-2 sm:px-3"
+              >
+                <SlidersHorizontal aria-hidden />
+                <span className="max-[419px]:sr-only">{t("filters")}</span>
+                {activeFilters > 0 && <span className="tabular-nums">{activeFilters}</span>}
+              </Button>
+            </PopoverTrigger>
+            <PopoverContent align="end" className="grid max-w-[calc(100vw-1.5rem)] gap-2">
+              <select
+                className={cn(plannerSelectClass, "text-sm")}
+                value={memberId}
+                aria-label={t("person")}
+                onChange={(event) => setMemberId(event.target.value)}
+              >
+                {teammates.map((member) => (
+                  <option value={member.id} key={member.id}>
+                    {member.id === data.me.id ? t("myPlanner") : member.display_name}
+                  </option>
+                ))}
+              </select>
+              {(hasCalendar || source !== "all") && (
+                <select
+                  className={cn(plannerSelectClass, "text-sm")}
+                  value={source}
+                  aria-label={t("source")}
+                  onChange={(event) => setSource(event.target.value)}
+                >
+                  <option value="all">{t("allSources")}</option>
+                  <option value="native">{t("internal")}</option>
+                  <option value="calendar">{t("calendar")}</option>
+                </select>
+              )}
+              <select
+                className={cn(plannerSelectClass, "text-sm")}
+                value={teamId}
+                aria-label={t("team")}
+                onChange={(event) => setTeamId(event.target.value)}
+              >
+                <option value="">{t("allTeams")}</option>
+                {data.teams.map((team) => (
+                  <option key={team.id} value={team.id}>
+                    {team.name}
+                  </option>
+                ))}
+              </select>
+              <select
+                className={cn(plannerSelectClass, "text-sm")}
+                value={projectId}
+                aria-label={t("project")}
+                onChange={(event) => setProjectId(event.target.value)}
+              >
+                <option value="">{t("allProjects")}</option>
+                {catalog.data?.projects
+                  .filter((project) => !project.deleted_at)
+                  .map((project) => (
+                    <option key={project.id} value={project.id}>
+                      {project.name}
+                    </option>
+                  ))}
+              </select>
+              <select
+                className={cn(plannerSelectClass, "text-sm")}
+                value={preferences.planner_sort}
+                aria-label={t("sort")}
+                disabled={mutation.isPending}
+                onChange={(event) =>
+                  void save({
+                    type: "preferences",
+                    patch: { planner_sort: event.target.value as PlannerSort },
+                  })
+                }
+              >
+                {sorts.map((sort) => (
+                  <option key={sort} value={sort}>
+                    {t(`sorts.${sort}`)}
+                  </option>
+                ))}
+              </select>
+            </PopoverContent>
+          </Popover>
+        </div>
+        <div
+          className="flex flex-wrap items-center gap-x-3 gap-y-1 px-2 text-sm tabular-nums"
+          role="status"
+        >
+          <span className="font-medium">
+            {t(
+              agenda === "month"
+                ? "monthProgress"
+                : agenda === "day"
+                  ? "dayProgress"
+                  : "weekProgress",
+              totals,
+            )}
+          </span>
+          <span className="text-muted-foreground">{t("minutes", { count: totals.minutes })}</span>
+          {totals.unestimated > 0 && (
+            <span className="text-muted-foreground">
+              {t("unestimated", { count: totals.unestimated })}
+            </span>
+          )}
+        </div>
+      </div>
+      {googleLoading && (
+        <p role="status" className="flex items-start gap-2 px-2 text-sm text-muted-foreground">
+          <LoaderCircle aria-hidden className="mt-0.5 size-4 shrink-0 motion-safe:animate-spin" />
+          {google("rangeLoading")}
+        </p>
+      )}
+      {googleIssue && !googleLoading && (
+        <div className="flex flex-wrap items-center gap-x-2 px-2 text-sm">
+          <p role="alert" className="text-destructive">
+            {google(googleIssue)}
+          </p>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() =>
+              void (googleIssue === "rangeRosterError"
+                ? calendarRoster.refetch()
+                : googleRange.retry())
+            }
+          >
+            {google("rangeRetry")}
+          </Button>
+        </div>
+      )}
+      {googleLimit && (
+        <p role="status" className="flex items-start gap-2 px-2 text-sm text-muted-foreground">
+          <Info aria-hidden className="mt-0.5 size-4 shrink-0" />
+          {google(googleLimit)}
+        </p>
+      )}
+      {backfill.isError && (
+        <p role="alert" className="text-sm text-destructive">
+          {repeatText("backfillError")}
+        </p>
+      )}
+      {notice && (
+        <p
+          role={noticeIsError ? "alert" : "status"}
+          className={noticeIsError ? "text-sm text-destructive" : "text-sm"}
+        >
+          {t(notice)}
+        </p>
+      )}
+      {loading && (
+        <p role="status" className="py-8 text-center text-muted-foreground">
+          {common("loading")}
+        </p>
+      )}
+      {failed && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border p-3">
+          <p role="alert" className="text-sm text-destructive">
+            {t("loadError")}
+          </p>
+          <Button
+            variant="outline"
+            onClick={() =>
+              void Promise.all([
+                plans.refetch(),
+                tasks.refetch(),
+                catalog.refetch(),
+                preferenceQuery.refetch(),
+              ])
+            }
+          >
+            {common("retry")}
+          </Button>
+        </div>
+      )}
+      {!loading && !failed && (agenda === "week" || dayView) && (
+        <div
+          className={cn(
+            "min-w-0",
+            dayView && "grid gap-3 xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]",
+          )}
+        >
+          <PlanWeekGrid
+            selected={selected}
+            days={visibleDays}
+            today={today}
+            slots={slots}
+            goal={goal}
+            onOpen={setEditor}
+            onAction={act}
+            onRepeat={controls.onRepeat}
+            canAdd={canAdd}
+            onDrop={drop}
+            onDragStart={drag}
+            pending={mutation.isPending}
+          />
+          {dayView && (
+            <section className="min-w-0 space-y-2">
+              <h3 className="text-sm font-semibold">{t("daySlots")}</h3>
+              <PlanDayList slots={active} {...controls} showNotes />
+            </section>
+          )}
+        </div>
+      )}
+      {!loading && !failed && agenda === "month" && (
+        <CalendarMonth
+          dates={days}
+          selected={selected}
+          today={today}
+          slots={slots}
+          goal={goal}
+          select={navigateDate}
+          openDay={(date) => changeView("day", date)}
+          onDrop={drop}
+          controls={controls}
+          hideWeekends={hideWeekends}
+          narrow={narrow}
+        />
+      )}
+      {!loading && !failed && agenda === "list" && (
+        <>
+          <CalendarAgenda
+            dates={days}
+            selected={selected}
+            today={today}
+            slots={slots}
+            goal={goal}
+            select={navigateDate}
+            onDrop={drop}
+            controls={controls}
+            visibleRange={range}
+          />
+          <div className="flex flex-wrap justify-between gap-2">
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => setExtended({ ...extended, earlier: extended.earlier + 1 })}
+            >
+              {t("loadEarlierDays")}
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => setExtended({ ...extended, later: extended.later + 1 })}
+            >
+              {t("loadLaterDays")}
+            </Button>
+          </div>
+        </>
+      )}
+      {editorTarget && (
+        <WeekPlanEditor
+          key={`${editorTarget.plan?.id}:${editorTarget.taskId}:${editorTarget.date}:${editorTarget.intent}`}
+          data={data}
+          target={editorTarget}
+          onClose={() => {
+            setEditor(undefined);
+            setDismissedLink(true);
+          }}
+          onSaved={navigateDate}
+          calendarEnabled={calendarEnabled}
+          onCalendarReview={() => {
+            setEditor(undefined);
+            setDismissedLink(true);
+            setCalendarOpen(true);
+          }}
+        />
+      )}
+      {repeat && (
+        <WeekRepeatEditor data={data} target={repeat} onClose={() => setRepeat(undefined)} />
+      )}
+      {repeats && <WeekRepeatList data={data} today={today} onClose={() => setRepeats(false)} />}
+      {settings && (
+        <PlannerSettings
+          goal={preferences.goal_minutes}
+          weekendsHidden={hideWeekends}
+          busy={mutation.isPending}
+          error={noticeIsError}
+          onClose={() => setSettings(false)}
+          onSave={async (goal, weekendsHidden) => {
+            if (!(await save({ type: "preferences", patch: { goal_minutes: goal } }))) return;
+            setHideWeekends(weekendsHidden);
+            try {
+              localStorage.setItem(weekendsKey, weekendsHidden ? "1" : "0");
+            } catch {
+              /* The current setting still applies. */
+            }
+            setSettings(false);
+          }}
+        />
+      )}
+      {trash && (
+        <PlannerTrash data={data} week={{ memberId, ...period }} onClose={() => setTrash(false)} />
+      )}
+      {calendarOpen && calendarEligible && (
+        <CalendarSettingsDialog
+          data={data}
+          enabled={calendarEnabled}
+          checking={calendarAvailability.isPending}
+          feedback={calendarResult}
+          onClose={() => {
+            setCalendarOpen(false);
+            setCalendarResult(undefined);
+          }}
+        />
+      )}
+    </section>
+  );
+}
+
+function PlannerSettings({
+  goal,
+  weekendsHidden,
+  busy,
+  error,
+  onClose,
+  onSave,
+}: {
+  goal: number;
+  weekendsHidden: boolean;
+  busy: boolean;
+  error: boolean;
+  onClose: () => void;
+  onSave: (goal: number, weekendsHidden: boolean) => void;
+}) {
+  const t = useTranslations("time.planner");
+  const common = useTranslations("common");
+  const [minutes, setMinutes] = useState(String(goal));
+  const [hidden, setHidden] = useState(weekendsHidden);
+  return (
+    <Dialog open onOpenChange={(open) => !open && onClose()}>
+      <DialogContent className="w-[calc(100%-1.5rem)] rounded-xl">
+        <DialogHeader>
+          <DialogTitle>{t("settings")}</DialogTitle>
+          <DialogDescription>{t("settingsHint")}</DialogDescription>
+        </DialogHeader>
+        <form
+          className="grid gap-4"
+          onSubmit={(event) => {
+            event.preventDefault();
+            onSave(Number(minutes), hidden);
+          }}
+        >
+          <label className="grid gap-2 text-sm font-medium">
+            {t("dayGoalMinutes")}
+            <Input
+              type="number"
+              min="60"
+              max="960"
+              value={minutes}
+              onChange={(event) => setMinutes(event.target.value)}
+              required
+            />
+          </label>
+          <label className="flex min-h-9 items-center gap-2 text-sm">
+            <input
+              type="checkbox"
+              checked={hidden}
+              onChange={(event) => setHidden(event.target.checked)}
+            />
+            {t("hideWeekends")}
+          </label>
+          {error && (
+            <p role="alert" className="text-sm text-destructive">
+              {t("saveError")}
+            </p>
+          )}
+          <div className="flex justify-end gap-2">
+            <Button variant="outline" type="button" onClick={onClose}>
+              {common("cancel")}
+            </Button>
+            <Button disabled={busy}>{t("save")}</Button>
+          </div>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+function PlannerTrash({
+  data,
+  week,
+  onClose,
+}: {
+  data: TimeWorkspace;
+  week: { memberId: string; from: string; to: string };
+  onClose: () => void;
+}) {
+  const t = useTranslations("time.planner");
+  const common = useTranslations("common");
+  const workspaceId = data.workspace.id;
+  const plans = useTimePlans(workspaceId, { ...week, trash: true });
+  const tasks = useTimeTasks(workspaceId);
+  const mutation = useTimePlanMutation(workspaceId);
+  const [error, setError] = useState(false);
+  return (
+    <Dialog open onOpenChange={(open) => !open && onClose()}>
+      <DialogContent className="max-h-[85dvh] w-[calc(100%-1.5rem)] overflow-y-auto rounded-xl">
+        <DialogHeader>
+          <DialogTitle>{t("trash")}</DialogTitle>
+          <DialogDescription>{t("trashPeriodHint")}</DialogDescription>
+        </DialogHeader>
+        {(plans.isPending || tasks.isPending) && <p role="status">{common("loading")}</p>}
+        {(error || plans.isError || tasks.isError) && (
+          <p role="alert" className="text-sm text-destructive">
+            {t(error ? "saveError" : "loadError")}
+          </p>
+        )}
+        {plans.data &&
+          tasks.data &&
+          (!plans.data.length ? (
+            <p className="text-sm text-muted-foreground">{t("emptyPeriodTrash")}</p>
+          ) : (
+            <ul className="divide-y rounded-lg border">
+              {makePlanSlots(plans.data, data, tasks.data).map(({ plan, title, editable }) => (
+                <li className="flex items-center justify-between gap-2 p-2 text-sm" key={plan.id}>
+                  <div className="min-w-0 break-words">
+                    <p className="font-medium">{title ?? t("taskSlot")}</p>
+                    <time dateTime={plan.plan_date} className="text-xs text-muted-foreground">
+                      {plan.plan_date}
+                    </time>
+                  </div>
+                  {editable && (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={mutation.isPending}
+                      onClick={() => {
+                        setError(false);
+                        mutation.mutate(
+                          { type: "apply", plan, change: { type: "restore" } },
+                          { onError: () => setError(true) },
+                        );
+                      }}
+                    >
+                      {t("restore")}
+                    </Button>
+                  )}
+                </li>
+              ))}
+            </ul>
+          ))}
+      </DialogContent>
+    </Dialog>
+  );
+}

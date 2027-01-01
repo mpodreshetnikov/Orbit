@@ -49,6 +49,8 @@ DECLARE
   v_before public.time_teams;
   v_after public.time_teams;
   v_event text := 'team.updated';
+  v_process_fields constant text[] := ARRAY['estimate_unit','subtask_max_depth','subtask_close_policy',
+    'auto_complete_parent','auto_start_on_timer','auto_archive_after_days','triage_enabled'];
 BEGIN
   IF NOT public.time_can_manage_team(p_team_id) OR
     (p_patch ?| ARRAY['key', 'archived'] AND NOT public.time_has_role(p_workspace_id, 'admin')) THEN
@@ -57,13 +59,30 @@ BEGIN
   SELECT * INTO v_before FROM public.time_teams
     WHERE id = p_team_id AND workspace_id = p_workspace_id FOR UPDATE;
   IF NOT FOUND OR jsonb_typeof(p_patch) IS DISTINCT FROM 'object' OR p_patch - ARRAY[
-    'key','name','description','icon','color_index','sort_order','estimate_unit','subtask_max_depth',
-    'subtask_close_policy','auto_complete_parent','auto_start_on_timer','auto_archive_after_days',
-    'triage_enabled','time_zone','archived'
-  ] <> '{}' THEN
+    'key','name','description','icon','color_index','sort_order','time_zone','archived','expected_revision'
+  ] - v_process_fields <> '{}' THEN
     RAISE invalid_parameter_value USING MESSAGE = 'Invalid team or settings';
   END IF;
+  IF p_patch ?| v_process_fields AND (v_before.archived_at IS NOT NULL OR
+    (v_before.is_private AND NOT public.time_is_team_member(p_team_id))) THEN
+    RAISE insufficient_privilege USING MESSAGE = 'Forbidden';
+  END IF;
+  IF p_patch ? 'expected_revision' THEN
+    IF jsonb_typeof(p_patch->'expected_revision') <> 'number' OR
+      p_patch->>'expected_revision' !~ '^[1-9][0-9]*$' THEN
+      RAISE invalid_parameter_value USING MESSAGE = 'Invalid expected revision';
+    END IF;
+    IF p_patch->'expected_revision' <> to_jsonb(v_before.revision) THEN
+      RAISE SQLSTATE 'PT409' USING MESSAGE = 'stale_revision';
+    END IF;
+    p_patch := p_patch - 'expected_revision';
+  END IF;
   v_after := jsonb_populate_record(v_before, p_patch - 'archived');
+  IF v_after.estimate_unit IS DISTINCT FROM v_before.estimate_unit AND EXISTS (
+    SELECT FROM public.time_tasks WHERE team_id = p_team_id AND estimate IS NOT NULL
+  ) THEN
+    RAISE check_violation USING MESSAGE = 'Clear existing team estimates before changing the unit';
+  END IF;
   IF p_patch ? 'archived' THEN
     IF jsonb_typeof(p_patch->'archived') <> 'boolean' OR p_patch - 'archived' <> '{}' THEN
       RAISE invalid_parameter_value USING MESSAGE = 'Archive in a separate action';

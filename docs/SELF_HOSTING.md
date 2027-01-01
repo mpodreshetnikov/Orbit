@@ -133,6 +133,55 @@ You can check the file without changing anything:
 
 It prints one line per thing still missing, or `OK deploy/.env is complete`.
 
+### Google Calendar and Time notifications (optional)
+
+To activate your first Time workspace, follow the [Time rollout runbook](./TIME_ROLLOUT.md).
+
+The internal planner works with `TIME_CALENDAR_ENABLED=0`. To connect a Google account,
+enable the Google Calendar API and create a separate **Web application** OAuth client.
+Keep the existing sign-in client and its redirect URI unchanged.
+
+1. Register `https://orbit.example.com/api/time/calendar/callback` on the Calendar client,
+   replacing the domain with your public HTTPS domain. Allow the intended test accounts
+   while the Google application is in testing.
+2. Set `GOOGLE_CALENDAR_CLIENT_ID`, `GOOGLE_CALENDAR_CLIENT_SECRET` and
+   `TIME_CALENDAR_ENABLED=1`. Generate a random key with `openssl rand -base64 32`.
+   Set `TIME_CALENDAR_TOKEN_KEYS` to a one-line JSON object mapping version numbers to
+   base64 keys. In a shell env file use `TIME_CALENDAR_TOKEN_KEYS='{"1":"<base64 key>"}'`.
+   Keep the keyring in the secret store and back it up separately from the database.
+   In GitHub use the raw JSON as a secret, without shell quotes, and store
+   `GOOGLE_CALENDAR_CLIENT_SECRET` as a secret too.
+3. Deploy the database, web app and functions together. The installer provisions separate
+   credentials for the scheduler and Google watch channels. A hosted Supabase installation
+   must supply `TIME_CALENDAR_CRON_SECRET` to the worker and the matching
+   `time_calendar_cron_secret` and `project_url` in Vault. Use a distinct random
+   `TIME_CALENDAR_WATCH_SECRET` in both web and worker. The worker also needs the
+   Calendar settings from step 2 and `TIME_CALENDAR_PUBLIC_URL` matching the web
+   application's `APP_PUBLIC_ORIGIN`.
+4. Open Time, choose the planner menu and connect Google Calendar. Start with read-only
+   access and check the team and visibility settings. Write access requires consent
+   and a calendar with the owner or writer role. Test export with a disposable event.
+   Selecting a default destination can also export new meetings automatically.
+
+The minute job sends due work to `time-calendar-sync`. Allow Google to POST to
+`/api/time/calendar/webhook`. Verify that the last successful sync advances after creating
+a test event. Polling still runs when watches are unavailable. To pause the entire integration,
+set `TIME_CALENDAR_ENABLED=0` on web and worker and redeploy. An individual may pause
+or disconnect in the planner. Disconnect removes the stored credential and leaves Google
+events intact. To withdraw the provider grant, remove the Calendar app in your Google account.
+
+For rotation, add a new numeric version to the keyring on both services while retaining
+the old ones. Reconnect accounts to issue fresh credentials under the highest version.
+Check `select key_version, count(*) from public.time_calendar_credentials group by key_version`
+as the database administrator before retiring a key. Retain the appropriate versions for
+backups that may need restoring. Never log codes, tokens, channel headers or key values.
+
+Time updates use Realtime with a foreground refresh fallback. For Web Push, allow browser
+notifications over HTTPS, enable push and the system category in Time, and send a test
+to your own browser. Check for the confirmation from this device. The inbox entry alone
+only confirms that the notice was created. To pause Time delivery without disabling the
+inbox or unrelated notifications, set `TIME_NOTIFICATIONS_ENABLED=0` and redeploy.
+
 ## Step 4 — Install
 
     sudo deploy/orbit install

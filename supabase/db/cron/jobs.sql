@@ -19,6 +19,23 @@ SELECT cron.schedule(
   $$SELECT * FROM public.run_med_event_generation_for_all_users(28)$$
 );
 
+-- Replenish the planning horizon without competing with the top-of-hour jobs.
+SELECT cron.unschedule('time-recurrences-hourly')
+WHERE EXISTS (SELECT 1 FROM cron.job WHERE jobname = 'time-recurrences-hourly');
+
+SELECT cron.schedule(
+  'time-recurrences-hourly',
+  '5 * * * *',
+  $$SELECT public.time_generate_recurrences()$$
+);
+
+-- Retire the separate producers. The notifications tick now dispatches Time
+-- before calling the edge worker, so delivery always sees this tick's rows.
+SELECT cron.unschedule('time-plan-reminders')
+WHERE EXISTS (SELECT 1 FROM cron.job WHERE jobname = 'time-plan-reminders');
+SELECT cron.unschedule('time-timer-maintenance')
+WHERE EXISTS (SELECT 1 FROM cron.job WHERE jobname = 'time-timer-maintenance');
+
 -- ============================================================================
 -- Job: notifications
 -- Call notifications-cron Edge Function via pg_net
@@ -73,4 +90,14 @@ SELECT cron.schedule(
   'release-abandoned-record-processing',
   '*/5 * * * *',
   $$SELECT public.release_abandoned_record_processing()$$
+);
+
+-- Queue a pass only when the instance has opted into Google Calendar.
+SELECT cron.unschedule('time-calendar-sync')
+WHERE EXISTS (SELECT 1 FROM cron.job WHERE jobname = 'time-calendar-sync');
+
+SELECT cron.schedule(
+  'time-calendar-sync',
+  '* * * * *',
+  $$SELECT public.run_time_calendar_sync_http()$$
 );

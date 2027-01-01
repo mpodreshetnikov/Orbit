@@ -12,6 +12,7 @@ import {
   type RoutedPersonRow,
 } from "./digest.ts";
 import { buildPushPayload } from "./push.ts";
+import { deliverTimePushes } from "./time.ts";
 import { isNotificationWindowForUser } from "./window.ts";
 
 const SUPABASE_URL = Deno.env.get("SUPABASE_URL");
@@ -67,6 +68,7 @@ export interface NotificationsCronDeps {
   supabaseServiceRoleKey?: string;
   vapidPublicKey?: string | null;
   vapidPrivateKey?: string | null;
+  timePushEnabled?: boolean;
   createClientFn?: typeof createClient;
   webpushClient?: WebPushClientLike;
   providersInWindow?: NotificationProvider[];
@@ -93,6 +95,8 @@ export function createNotificationsCronHandler(deps: NotificationsCronDeps = {})
   const resolvedServiceRoleKey = deps.supabaseServiceRoleKey ?? SUPABASE_SERVICE_ROLE_KEY;
   const resolvedVapidPublic = deps.vapidPublicKey ?? VAPID_PUBLIC_KEY;
   const resolvedVapidPrivate = deps.vapidPrivateKey ?? VAPID_PRIVATE_KEY;
+  const timePushEnabled =
+    deps.timePushEnabled ?? Deno.env.get("TIME_NOTIFICATIONS_ENABLED") !== "0";
 
   return async function handleNotificationsCronRequest(req: Request): Promise<Response> {
     const context = createEdgeRequestContext(req, "notifications-cron");
@@ -172,6 +176,22 @@ export function createNotificationsCronHandler(deps: NotificationsCronDeps = {})
       return result as { data: unknown; error: unknown };
     };
 
+    const timeDelivery = (async () => {
+      if (!timePushEnabled || !resolvedVapidPublic || !resolvedVapidPrivate) {
+        return;
+      }
+      try {
+        webpushClient.setVapidDetails(
+          "mailto:support@example.com",
+          resolvedVapidPublic,
+          resolvedVapidPrivate,
+        );
+        await deliverTimePushes(supabase, webpushClient, now, deps.now);
+      } catch {
+        emit("error", "notifications_cron_time_delivery_failed");
+      }
+    })();
+
     const subscriptionSpan = telemetry.startSpan("edge.notifications_cron.load_subscriptions");
     const { data: subs } = await supabase.from("push_subscriptions").select("auth_user_id");
     const userIds = [
@@ -184,6 +204,7 @@ export function createNotificationsCronHandler(deps: NotificationsCronDeps = {})
       },
     });
     if (userIds.length === 0) {
+      await timeDelivery;
       emit("info", "notifications_cron_no_subscriptions");
       await requestSpan.end({
         status: "ok",
@@ -233,6 +254,7 @@ export function createNotificationsCronHandler(deps: NotificationsCronDeps = {})
         .from("notification_digests")
         .select("id, type, scheduled_at, payload_json, person_id")
         .eq("auth_user_id", authUserId)
+        .neq("type", "time")
         .is("sent_at", null)
         .order("scheduled_at", { ascending: true })
         .limit(1000);
@@ -524,6 +546,8 @@ export function createNotificationsCronHandler(deps: NotificationsCronDeps = {})
         },
       });
     }
+
+    await timeDelivery;
 
     await requestSpan.end({
       status: "ok",

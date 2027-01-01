@@ -2,19 +2,34 @@ import { describe, expect, it } from "vitest";
 import { getAppSection, isMoneySection } from "./app-section";
 
 describe("app-section", () => {
-  it("defaults to health for empty pathname", () => {
-    expect(getAppSection()).toBe("health");
-    expect(getAppSection(null)).toBe("health");
-  });
+  it.each([undefined, null, "", "/", "/health", "/health/records"])(
+    "uses Health by default for %j",
+    (path) => {
+      expect(getAppSection(path)).toBe("health");
+      expect(isMoneySection(path)).toBe(false);
+    },
+  );
 
-  it("resolves money section by pathname prefix", () => {
-    expect(getAppSection("/money")).toBe("money");
-    expect(getAppSection("/money/transactions")).toBe("money");
-    expect(isMoneySection("/money/accounts")).toBe(true);
-  });
+  it.each(["/money", "/money/accounts", "/money/transactions/new", "/money/time"])(
+    "retains Money quick actions for %s",
+    (path) => {
+      expect(getAppSection(path)).toBe("money");
+      expect(isMoneySection(path)).toBe(true);
+    },
+  );
 
-  it("keeps health for non-money paths", () => {
-    expect(getAppSection("/health")).toBe("health");
-    expect(isMoneySection("/health/records")).toBe(false);
-  });
+  it.each(["/time", "/time/", "/time/teams", "/time/money"])(
+    "selects Time for %s without enabling Money actions",
+    (path) => {
+      expect(getAppSection(path)).toBe("time");
+      expect(isMoneySection(path)).toBe(false);
+    },
+  );
+
+  it.each(["/timeline", "/time-tracking", "/health/time/", "/settings/time", "/Time", "time"])(
+    "requires the complete leading Time segment in %s",
+    (path) => {
+      expect(getAppSection(path)).toBe("health");
+    },
+  );
 });

@@ -2,18 +2,28 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import * as hook from "./pr-size-hook.cjs";
 
 const { shouldReport, REPORT_STEP } = hook;
 
-function statePath() {
-  return path.join(fs.mkdtempSync(path.join(os.tmpdir(), "pr-size-hook-")), "pr-size-hook-state");
-}
-
 const KEY = "feature/x\torigin/main";
 
 describe("how often the editor hook repeats itself", () => {
+  let dir: string;
+
+  beforeEach(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), "pr-size-hook-state-"));
+  });
+
+  afterEach(() => {
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  function statePath() {
+    return path.join(dir, "pr-size-hook-state");
+  }
+
   it("reports the first time it has anything to say", () => {
     expect(shouldReport(1200, KEY, statePath())).toBe(true);
   });
@@ -51,24 +61,71 @@ describe("how often the editor hook repeats itself", () => {
   });
 
   it("reports when the state file cannot be read", () => {
-    expect(shouldReport(1200, KEY, path.join(os.tmpdir(), "no", "such", "dir", "state"))).toBe(
-      true,
-    );
+    expect(shouldReport(1200, KEY, path.join(dir, "missing", "state"))).toBe(true);
   });
 });
 
 describe("the hook itself", () => {
-  // It runs on every file edit. Anything it does other than print must not reach the session.
-  it("exits 0 and emits nothing or one JSON object", () => {
-    const result = spawnSync(process.execPath, [path.join(__dirname, "pr-size-hook.cjs")], {
-      encoding: "utf8",
-      cwd: path.resolve(__dirname, "..", ".."),
-    });
+  it("emits one warning for an edit above the warning mark and stays quiet on rerun", () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "pr-size-hook-repo-"));
+    try {
+      const env: NodeJS.ProcessEnv = {
+        ...process.env,
+        GIT_CONFIG_GLOBAL: path.join(root, ".git", "fixture-global-config"),
+        GIT_CONFIG_NOSYSTEM: "1",
+        GIT_ALLOW_PROTOCOL: "file",
+      };
+      for (const key of [
+        "GIT_DIR",
+        "GIT_COMMON_DIR",
+        "GIT_WORK_TREE",
+        "GIT_INDEX_FILE",
+        "PR_SIZE_REPO_ROOT",
+        "PR_SIZE_BRANCH",
+      ]) {
+        delete env[key];
+      }
+      const options = { cwd: root, env, encoding: "utf8" } as const;
+      const git = (...args: string[]) => {
+        const result = spawnSync(
+          "git",
+          ["-c", "user.email=t@example.com", "-c", "user.name=Test", ...args],
+          options,
+        );
+        expect(result.status, result.stderr).toBe(0);
+      };
+      const scripts = path.join(root, "scripts", "just");
+      fs.mkdirSync(scripts, { recursive: true });
+      for (const name of ["pr-size-hook.cjs", "check-pr-size.cjs"]) {
+        fs.copyFileSync(path.join(__dirname, name), path.join(scripts, name));
+      }
 
-    expect(result.status).toBe(0);
-    expect(result.stderr).toBe("");
-    if (result.stdout.trim()) {
-      expect(JSON.parse(result.stdout).hookSpecificOutput.hookEventName).toBe("PostToolUse");
+      git("init", "-q", "-b", "feature/hook-warning");
+      git("add", "scripts");
+      git("commit", "-q", "-m", "origin main");
+      git("update-ref", "refs/remotes/origin/main", "HEAD");
+      fs.writeFileSync(path.join(root, "feature.ts"), "// new work\n".repeat(1200));
+
+      const runHook = () =>
+        spawnSync(process.execPath, [path.join(scripts, "pr-size-hook.cjs")], options);
+      const first = runHook();
+      expect(first.status, first.stderr).toBe(0);
+      expect(first.stderr).toBe("");
+      expect(JSON.parse(first.stdout)).toEqual({
+        hookSpecificOutput: {
+          hookEventName: "PostToolUse",
+          additionalContext: expect.stringContaining(
+            "[pr-size] This branch adds 1200 reviewable lines against origin/main, past the 1125-line warning mark and 300 short of the limit of 1500.",
+          ),
+        },
+      });
+
+      const repeated = runHook();
+      expect(repeated.status, repeated.stderr).toBe(0);
+      expect(repeated.stderr).toBe("");
+      expect(repeated.stdout).toBe("");
+    } finally {
+      fs.rmSync(root, { recursive: true, force: true });
     }
   });
 });

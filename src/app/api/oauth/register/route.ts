@@ -2,7 +2,10 @@ import { z } from "zod";
 import {
   MAX_REDIRECT_URIS_PER_CLIENT,
   MCP_DEFAULT_SCOPE,
+  hasTimeMcpScope,
   isMcpServerEnabled,
+  isTimeMcpEnabled,
+  isTimeMcpScopeSet,
 } from "@/lib/mcp/config";
 import { isAcceptableRedirectUri } from "@/lib/mcp/authorize-request";
 import { registerClient } from "@/lib/mcp/oauth-store";
@@ -74,6 +77,12 @@ export async function POST(request: Request) {
   }
 
   const { redirect_uris: redirectUris } = parsed.data;
+  if (
+    hasTimeMcpScope(parsed.data.scope) &&
+    (!isTimeMcpEnabled() || !isTimeMcpScopeSet(parsed.data.scope))
+  ) {
+    return error("invalid_scope", "Time scopes are unavailable or incomplete.");
+  }
   const rejected = redirectUris.filter((uri) => !isAcceptableRedirectUri(uri));
   if (rejected.length > 0) {
     return error(

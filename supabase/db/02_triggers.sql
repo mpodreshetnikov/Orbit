@@ -56,6 +56,24 @@ BEGIN;
 \i triggers/time_workflow_states.sql
 
 \i triggers/time_activity.sql
+\i triggers/time_catalog_access.sql
+\i triggers/time_project_strategy.sql
+\i triggers/time_task_workflow.sql
+\i triggers/time_task_fields.sql
+\i triggers/time_task_links.sql
+\i triggers/time_task_families.sql
+\i triggers/time_task_batches.sql
+\i triggers/time_goal_periods.sql
+\i triggers/time_plans.sql
+\i triggers/time_recurrences.sql
+\i triggers/time_notifications.sql
+\i triggers/time_tracking.sql
+\i triggers/time_tracking_reports.sql
+\i triggers/time_work_entries.sql
+\i triggers/time_timer.sql
+\i triggers/time_drafts.sql
+\i triggers/time_live_updates.sql
+\i triggers/time_calendar.sql
 
 -- ============================================================================
 -- Checkup triggers

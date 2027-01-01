@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useRef, useState } from "react";
+import { useTranslations } from "next-intl";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Check, Loader2, ShieldCheck } from "lucide-react";
@@ -22,10 +23,15 @@ export interface ConsentFormProps {
   codeChallenge: string;
   resource: string | null;
   consentToken: string;
+  timeTeams?: { team_id: string; team_name: string; workspace_name: string }[];
+}
+
+function highlight(chunks: React.ReactNode) {
+  return <span className="font-medium text-foreground">{chunks}</span>;
 }
 
 /**
- * Consent screen for an MCP client requesting access to the Health tools.
+ * Consent screen for an MCP client requesting access to Orbit tools.
  *
  * Submits as a plain form POST so the flow keeps working without JavaScript and
  * so the browser follows the resulting redirect back to the client. The hidden
@@ -45,43 +51,43 @@ export function ConsentForm({
   codeChallenge,
   resource,
   consentToken,
+  timeTeams,
 }: ConsentFormProps) {
+  const t = useTranslations("oauthConsent");
   const [submitting, setSubmitting] = useState<"approve" | "deny" | null>(null);
   const submittedRef = useRef(false);
 
-  // The buttons must stay enabled while the submission is in flight. Disabling
-  // the clicked button re-renders it as `disabled` before the browser runs the
-  // form's activation behaviour, and a disabled submit button does not submit
-  // its form -- the spinner would appear and no request would ever be sent.
-  // Double submits are blocked here instead, where the first submission has
-  // already been dispatched.
+  // The browser validates the form before this handler runs. Keep the submitter
+  // enabled so its decision is included in the POST body.
   const handleSubmit = (event: React.FormEvent<HTMLFormElement>) => {
     if (submittedRef.current) {
       event.preventDefault();
       return;
     }
     submittedRef.current = true;
+    const submitter = (event.nativeEvent as SubmitEvent).submitter;
+    setSubmitting(
+      submitter instanceof HTMLButtonElement && submitter.value === "deny" ? "deny" : "approve",
+    );
   };
 
   return (
     <div className="flex min-h-screen items-center justify-center bg-background p-4">
-      <Card className="w-full max-w-md">
+      <Card className="w-full min-w-0 max-w-md">
         <CardHeader className="space-y-3">
           <div className="flex items-center gap-2 text-primary">
             <ShieldCheck className="h-5 w-5" aria-hidden="true" />
-            <span className="text-sm font-medium">Connection request</span>
+            <span className="text-sm font-medium">{t("request")}</span>
           </div>
-          <CardTitle className="text-2xl">Connect {clientName}?</CardTitle>
-          <CardDescription>
-            <span className="font-medium text-foreground">{clientName}</span> wants to access your
-            health data. You are signed in as{" "}
-            <span className="font-medium text-foreground">{userEmail}</span>.
+          <CardTitle className="break-words text-2xl">{t("connect", { clientName })}</CardTitle>
+          <CardDescription className="break-words">
+            {t.rich("summary", { clientName, userEmail, highlight })}
           </CardDescription>
         </CardHeader>
 
         <CardContent className="space-y-6">
           <div className="space-y-3">
-            <p className="text-sm font-medium">This will allow it to:</p>
+            <p className="text-sm font-medium">{t("permissions")}</p>
             <ul className="space-y-2">
               {scopes.map(({ scope, description }) => (
                 <li key={scope} className="flex gap-2 text-sm text-muted-foreground">
@@ -93,9 +99,7 @@ export function ConsentForm({
           </div>
 
           <p className="rounded-md bg-muted p-3 text-xs text-muted-foreground">
-            After approving you will be returned to{" "}
-            <span className="font-medium text-foreground">{redirectHost}</span>. You can disconnect
-            at any time from Settings.
+            {t.rich("returnToClient", { redirectHost, highlight })}
           </p>
 
           <form
@@ -110,6 +114,31 @@ export function ConsentForm({
             <input type="hidden" name="scope" value={scopeValue} />
             <input type="hidden" name="code_challenge" value={codeChallenge} />
             <input type="hidden" name="consent_token" value={consentToken} />
+            {timeTeams && (
+              <label className="grid min-w-0 gap-1.5 text-sm font-medium">
+                {t("timeTeam")}
+                <input
+                  type="hidden"
+                  name="time_team_options"
+                  value={timeTeams.map(({ team_id }) => team_id).join(",")}
+                />
+                <select
+                  name="time_team_id"
+                  className="w-full min-w-0 rounded-md border bg-background p-2"
+                  required
+                  defaultValue=""
+                >
+                  <option value="" disabled>
+                    {t("chooseTeam")}
+                  </option>
+                  {timeTeams.map(({ team_id, team_name, workspace_name }) => (
+                    <option key={team_id} value={team_id}>
+                      {workspace_name} · {team_name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
             {state !== null && <input type="hidden" name="state" value={state} />}
             {resource !== null && <input type="hidden" name="resource" value={resource} />}
 
@@ -119,22 +148,21 @@ export function ConsentForm({
               value="approve"
               className="w-full"
               aria-disabled={submitting !== null}
-              onClick={() => setSubmitting("approve")}
             >
               {submitting === "approve" && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-              Approve
+              {t("approve")}
             </Button>
             <Button
               type="submit"
               name="decision"
               value="deny"
+              formNoValidate={Boolean(timeTeams)}
               variant="outline"
               className="w-full"
               aria-disabled={submitting !== null}
-              onClick={() => setSubmitting("deny")}
             >
               {submitting === "deny" && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-              Deny
+              {t("deny")}
             </Button>
           </form>
         </CardContent>

@@ -231,6 +231,54 @@ BEGIN;
 \i policies/time_activity.sql
 COMMIT;
 
+BEGIN;
+\i policies/time_project_strategy.sql
+COMMIT;
+
+BEGIN;
+\i policies/time_tasks.sql
+COMMIT;
+
+BEGIN;
+\i policies/time_task_fields.sql
+COMMIT;
+
+BEGIN;
+\i policies/time_task_links.sql
+COMMIT;
+
+BEGIN;
+\i policies/time_goal_periods.sql
+COMMIT;
+
+BEGIN;
+\i policies/time_plans.sql
+COMMIT;
+
+BEGIN;
+\i policies/time_recurrences.sql
+COMMIT;
+
+BEGIN;
+\i policies/time_notifications.sql
+COMMIT;
+
+BEGIN;
+\i policies/time_tracking.sql
+COMMIT;
+
+BEGIN;
+\i policies/time_report_exports.sql
+COMMIT;
+
+BEGIN;
+\i policies/time_drafts.sql
+COMMIT;
+
+BEGIN;
+\i policies/time_live_updates.sql
+COMMIT;
+
 -- ============================================================================
 -- Notifications
 -- ============================================================================

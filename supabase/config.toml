@@ -427,6 +427,10 @@ verify_jwt = false
 verify_jwt = false
 [functions.notifications-cron]
 verify_jwt = false
+# The worker checks its dedicated Vault token. Google delivers signed
+# notification headers without a Supabase session.
+[functions.time-calendar-sync]
+verify_jwt = false
 
 [analytics]
 enabled = true

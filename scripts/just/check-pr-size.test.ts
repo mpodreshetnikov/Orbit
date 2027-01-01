@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import * as checkPrSize from "./check-pr-size.cjs";
 
 const {
@@ -52,6 +52,37 @@ function scriptEnv(overrides: Record<string, string> = {}): NodeJS.ProcessEnv {
   delete env.GITHUB_EVENT_NAME;
   delete env.GITHUB_REF;
   return { ...env, ...overrides };
+}
+
+function fixtureEnv(dir: string): NodeJS.ProcessEnv {
+  const env = scriptEnv({
+    PR_SIZE_REPO_ROOT: dir,
+    GIT_CONFIG_GLOBAL: path.join(dir, ".git", "fixture-global-config"),
+    GIT_CONFIG_NOSYSTEM: "1",
+    GIT_ALLOW_PROTOCOL: "file",
+  });
+  delete env.GIT_DIR;
+  delete env.GIT_COMMON_DIR;
+  delete env.GIT_WORK_TREE;
+  delete env.GIT_INDEX_FILE;
+  return env;
+}
+
+function fixtureGit(dir: string, ...args: string[]) {
+  const result = spawnSync(
+    "git",
+    ["-c", "user.email=t@example.com", "-c", "user.name=Test", ...args],
+    { cwd: dir, env: fixtureEnv(dir), encoding: "utf8" },
+  );
+  expect(result.status, result.stderr).toBe(0);
+  return result.stdout.trim();
+}
+
+function writeFixtureLines(dir: string, name: string, lines: number) {
+  writeFileSync(
+    path.join(dir, name),
+    Array.from({ length: lines }, (_, i) => `// ${name} ${i}\n`).join(""),
+  );
 }
 
 describe("change size evaluation", () => {
@@ -405,32 +436,20 @@ describe("the base a pull request run measures against", () => {
   /** A repository shaped like a pull request run's checkout: the branch merged into a base that
    * moved on after the pull request was opened. Returns the base sha the event would have carried. */
   function buildMergeRefRepository(dir: string) {
-    const git = (...args: string[]) => {
-      const result = spawnSync("git", args, { cwd: dir, encoding: "utf8" });
-      expect(result.status, result.stderr).toBe(0);
-      return result.stdout.trim();
-    };
-    const write = (name: string, lines: number) =>
-      writeFileSync(
-        path.join(dir, name),
-        Array.from({ length: lines }, (_, i) => `${name} ${i}`).join("\n") + "\n",
-      );
-
+    const git = (...args: string[]) => fixtureGit(dir, ...args);
     git("init", "-q", "-b", "main");
-    git("config", "user.email", "t@example.com");
-    git("config", "user.name", "t");
-    write("base.ts", 5);
+    writeFixtureLines(dir, "base.ts", 5);
     git("add", ".");
     git("commit", "-q", "-m", "base");
     const eventBaseSha = git("rev-parse", "HEAD");
 
     git("switch", "-q", "-c", "feature");
-    write("feature.ts", 10);
+    writeFixtureLines(dir, "feature.ts", 10);
     git("add", ".");
     git("commit", "-q", "-m", "the branch's own change");
 
     git("switch", "-q", "main");
-    write("other.ts", 100);
+    writeFixtureLines(dir, "other.ts", 100);
     git("add", ".");
     git("commit", "-q", "-m", "somebody else's pull request, merged meanwhile");
 
@@ -442,11 +461,11 @@ describe("the base a pull request run measures against", () => {
   function measure(dir: string, base: string) {
     const result = spawnSync(process.execPath, [script], {
       encoding: "utf8",
-      env: scriptEnv({
-        PR_SIZE_REPO_ROOT: dir,
+      env: {
+        ...fixtureEnv(dir),
         PR_SIZE_BASE: base,
         PR_SIZE_BRANCH: "pr-size-merge-ref-fixture",
-      }),
+      },
     });
     expect(result.status, result.stderr).toBe(0);
     return `${result.stdout}${result.stderr}`;
@@ -469,19 +488,44 @@ describe("the base a pull request run measures against", () => {
 
 describe("base ref resolution", () => {
   const script = path.join(__dirname, "check-pr-size.cjs");
+  let dir: string;
+  let firstHead: string;
+
+  beforeAll(() => {
+    dir = mkdtempSync(path.join(tmpdir(), "pr-size-base-resolution-"));
+    const git = (...args: string[]) => fixtureGit(dir, ...args);
+    git("init", "-q", "-b", "main");
+    git("commit", "-q", "--allow-empty", "-m", "origin main");
+    git("update-ref", "refs/remotes/origin/main", "HEAD");
+    git("switch", "-q", "-c", "stacked-base");
+    writeFixtureLines(dir, "first.ts", 2);
+    git("add", "first.ts");
+    git("commit", "-q", "-m", "first milestone");
+    firstHead = git("rev-parse", "HEAD");
+
+    git("switch", "-q", "-c", "stacked-fixture");
+    git("config", "branch.stacked-fixture.prBase", "stacked-base");
+    writeFixtureLines(dir, "second.ts", 3);
+    git("add", "second.ts");
+    git("commit", "-q", "-m", "second milestone");
+    writeFixtureLines(dir, "untracked.ts", 4);
+  });
+
+  afterAll(() => {
+    rmSync(dir, { recursive: true, force: true });
+  });
 
   function runScript(args: string[], env: Record<string, string> = {}) {
     return spawnSync(process.execPath, [script, ...args], {
+      cwd: dir,
       encoding: "utf8",
-      // A named branch rather than "": empty makes the script fall back to the checkout's real
-      // branch, so these tests would report on whichever branch happens to run them -- and pass or
-      // fail depending on whether that branch is in `.large-change-allowlist`. This name is not,
-      // and never should be, so what they measure is the base resolution they are about.
-      env: scriptEnv({
+      env: {
+        ...fixtureEnv(dir),
         PR_SIZE_BASE: "",
+        // Only the tests for a configured base should pick up the checked-out branch's setting.
         PR_SIZE_BRANCH: "pr-size-base-resolution-fixture",
         ...env,
-      }),
+      },
     });
   }
 
@@ -499,12 +543,16 @@ describe("base ref resolution", () => {
     expect(result.stderr).toContain("Cannot resolve base ref");
   });
 
-  // These assert that a base was resolved and measured against, not what the verdict was: the
-  // verdict depends on how large the working tree happens to be, and a test that reads it would
-  // fail on any branch legitimately over the limit -- including one raising the limit.
-  function resolvedAgainst(result: ReturnType<typeof runScript>) {
-    expect(result.status, result.stderr).toBeLessThan(2);
-    return `${result.stdout}${result.stderr}`;
+  function expectMeasurement(
+    result: ReturnType<typeof runScript>,
+    base: string,
+    added: number,
+    files: number,
+  ) {
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout.trim()).toBe(
+      `PR size OK: ${added} reviewable line(s) added across ${files} file(s) against ${base}, limit 1500.`,
+    );
   }
 
   // Two runs of the script, each a child node and several git calls: on a runner that also hosts
@@ -524,61 +572,46 @@ describe("base ref resolution", () => {
         GITHUB_REF: "refs/pull/1/merge",
         PR_SIZE_BRANCH: "main",
       });
-      expect(measured.status, measured.stderr).toBeLessThan(2);
-      expect(`${measured.stdout}${measured.stderr}`).not.toContain("PR size check skipped");
+      expectMeasurement(measured, "origin/main", 9, 3);
     },
   );
 
   it("checks against the base it was given", () => {
-    // Match the resolved base whether the verdict is OK (`limit N`) or over-limit.
-    expect(resolvedAgainst(runScript([], { PR_SIZE_BASE: "origin/main" }))).toMatch(
-      /against origin\/main, (?:limit \d+|over the limit of \d+)/,
-    );
+    const result = runScript(["--branch", "stacked-fixture"], { PR_SIZE_BASE: "origin/main" });
+    expectMeasurement(result, "origin/main", 9, 3);
   });
 
   it("treats the zero sha as no baseline rather than an unresolvable ref", () => {
-    expect(resolvedAgainst(runScript([], { PR_SIZE_BASE: checkPrSize.ZERO_SHA }))).toMatch(
-      /against origin\/main, (?:limit \d+|over the limit of \d+)/,
-    );
+    expectMeasurement(runScript([], { PR_SIZE_BASE: checkPrSize.ZERO_SHA }), "origin/main", 9, 3);
   });
 
   it("falls back to the default base when none is requested", () => {
-    expect(resolvedAgainst(runScript([]))).toMatch(/against origin\/main|reviewable lines against/);
+    expectMeasurement(runScript([]), "origin/main", 9, 3);
   });
 
-  // Whatever this tree happens to measure: an advisory run is a hook, and a hook that can fail a
-  // commit or an edit is one somebody uninstalls. Enforcement is pre-push and CI.
   // `git push origin some-other-branch` pushes a ref that is not HEAD. Measuring the working tree
   // there reports on the wrong change, and the oversized ref goes out with the gate green.
   it("measures a head revision that is not the checkout", () => {
-    const head = spawnSync("git", ["rev-parse", "HEAD~1"], { encoding: "utf8" }).stdout.trim();
-    const result = runScript(["--base", "origin/main", "--head", head]);
-
-    expect(result.status, result.stderr).toBeLessThan(2);
-    expect(`${result.stdout}${result.stderr}`).toContain("origin/main");
+    const result = runScript(["--base", "origin/main", "--head", firstHead]);
+    expectMeasurement(result, "origin/main", 2, 1);
   });
 
   it("takes the base a stacked branch records in git config", () => {
-    const branch = `pr-size-test-${process.pid}`;
-    spawnSync("git", ["config", `branch.${branch}.prBase`, "origin/main"]);
+    expectMeasurement(runScript(["--branch", "stacked-fixture"]), "stacked-base", 7, 2);
+  });
+
+  it("warns on stderr and succeeds in advisory mode even over the limit", () => {
+    writeFixtureLines(dir, "large.ts", 1500);
     try {
-      const result = runScript(["--branch", branch]);
-
-      expect(result.status, result.stderr).toBeLessThan(2);
-      expect(`${result.stdout}${result.stderr}`).toContain("origin/main");
+      const result = runScript(["--advisory"]);
+      expect(result.status, result.stderr).toBe(0);
+      expect(result.stdout).toBe("");
+      expect(result.stderr).toContain(
+        "This branch adds 1509 reviewable lines against origin/main, over the limit of 1500.",
+      );
     } finally {
-      spawnSync("git", ["config", "--remove-section", `branch.${branch}`]);
+      rmSync(path.join(dir, "large.ts"), { force: true });
     }
-  });
-
-  it("never fails in advisory mode, whatever the branch measures", () => {
-    const result = runScript(["--advisory", "--warn-at", "0"]);
-
-    expect(result.status, result.stderr).toBe(0);
-  });
-
-  it("keeps advisory output off stdout, so a hook can parse its own", () => {
-    expect(runScript(["--advisory", "--warn-at", "0"]).stdout).toBe("");
   });
 });
 

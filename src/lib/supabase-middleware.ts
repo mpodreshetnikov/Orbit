@@ -51,7 +51,12 @@ function redirectToDevLogin(request: NextRequest, nextPath: string) {
 }
 
 export async function updateSession(request: NextRequest) {
-  if (isBearerAuthRoute(request.nextUrl.pathname)) {
+  // Calendar notifications authenticate the channel in the handler. Google has
+  // no Orbit cookie, and a redirect or an Auth round trip delays every notice.
+  if (
+    isBearerAuthRoute(request.nextUrl.pathname) ||
+    request.nextUrl.pathname === "/api/time/calendar/webhook"
+  ) {
     return NextResponse.next({ request });
   }
 
@@ -92,7 +97,9 @@ export async function updateSession(request: NextRequest) {
   // The extension asks which release is out from its background, with no session of the
   // person's: the answer is the bucket's own public latest.json, and a redirect to /login in its
   // place broke every self-update check.
-  const publicExactPaths = ["/api/extension-release/latest"];
+  // A stale OAuth callback must reach the handler, which checks consent and
+  // the session. Forwarding a code or state to /login would copy it into history.
+  const publicExactPaths = ["/api/extension-release/latest", "/api/time/calendar/callback"];
   const isPublicRoute =
     publicRoutes.some((route) => pathname.startsWith(route)) || publicExactPaths.includes(pathname);
 

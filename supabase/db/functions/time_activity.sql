@@ -9,10 +9,20 @@ CREATE OR REPLACE FUNCTION public.time_append_activity(
 DECLARE
   v_actor uuid := public.time_current_member(p_workspace_id);
   v_id uuid;
+  v_draft public.time_draft_apply_contexts;
 BEGIN
   IF v_actor IS NULL OR NOT public.time_is_human_actor()
     OR (p_team_id IS NOT NULL AND NOT public.time_is_team_member(p_team_id)) THEN
     RAISE insufficient_privilege USING MESSAGE = 'Forbidden';
+  END IF;
+  SELECT * INTO v_draft FROM public.time_draft_apply_contexts
+  WHERE transaction_id = pg_current_xact_id_if_assigned() AND workspace_id = p_workspace_id AND confirmer_member_id = v_actor;
+  IF FOUND THEN
+    INSERT INTO public.time_activity (workspace_id,team_id,event_type,entity_id,changes,context,revision_after,
+      actor_kind,actor_member_id,confirmed_by_member_id,via,draft_id,group_id,group_kind)
+    VALUES (p_workspace_id,p_team_id,p_event_type,p_entity_id,p_changes,p_context,p_revision_after,
+      'agent',v_draft.agent_member_id,v_actor,'web',v_draft.draft_id,v_draft.group_id,'draft_apply') RETURNING id INTO v_id;
+    RETURN v_id;
   END IF;
   INSERT INTO public.time_activity
     (workspace_id, team_id, event_type, entity_id, changes, context, revision_after,

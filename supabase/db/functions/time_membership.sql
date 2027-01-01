@@ -176,10 +176,12 @@ CREATE OR REPLACE FUNCTION public.time_disable_member(
 ) RETURNS void LANGUAGE plpgsql SET search_path = '' AS $$
 DECLARE
   v_row record;
+  v_timer public.time_timer_state;
+  v_at timestamptz := date_trunc('second',statement_timestamp());
 BEGIN
   FOR v_row IN
     UPDATE public.time_members SET
-      status = 'deactivated', deactivated_by = p_actor, deactivated_at = now(), updated_by = p_actor,
+      status = 'deactivated', deactivated_by = p_actor, deactivated_at = v_at, updated_by = p_actor,
       deactivation_reason = CASE WHEN id = p_member_id THEN p_reason ELSE 'sponsor_deactivated' END
     WHERE workspace_id = p_workspace_id AND status = 'active'
       AND (id = p_member_id OR sponsor_member_id = p_member_id)
@@ -191,6 +193,17 @@ BEGIN
     PERFORM public.time_access_event(p_workspace_id, p_actor, 'member.deactivated', 'member', v_row.id,
       '{"status":"active"}', jsonb_build_object('status', 'deactivated', 'reason', v_row.deactivation_reason));
   END LOOP;
+
+  -- The membership and timer commands share the workspace lock. End the group
+  -- in the same transaction so the member cannot resume it after losing access.
+  SELECT * INTO v_timer FROM public.time_timer_state
+    WHERE workspace_id = p_workspace_id AND member_id = p_member_id FOR UPDATE;
+  IF FOUND THEN
+    PERFORM public.time_timer_close_sessions(v_timer,NULL,v_at,'stop',true,NULL);
+    PERFORM public.time_timer_log(v_timer,v_timer.primary_session_id,'auto_stop',v_at,NULL);
+    PERFORM public.time_timer_resolve_notices(v_timer,v_at);
+    DELETE FROM public.time_timer_state WHERE member_id = v_timer.member_id;
+  END IF;
 END;
 $$;
 

@@ -10,6 +10,20 @@ AS $$
 DECLARE
   v_url text;
 BEGIN
+  -- Commit the Time outbox before pg_net calls the Edge worker. The Inbox
+  -- still receives its rows when there's no HTTP endpoint or push provider.
+  BEGIN
+    PERFORM public.time_dispatch_plan_reminders();
+  EXCEPTION WHEN OTHERS THEN
+    RAISE WARNING 'Time planner reminders failed (SQLSTATE %)', SQLSTATE;
+  END;
+
+  BEGIN
+    PERFORM public.time_dispatch_timer_maintenance();
+  EXCEPTION WHEN OTHERS THEN
+    RAISE WARNING 'Time timer maintenance failed (SQLSTATE %)', SQLSTATE;
+  END;
+
   SELECT decrypted_secret
   INTO v_url
   FROM vault.decrypted_secrets

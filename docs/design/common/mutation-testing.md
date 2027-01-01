@@ -10,7 +10,35 @@ Canonical for how Orbit runs mutation testing on JS/TS unit surfaces, and what i
 
 No baseline/full recipes. For a one-off full-surface run, invoke Stryker directly against `stryker.config.mjs` mutate globs — not a product command.
 
-`test-mutation` is part of the PR **Quality Gates** job. Exit **0** (no-op) when the diff has no mutable Vitest-covered files.
+Run `just test-mutation` locally for the complete incremental comparison. A diff with no
+mutable files succeeds without starting Stryker.
+
+## Parallel checks in GitHub Actions
+
+The Deploy workflow starts the mutation plan after Secret Scan. It runs in parallel with
+the build and coverage job. For pull requests, the planner pins the base commit from the
+event and compares it with the checked-out merge commit. Each worker uses that same
+base and recomputes the plan. Up to 12 workers run concurrently. A failing worker leaves
+the others running so that one pass can identify gaps across the entire change.
+
+The required **Quality Gates** check combines the build, plan and matrix results.
+Every shard must pass individually. A skipped job or a missing plan blocks release.
+The no-change case still has one worker to verify that the incremental scope is empty.
+
+For a failed check, open its **Mutation shard** job and look for the file and line numbers
+of surviving mutations. GitHub retains the compact `shard.json` report for 14 days as
+`mutation-shard-<run_id>-<run_attempt>-<index>`. It contains no source text.
+Use a full checkout of the same revision and base to reproduce a shard locally.
+
+```sh
+# Replace origin/main with the pinned base SHA when reproducing a past run.
+export STRYKER_BASE="$(git rev-parse origin/main)"
+plan="$(mktemp)"
+node scripts/just/mutation-shards.cjs --plan "$plan"
+total="$(node -p 'JSON.parse(require("fs").readFileSync(process.argv[1],"utf8").slice(7)).include.length' "$plan")"
+# Run the first shard. Indices start at zero.
+CI=true TZ=Asia/Krasnoyarsk node scripts/just/mutation-shards.cjs --run 0 "$total"
+```
 
 ## Surfaces
 
@@ -46,7 +74,7 @@ Scores match Stryker Mutation Testing Elements (v8/v9):
 
 Stryker `thresholds.break` is **null**. Stryker’s own break uses overall `mutationScore`, which counts `NoCoverage` against the score — that would force every line to be covered by a test just to pass mutation, overlapping the line-coverage floor (80% lines/branches on `src/**`).
 
-Orbit’s hard Quality Gates check is in `scripts/just/mutation-summary.cjs` → `evaluateCoveredMutationGate` (invoked by `scripts/just/run-mutation.cjs` after Stryker JSON is written). Unit tests: `mutation-summary.test.ts`, `run-mutation.test.ts`.
+The local runner and CI shards apply `evaluateCoveredMutationGate` from `scripts/just/mutation-summary.cjs` after Stryker writes its JSON report.
 
 - **Pass** when `mutationScoreCovered === 100` (equivalently: `survived === 0` on covered mutants).
 - **Pass** on incremental skip (no mutable Vitest files in the diff).

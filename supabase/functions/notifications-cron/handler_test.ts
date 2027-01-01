@@ -82,6 +82,7 @@ function createNoNotificationsClient() {
       if (table === "notification_digests") {
         const unsentChain = {
           eq: () => unsentChain,
+          neq: () => unsentChain,
           is: () => unsentChain,
           order: () => unsentChain,
           limit: async () => ({ data: [], error: null }),
@@ -194,6 +195,7 @@ function createComplexClient(state: NotificationState) {
       if (table === "notification_digests") {
         const unsentChain = {
           eq: () => unsentChain,
+          neq: () => unsentChain,
           is: () => unsentChain,
           order: () => unsentChain,
           limit: async () => ({
@@ -553,6 +555,7 @@ function createBranchCoverageClient(
       if (table === "notification_digests") {
         const unsentChain = {
           eq: () => unsentChain,
+          neq: () => unsentChain,
           is: () => unsentChain,
           order: () => unsentChain,
           limit: async () => ({ data: null, error: null }),

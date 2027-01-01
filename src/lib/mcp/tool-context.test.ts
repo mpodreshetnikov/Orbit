@@ -111,6 +111,21 @@ describe("withUserClient scope enforcement", () => {
     expect(completed?.tool).toBe("add_measurement");
   });
 
+  it("requires a Time agent client for a Time-scoped tool session", async () => {
+    vi.mocked(createUserScopedSupabaseClient).mockClear();
+    const handler = vi.fn().mockResolvedValue(ok("done"));
+    const tool = withUserClient(handler, { requiredScope: "time:read" });
+
+    const result = await tool({}, context(["time:read"]));
+
+    expect(result).toMatchObject({
+      isError: true,
+      content: [{ text: expect.stringContaining("requires the Time agent client") }],
+    });
+    expect(createUserScopedSupabaseClient).not.toHaveBeenCalled();
+    expect(handler).not.toHaveBeenCalled();
+  });
+
   it("reports a session mint failure as a tool error", async () => {
     vi.mocked(createUserScopedSupabaseClient).mockImplementationOnce(() => {
       throw new Error("jwt secret missing");

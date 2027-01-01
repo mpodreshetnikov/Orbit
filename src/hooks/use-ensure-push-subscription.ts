@@ -5,16 +5,14 @@ import type { PushSubscriptionInput } from "@/types";
 
 const VAPID_KEY = process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY;
 
-async function registerServiceWorker(): Promise<ServiceWorkerRegistration | null> {
-  if (typeof window === "undefined" || !("serviceWorker" in navigator)) return null;
-  try {
-    return await navigator.serviceWorker.register("/sw.js", {
-      scope: "/",
-      updateViaCache: "none",
-    });
-  } catch {
-    return null;
-  }
+function needsHomeScreenApp() {
+  const ios =
+    /iPhone|iPad|iPod/.test(navigator.userAgent) ||
+    (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  const installed =
+    window.matchMedia?.("(display-mode: standalone)").matches ||
+    ("standalone" in navigator && navigator.standalone === true);
+  return ios && !installed;
 }
 
 async function sendSubscriptionToApi(input: PushSubscriptionInput): Promise<void> {
@@ -24,6 +22,21 @@ async function sendSubscriptionToApi(input: PushSubscriptionInput): Promise<void
     body: JSON.stringify(input),
   });
   if (!res.ok) throw new Error(`Push subscribe failed: ${res.status}`);
+}
+
+async function waitForActiveWorker(registration: ServiceWorkerRegistration) {
+  if (registration.active) return registration;
+  let timeout: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      navigator.serviceWorker.ready,
+      new Promise<null>((resolve) => {
+        timeout = setTimeout(() => resolve(null), 8000);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timeout);
+  }
 }
 
 /**
@@ -36,63 +49,81 @@ async function ensureNotificationPermission(): Promise<NotificationPermission> {
   return Notification.requestPermission();
 }
 
-/**
- * On every app run (when mounted):
- * - Checks notification permission; if not granted, asks the user for it.
- * - If permission granted, ensures an active push subscription and syncs to API.
- */
-export function useEnsurePushSubscription(): void {
-  useEffect(() => {
-    if (
-      typeof window === "undefined" ||
-      !("Notification" in window) ||
-      !("serviceWorker" in navigator) ||
-      !("PushManager" in window)
-    ) {
-      return;
+export async function registerPushSubscription(isCancelled?: () => boolean) {
+  if (typeof window !== "undefined" && needsHomeScreenApp()) return "needsHomeScreen";
+  if (
+    typeof window === "undefined" ||
+    !("Notification" in window) ||
+    !("serviceWorker" in navigator) ||
+    !("PushManager" in window)
+  )
+    return "unsupported";
+  if (!VAPID_KEY) return "notConfigured";
+  try {
+    const permission = await ensureNotificationPermission();
+    if (isCancelled?.() || permission !== "granted") return "denied";
+    const registration =
+      (await navigator.serviceWorker.getRegistration()) ??
+      (await navigator.serviceWorker.register("/sw.js", { scope: "/", updateViaCache: "none" }));
+    if (isCancelled?.()) return "failed";
+    const active = await waitForActiveWorker(registration);
+    if (!active || isCancelled?.()) return "failed";
+    const subscription =
+      (await active.pushManager.getSubscription()) ??
+      (await active.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: VAPID_KEY,
+      }));
+    if (isCancelled?.() || !subscription) return "failed";
+    const { endpoint, keys } = subscription.toJSON();
+    // Stryker disable next-line OptionalChaining: missing keys also reach the failure handler if property access throws.
+    if (!endpoint || !keys?.p256dh || !keys.auth) return "failed";
+    await sendSubscriptionToApi({ endpoint, keys: { p256dh: keys.p256dh, auth: keys.auth } });
+    return "registered";
+  } catch {
+    return "failed";
+  }
+}
+
+export async function unregisterBrowserPush() {
+  try {
+    // Unsupported browsers and missing registrations both skip all cleanup.
+    // Stryker disable next-line OptionalChaining: the outer catch also completes sign-out when serviceWorker is absent.
+    const registration = await navigator.serviceWorker?.getRegistration();
+    // Stryker disable next-line ConditionalExpression: missing registrations otherwise enter the same no-op catch at pushManager.
+    if (!registration) return;
+    const subscription = await registration.pushManager.getSubscription();
+    if (subscription) {
+      await Promise.allSettled([
+        fetch("/api/push-subscribe", {
+          method: "DELETE",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ endpoint: subscription.endpoint }),
+          signal: AbortSignal.timeout(3000),
+        }),
+        subscription.unsubscribe(),
+      ]);
     }
-    if (!VAPID_KEY) return;
+    const displayed = await registration.getNotifications();
+    // Stryker disable next-line OptionalChaining: a missing result also ends cleanup via catch.
+    displayed?.forEach((notification) => notification.close());
+  } catch {
+    // Continue signing out if browser push is unavailable.
+  }
+}
 
-    let cancelled = false;
-
-    const run = async () => {
-      const permission = await ensureNotificationPermission();
-      if (cancelled || permission !== "granted") return;
-
-      let reg: ServiceWorkerRegistration | null | undefined =
-        await navigator.serviceWorker.getRegistration();
-      if (!reg) reg = await registerServiceWorker();
-      if (!reg || cancelled) return;
-
-      let sub = await reg.pushManager.getSubscription();
-      if (!sub) {
-        try {
-          sub = await reg.pushManager.subscribe({
-            userVisibleOnly: true,
-            applicationServerKey: VAPID_KEY,
-          });
-        } catch {
-          return;
-        }
-      }
-      if (cancelled || !sub) return;
-
-      const subscription = sub.toJSON();
-      if (!subscription.endpoint || !subscription.keys?.p256dh || !subscription.keys?.auth) return;
-
-      try {
-        await sendSubscriptionToApi({
-          endpoint: subscription.endpoint,
-          keys: { p256dh: subscription.keys.p256dh, auth: subscription.keys.auth },
-        });
-      } catch {
-        // e.g. 401 when not logged in; ignore
-      }
-    };
-
-    run();
-    return () => {
-      cancelled = true;
-    };
-  }, []);
+/** Keeps the current browser's subscription synced when the app mounts. */
+export function useEnsurePushSubscription(): void {
+  useEffect(
+    () => {
+      if (!("Notification" in window) || Notification.permission !== "granted") return;
+      let cancelled = false;
+      void registerPushSubscription(() => cancelled);
+      return () => {
+        cancelled = true;
+      };
+    },
+    // Stryker disable next-line ArrayDeclaration: a constant dependency has the same mount and unmount lifetime.
+    [],
+  );
 }

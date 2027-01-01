@@ -16,12 +16,18 @@ echo "==> Applying functions, triggers, policies and cron (supabase/db/deploy.sq
 node supabase/db/run-deploy.js --database-url "$DATABASE_URL"
 
 echo "==> Writing Vault secrets read by pg_cron"
+calendar_token=""
+case "${TIME_CALENDAR_ENABLED:-0}" in
+  1|true) calendar_token="${TIME_CALENDAR_CRON_SECRET:?Missing Calendar cron secret}" ;;
+esac
 # psql does not substitute variables inside a DO body, so the values travel as session settings.
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -q \
   -v project_url="$PROJECT_URL_INTERNAL" \
+  -v calendar_token="$calendar_token" \
   -v fx_token="${MONEY_FX_SYNC_TOKEN:-}" <<'SQL'
 \o /dev/null
 select set_config('orbit.project_url', :'project_url', false),
+       set_config('orbit.calendar_token', :'calendar_token', false),
        set_config('orbit.fx_token', :'fx_token', false);
 \o
 do $$
@@ -29,9 +35,13 @@ declare
   wanted record;
   existing uuid;
 begin
+  if current_setting('orbit.calendar_token') = '' then
+    delete from vault.secrets where name = 'time_calendar_cron_secret';
+  end if;
   for wanted in
     select * from (values
       ('project_url', current_setting('orbit.project_url')),
+      ('time_calendar_cron_secret', current_setting('orbit.calendar_token')),
       ('money_fx_sync_token', current_setting('orbit.fx_token'))
     ) as v(name, value)
     where v.value <> ''
@@ -61,24 +71,21 @@ commit;
 SQL
 fi
 
-# Both upgrade paths reach this checkpoint. The next release can migrate a
-# legacy catalog only after operator setup. Report readiness without printing
-# SQL output or connection errors to public logs. Diagnostics are advisory.
-if [[ ! -f supabase/migrations/20261229120000_time_catalog.sql ]]; then
-  time_migration_versions=()
-  for time_migration in supabase/migrations/*.sql; do
-    time_migration_name=${time_migration##*/}
-    time_migration_versions+=("${time_migration_name%%_*}")
-  done
-  time_versions_csv=$(IFS=,; printf '%s' "${time_migration_versions[*]}")
-  if time_result=$(PGCONNECT_TIMEOUT=3 timeout 12s psql "$DATABASE_URL" -X -qAt -v ON_ERROR_STOP=1 \
-    -v "migration_versions=$time_versions_csv" -v "deploy_sha=${GIT_SHA:-}" \
-    -f deploy/lib/verify-time-schema.sql 2>/dev/null) \
-    && [[ "$time_result" == VERIFIED ]]; then
-    printf '%s\n' '::notice::Orbit Time schema verified at 20261229110000, standard catalog path'
-  else
-    printf '%s\n' '::notice::Orbit Time schema verification unavailable'
-  fi
+# Report the post-deploy schema check without exposing SQL output or connection
+# errors to public logs. Diagnostics are advisory and never change application data.
+time_migration_versions=()
+for time_migration in supabase/migrations/*.sql; do
+  time_migration_name=${time_migration##*/}
+  time_migration_versions+=("${time_migration_name%%_*}")
+done
+time_versions_csv=$(IFS=,; printf '%s' "${time_migration_versions[*]}")
+if time_result=$(PGCONNECT_TIMEOUT=3 timeout 12s psql "$DATABASE_URL" -X -qAt -v ON_ERROR_STOP=1 \
+  -v "migration_versions=$time_versions_csv" -v "deploy_sha=${GIT_SHA:-}" \
+  -f deploy/lib/verify-time-schema.sql 2>/dev/null) \
+  && [[ "$time_result" == VERIFIED ]]; then
+  printf '%s\n' '::notice::Orbit Time deployment schema verified'
+else
+  printf '%s\n' '::notice::Orbit Time schema verification unavailable'
 fi
 
 echo "==> Database is at ${GIT_SHA:-this commit}"

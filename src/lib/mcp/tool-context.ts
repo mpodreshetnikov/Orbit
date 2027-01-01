@@ -12,6 +12,8 @@ import {
   runWithMcpToolAuditScope,
 } from "./audit";
 import { createUserScopedSupabaseClient } from "./supabase-user-client";
+import { hasTimeMcpScope } from "./config";
+import { asTimeMcpAuthority } from "./time-authority";
 import { resolvePerson, type PersonRef } from "./resolve-person";
 import { fail, type ToolResult } from "./tool-result";
 import type { McpAuthExtra } from "./verify-token";
@@ -61,7 +63,14 @@ export function getAuthFromContext(ctx: ToolContext): McpAuthExtra {
   }
 
   const appOrigin = typeof extra?.appOrigin === "string" ? extra.appOrigin : undefined;
-  return { grantId, authUserId, userEmail, ...(appOrigin ? { appOrigin } : {}) };
+  const timeAuthority = asTimeMcpAuthority(extra?.timeAuthority);
+  return {
+    grantId,
+    authUserId,
+    userEmail,
+    ...(appOrigin ? { appOrigin } : {}),
+    ...(timeAuthority ? { timeAuthority } : {}),
+  };
 }
 
 export function getClientIdFromContext(ctx: ToolContext): string | null {
@@ -88,6 +97,7 @@ export interface ToolOptions {
    * and the consent screen would be lying about what it authorized.
    */
   requiredScope?: string;
+  createClient?: (auth: McpAuthExtra) => SupabaseClient<Database>;
 }
 
 function emitToolOutcome(params: {
@@ -178,7 +188,12 @@ export function withUserClient<Args>(handler: ToolHandler<Args>, options: ToolOp
 
       let supabase: SupabaseClient<Database>;
       try {
-        supabase = createUserScopedSupabaseClient(auth);
+        if (!options.createClient && hasTimeMcpScope(getScopesFromContext(ctx).join(" "))) {
+          throw new Error("This connection requires the Time agent client.");
+        }
+        supabase = options.createClient
+          ? options.createClient(auth)
+          : createUserScopedSupabaseClient(auth);
       } catch (error) {
         const message = error instanceof Error ? error.message : "Unknown error";
         emitToolOutcome({

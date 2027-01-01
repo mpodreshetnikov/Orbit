@@ -1,10 +1,13 @@
 import React from "react";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { NextIntlClientProvider } from "next-intl";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
+import en from "@/messages/en.json";
+import ru from "@/messages/ru.json";
 import { ConsentForm, type ConsentFormProps } from "./consent-form";
 
-function renderForm(overrides: Partial<ConsentFormProps> = {}) {
+function renderForm(overrides: Partial<ConsentFormProps> = {}, locale: "en" | "ru" = "en") {
   const props: ConsentFormProps = {
     clientName: "Claude",
     redirectHost: "claude.ai",
@@ -23,7 +26,12 @@ function renderForm(overrides: Partial<ConsentFormProps> = {}) {
     ...overrides,
   };
 
-  const result = render(<ConsentForm {...props} />);
+  const messages = locale === "ru" ? ru : en;
+  const result = render(
+    <NextIntlClientProvider locale={locale} messages={messages} timeZone="UTC">
+      <ConsentForm {...props} />
+    </NextIntlClientProvider>,
+  );
   const form = result.container.querySelector("form");
   if (!form) {
     throw new Error("consent form did not render a form element");
@@ -49,22 +57,92 @@ function renderForm(overrides: Partial<ConsentFormProps> = {}) {
 }
 
 describe("ConsentForm", () => {
-  it("submits the form when Approve is clicked", async () => {
-    const user = userEvent.setup();
-    const { sent } = renderForm();
+  it.each(["approve", "deny"] as const)(
+    "shows pending feedback on the %s submission",
+    async (decision) => {
+      const user = userEvent.setup();
+      const { form, sent } = renderForm();
+      const buttons = {
+        approve: screen.getByRole("button", { name: /approve/i }),
+        deny: screen.getByRole("button", { name: /deny/i }),
+      };
+      const selected = buttons[decision];
+      const other = buttons[decision === "approve" ? "deny" : "approve"];
 
-    await user.click(screen.getByRole("button", { name: /approve/i }));
+      expect(form).toHaveAttribute("aria-busy", "false");
+      for (const button of [selected, other]) {
+        expect(button).toHaveAttribute("aria-disabled", "false");
+        expect(button.querySelector("svg.animate-spin")).not.toBeInTheDocument();
+      }
+
+      await user.click(selected);
+
+      expect(sent()).toBe(1);
+      expect(form).toHaveAttribute("aria-busy", "true");
+      expect(selected).toHaveAttribute("aria-disabled", "true");
+      expect(other).toHaveAttribute("aria-disabled", "true");
+      expect(selected.querySelector("svg.animate-spin")).toBeInTheDocument();
+      expect(other.querySelector("svg.animate-spin")).not.toBeInTheDocument();
+    },
+  );
+
+  it("handles a submission without a submitter as the default decision", () => {
+    const { form, sent } = renderForm();
+    const approve = screen.getByRole("button", { name: /approve/i });
+    const deny = screen.getByRole("button", { name: /deny/i });
+
+    fireEvent(form, new SubmitEvent("submit", { bubbles: true, cancelable: true }));
 
     expect(sent()).toBe(1);
+    expect(form).toHaveAttribute("aria-busy", "true");
+    expect(approve.querySelector("svg.animate-spin")).toBeInTheDocument();
+    expect(deny.querySelector("svg.animate-spin")).not.toBeInTheDocument();
   });
 
-  it("submits the form when Deny is clicked", async () => {
+  it("waits for a team selection before submitting or showing a spinner", async () => {
     const user = userEvent.setup();
-    const { sent } = renderForm();
-
-    await user.click(screen.getByRole("button", { name: /deny/i }));
-
+    const { form, sent } = renderForm({
+      scopeValue: "time:read",
+      timeTeams: [{ team_id: "team-1", team_name: "Operations", workspace_name: "Orbit" }],
+    });
+    const approve = screen.getByRole("button", { name: /approve/i });
+    await user.click(approve);
+    expect(sent()).toBe(0);
+    expect(form).toHaveAttribute("aria-busy", "false");
+    await user.selectOptions(screen.getByRole("combobox", { name: "Time team" }), "team-1");
+    await user.click(approve);
     expect(sent()).toBe(1);
+    expect(form).toHaveAttribute("aria-busy", "true");
+  });
+
+  it("allows the browser to skip team validation when denying Time consent", () => {
+    renderForm({
+      scopeValue: "time:read",
+      timeTeams: [{ team_id: "team-1", team_name: "Operations", workspace_name: "Orbit" }],
+    });
+    expect(screen.getByRole("button", { name: /deny/i })).toHaveAttribute("formnovalidate");
+    expect(screen.getByRole("combobox", { name: "Time team" })).toBeRequired();
+  });
+
+  it("renders the Russian Time prompt with the account, redirect destination and team intact", () => {
+    renderForm(
+      {
+        scopeValue: "time:read",
+        scopes: [{ scope: "time:read", description: ru.oauthConsent.scopes.timeRead }],
+        timeTeams: [{ team_id: "team-1", team_name: "Работа", workspace_name: "Семья" }],
+      },
+      "ru",
+    );
+
+    expect(screen.getByText("Подключить Claude?")).toBeVisible();
+    expect(screen.getByText("someone@example.com")).toBeVisible();
+    expect(screen.getByText("claude.ai")).toBeVisible();
+    expect(
+      screen.getByText("Читать данные раздела «Время», доступные выбранной команде."),
+    ).toBeVisible();
+    expect(screen.getByRole("combobox", { name: "Команда «Времени»" })).toBeRequired();
+    expect(screen.getByRole("option", { name: "Семья · Работа" })).toHaveValue("team-1");
+    expect(screen.getByRole("button", { name: "Разрешить" })).toHaveValue("approve");
   });
 
   // Regression: the buttons used to set `disabled` from their own onClick. React

@@ -128,11 +128,39 @@ BEGIN;
 \i functions/time_bootstrap_family.sql
 
 \i functions/time_activity.sql
+\i functions/time_catalog_access.sql
+\i functions/time_catalog_actions.sql
+\i functions/time_project_strategy.sql
+\i functions/time_task_access.sql
+\i functions/time_task_actions.sql
+\i functions/time_task_links.sql
+\i functions/time_task_families.sql
+\i functions/time_task_batches.sql
+\i functions/time_workflow_states.sql
+\i functions/time_trash.sql
+\i functions/time_plans.sql
+\i functions/time_recurrences.sql
+\i functions/time_notifications.sql
+\i functions/time_tracking.sql
+\i functions/time_tracking_reports.sql
+\i functions/time_goal_periods.sql
+\i functions/time_work_entries.sql
+\i functions/time_timer.sql
+\i functions/time_report_exports.sql
+\i functions/time_mcp.sql
+\i functions/time_live_updates.sql
+\i functions/time_calendar_accounts.sql
+\i functions/time_calendar_sync.sql
+\i functions/time_calendar_ranges.sql
+\i functions/time_calendar_outbox.sql
+\i functions/time_calendar_watch.sql
+\i functions/time_drafts.sql
 
 -- Cron entry point functions
 \i functions/run_med_event_generation_for_all_users.sql
 \i functions/run_money_fx_sync_http.sql
 \i functions/run_notifications_cron_http.sql
+\i functions/run_time_calendar_sync_http.sql
 
 \echo '=== Phase 1 Complete: 9 types, 42 functions ==='
 

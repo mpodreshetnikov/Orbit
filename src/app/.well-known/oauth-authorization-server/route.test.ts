@@ -44,6 +44,17 @@ describe("GET /.well-known/oauth-authorization-server", () => {
     expect(body.response_types_supported).toEqual(["code"]);
     expect(body.grant_types_supported).toEqual(["authorization_code", "refresh_token"]);
     expect(body.token_endpoint_auth_methods_supported).toEqual(["none"]);
+    expect(body.revocation_endpoint_auth_methods_supported).toEqual(["none"]);
+  });
+
+  it("advertises Time scopes only when the Time integration is enabled", async () => {
+    vi.stubEnv("MCP_TIME_ENABLED", "");
+    const base = ["health:read", "health:write", "money:read", "money:write"];
+
+    expect((await metadata()).body.scopes_supported).toEqual(base);
+
+    vi.stubEnv("MCP_TIME_ENABLED", "1");
+    expect((await metadata()).body.scopes_supported).toEqual([...base, "time:read", "time:draft"]);
   });
 
   it("tracks the forwarded origin", async () => {

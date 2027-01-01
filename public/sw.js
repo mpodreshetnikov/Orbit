@@ -446,6 +446,11 @@ function handleNotificationClick(event, data, action) {
   var type = data.type || "";
   var handler = getTypeHandler(type);
 
+  if (type === "time") {
+    if (action === "dismiss") return null;
+    return openTimeNotification(data.url);
+  }
+
   if (handler && typeof handler.onActionClick === "function") {
     var result = handler.onActionClick(event, data, action);
     if (result && typeof result.then === "function") return result;
@@ -482,6 +487,43 @@ function handleNotificationClick(event, data, action) {
   return openNotificationUrl(urlToOpen, data.actionBaseUrl);
 }
 
+function openTimeNotification(url) {
+  var origin = self.location.origin;
+  var target = new URL("/time?section=inbox", origin);
+  try {
+    var candidate = new URL(url, origin);
+    if (candidate.origin === origin && candidate.pathname === "/time") target = candidate;
+  } catch (_) {
+    // Open the Inbox if an old notification has an invalid destination.
+  }
+  return self.clients
+    .matchAll({ type: "window", includeUncontrolled: true })
+    .then(function (clients) {
+      var client = clients.find(function (item) {
+        return new URL(item.url).pathname === "/time" && "navigate" in item;
+      });
+      if (!client) return self.clients.openWindow(target.href);
+      return client.navigate(target.href).then(
+        function (navigated) {
+          return navigated ? navigated.focus() : self.clients.openWindow(target.href);
+        },
+        function () {
+          return self.clients.openWindow(target.href);
+        },
+      );
+    });
+}
+
+function reportTimeTestPush(id) {
+  return self.clients
+    .matchAll({ type: "window", includeUncontrolled: true })
+    .then(function (clients) {
+      clients.forEach(function (client) {
+        client.postMessage({ type: "timeTestPushReceived", id: id });
+      });
+    });
+}
+
 // ---------------------------------------------------------------------------
 // Lifecycle
 // ---------------------------------------------------------------------------
@@ -510,6 +552,10 @@ self.addEventListener("push", function (event) {
         chain = chain.then(function () {
           var built = buildNotificationOptions(n, lang);
           return closeSameGroupThenShow(built).then(function () {
+            if (n.type === "time") {
+              if (n.isTest && typeof n.id === "string") return reportTimeTestPush(n.id);
+              return;
+            }
             var ids = n.ids && Array.isArray(n.ids) ? n.ids : n.id ? [n.id] : null;
             if (ids && ids.length > 0) {
               return fetch(self.location.origin + "/api/notifications/mark-shown", {

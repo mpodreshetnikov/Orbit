@@ -36,7 +36,7 @@ jobs:
           just secrets-preflight-range "$FROM" "$TO"
 
   quality-gates:
-    name: Quality Gates
+    name: Build, Test and Coverage
     # Pin 24.04: Playwright 1.58.2 cannot install chromium deps on ubuntu26.04
     # (what ubuntu-latest resolved to on 2026-11-08). See PR #245 Quality Gates failure.
     runs-on: ubuntu-24.04
@@ -231,11 +231,8 @@ jobs:
           PR_SIZE_BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event.before }}
           PR_SIZE_BRANCH: ${{ github.event_name == 'pull_request' && github.head_ref || github.ref_name }}
         run: just quality
-      # Inside this job rather than beside it. `docs/QUALITY.md` records that `main protection`
-      # requires `Quality Gates`, `Secret Scan` and `CodeQL` and nothing else, so a separate job
-      # could sit red while the pull request stayed mergeable -- which would make "CI gates the
-      # mobile client" untrue. Keyed on the impact flag, so a change that cannot reach `mobile/`
-      # pays nothing for it.
+      # The required Quality Gates result depends on this job, including the
+      # mobile checks when the change can reach the mobile client.
       - name: Install mobile dependencies
         if: steps.impact.outputs.mobileImpact == 'true'
         run: just mobile-install
@@ -333,9 +330,11 @@ jobs:
         run: npx playwright install --with-deps chromium
       - name: End-to-end tests
         if: steps.impact.outputs.webImpact == 'true' || steps.impact.outputs.dbImpact == 'true' || steps.impact.outputs.functionsImpact == 'true'
+        env:
+          E2E_SEED_TIME_OWNER: "1"
         run: just test-e2e
       # Failure media only (playwright.config: retain/screenshot on failure → test-results/).
-      # Placed immediately after e2e so later unit/mutation failures do not upload an empty blob.
+      # Placed immediately after e2e so later unit failures do not upload an empty blob.
       - name: Upload Playwright failure artifacts
         if: >-
           failure() &&
@@ -410,16 +409,95 @@ jobs:
           # must pass under this zone (T-261113-qgz).
           TZ: Asia/Krasnoyarsk
         run: just test-unit-coverage && just coverage-check
-      - name: Mutation (incremental, required)
+
+  mutation-plan:
+    name: Plan Incremental Mutation
+    needs: [secrets-scan]
+    runs-on: ubuntu-24.04
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      base: ${{ steps.plan.outputs.base }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Plan incremental mutation shards
+        id: plan
+        env:
+          STRYKER_BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || 'origin/main' }}
+        shell: bash
+        run: |
+          STRYKER_BASE="$(git rev-parse --verify "${STRYKER_BASE}^{commit}")"
+          export STRYKER_BASE
+          echo "base=$STRYKER_BASE" >> "$GITHUB_OUTPUT"
+          node scripts/just/mutation-shards.cjs --plan "$GITHUB_OUTPUT"
+
+  mutation-shards:
+    name: Mutation shard ${{ matrix.index }}
+    needs: [mutation-plan]
+    if: needs.mutation-plan.outputs.matrix != '' && needs.mutation-plan.outputs.base != ''
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      max-parallel: 12
+      matrix: ${{ fromJSON(needs.mutation-plan.outputs.matrix) }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Install dependencies
+        run: npm ci
+      - name: Run incremental mutation shard
         env:
           TZ: Asia/Krasnoyarsk
-          STRYKER_BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || 'origin/main' }}
+          STRYKER_BASE: ${{ needs.mutation-plan.outputs.base }}
           CI: "true"
-        run: just test-mutation
+          SHARD_INDEX: ${{ matrix.index }}
+          SHARD_TOTAL: ${{ matrix.total }}
+        run: node scripts/just/mutation-shards.cjs --run "$SHARD_INDEX" "$SHARD_TOTAL"
+      - name: Upload mutation shard diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: mutation-shard-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.index }}
+          path: reports/mutation/shard.json
+          if-no-files-found: error
+          retention-days: 14
+
+  quality-gates-result:
+    name: Quality Gates
+    needs: [quality-gates, mutation-plan, mutation-shards]
+    if: always()
+    runs-on: ubuntu-24.04
+    outputs:
+      extension_impact: ${{ needs.quality-gates.outputs.extension_impact }}
+      mobile_impact: ${{ needs.quality-gates.outputs.mobile_impact }}
+      extension_version_changed: ${{ needs.quality-gates.outputs.extension_version_changed }}
+      extension_next_version: ${{ needs.quality-gates.outputs.extension_next_version }}
+    steps:
+      - name: Require build, tests, coverage and all mutation shards to pass
+        env:
+          BUILD_TEST_RESULT: ${{ needs.quality-gates.result }}
+          PLAN_RESULT: ${{ needs.mutation-plan.result }}
+          MUTATION_RESULT: ${{ needs.mutation-shards.result }}
+        shell: bash
+        run: |
+          echo "Build, test and coverage result: $BUILD_TEST_RESULT"
+          echo "Mutation plan result: $PLAN_RESULT"
+          echo "Mutation shards result: $MUTATION_RESULT"
+          [[ "$BUILD_TEST_RESULT" == "success" && "$PLAN_RESULT" == "success" && "$MUTATION_RESULT" == "success" ]]
 
   extension-release-bundle:
-    needs: [secrets-scan, quality-gates]
-    if: needs.quality-gates.outputs.extension_version_changed == 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
+    needs: [secrets-scan, quality-gates-result]
+    if: needs.quality-gates-result.outputs.extension_version_changed == 'true' || (github.event_name == 'push' && github.ref == 'refs/heads/main')
     name: Extension Release Bundle
     runs-on: ubuntu-latest
     env:
@@ -435,16 +513,16 @@ jobs:
       - name: Install dependencies
         run: npm ci
       - name: Skip extension bundle when manifest version is unchanged
-        if: needs.quality-gates.outputs.extension_version_changed != 'true'
+        if: needs.quality-gates-result.outputs.extension_version_changed != 'true'
         run: echo "Extension manifest version unchanged; skipping release bundle build."
       - name: Build versioned extension release bundle
-        if: needs.quality-gates.outputs.extension_version_changed == 'true'
+        if: needs.quality-gates-result.outputs.extension_version_changed == 'true'
         run: just extension-release-build
       - name: Upload extension release artifact
-        if: needs.quality-gates.outputs.extension_version_changed == 'true'
+        if: needs.quality-gates-result.outputs.extension_version_changed == 'true'
         uses: actions/upload-artifact@v4
         with:
-          name: chrome-extension-release-${{ needs.quality-gates.outputs.extension_next_version }}
+          name: chrome-extension-release-${{ needs.quality-gates-result.outputs.extension_next_version }}
           path: .artifacts/extension-release
           if-no-files-found: error
 
@@ -460,7 +538,7 @@ jobs:
     # After deploy-self-hosted, not before it: the upload goes into a bucket that
     # `20260314000000_extension_release_bucket.sql` creates, and the server applies migrations as it
     # deploys.
-    needs: [secrets-scan, quality-gates, deploy-self-hosted]
+    needs: [secrets-scan, quality-gates-result, deploy-self-hosted]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     name: Publish Extension Release
     environment: production
@@ -477,7 +555,7 @@ jobs:
     # upload and leave 0.1.4 unpublished until someone pushed again. Keying the
     # group by version means an older run can only ever displace itself.
     concurrency:
-      group: publish-extension-release-${{ needs.quality-gates.outputs.extension_next_version }}
+      group: publish-extension-release-${{ needs.quality-gates-result.outputs.extension_next_version }}
       cancel-in-progress: false
     runs-on: ubuntu-latest
     steps:
@@ -562,7 +640,7 @@ jobs:
     # Not gated on the extension publish. Publishing a browser extension is an optional artifact
     # of a release; on 2026-08-31 its failure on an unset secret skipped both production deploys
     # for a merge that carried nothing either of them would have shipped. T-260901-w78.
-    needs: [secrets-scan, quality-gates]
+    needs: [secrets-scan, quality-gates-result]
     # Not gated on VERCEL_PROJECT_ID here: it is a variable of the production environment, which a
     # job-level `if` cannot see -- gated here, this job skipped on 2026-10-18 with the variable set.
     # The tip check below carries that condition, and every later step follows the tip check.
@@ -624,7 +702,7 @@ jobs:
 
   deploy-supabase:
     # Same as above, and this is also the job the publish now waits for.
-    needs: [secrets-scan, quality-gates]
+    needs: [secrets-scan, quality-gates-result]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.SUPABASE_PROJECT_REF != ''
     name: Deploy Supabase Production
     environment: production
@@ -658,7 +736,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       # Same reason as the Vercel job: the group serialises these deploys without ordering them or
-      # keeping the newest, so a push that reached `quality-gates` first can reach the deploy queue
+      # keeping the newest, so a push that passed `quality-gates-result` first can reach the deploy queue
       # second and apply its migrations, functions, policies and version stamp over a newer
       # commit's -- or displace the newer commit's pending deploy altogether. The check stands
       # this run down when the tip's own run will deploy, and fails naming that run when it will not.
@@ -693,7 +771,7 @@ jobs:
     # They hold no instance's values -- deploy/web-start.mjs writes those in at start -- so one image
     # serves every server. Tagged by full commit SHA: a server pulls exactly the commit it checked
     # out, and builds locally when there is none (a fork's own commit, an uncommitted change, arm64).
-    needs: [secrets-scan, quality-gates]
+    needs: [secrets-scan, quality-gates-result]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     name: Publish Self-Hosted Images
     permissions:

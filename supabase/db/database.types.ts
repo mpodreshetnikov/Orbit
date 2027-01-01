@@ -375,6 +375,8 @@ export type Database = {
           redirect_uri: string
           resource: string | null
           scope: string
+          time_consent_team_id: string | null
+          time_replayed_at: string | null
           user_email: string
         }
         Insert: {
@@ -391,6 +393,8 @@ export type Database = {
           redirect_uri: string
           resource?: string | null
           scope: string
+          time_consent_team_id?: string | null
+          time_replayed_at?: string | null
           user_email: string
         }
         Update: {
@@ -407,6 +411,8 @@ export type Database = {
           redirect_uri?: string
           resource?: string | null
           scope?: string
+          time_consent_team_id?: string | null
+          time_replayed_at?: string | null
           user_email?: string
         }
         Relationships: [
@@ -416,6 +422,13 @@ export type Database = {
             isOneToOne: false
             referencedRelation: "mcp_oauth_clients"
             referencedColumns: ["client_id"]
+          },
+          {
+            foreignKeyName: "mcp_oauth_authorization_codes_time_consent_team_id_fkey"
+            columns: ["time_consent_team_id"]
+            isOneToOne: false
+            referencedRelation: "time_teams"
+            referencedColumns: ["id"]
           },
         ]
       }
@@ -2825,6 +2838,7 @@ export type Database = {
       time_agent_grants: {
         Row: {
           agent_member_id: string
+          consented_team_id: string | null
           created_at: string
           grant_id: string
           registered_by_member_id: string
@@ -2837,6 +2851,7 @@ export type Database = {
         }
         Insert: {
           agent_member_id: string
+          consented_team_id?: string | null
           created_at?: string
           grant_id: string
           registered_by_member_id: string
@@ -2849,6 +2864,7 @@ export type Database = {
         }
         Update: {
           agent_member_id?: string
+          consented_team_id?: string | null
           created_at?: string
           grant_id?: string
           registered_by_member_id?: string
@@ -2872,6 +2888,13 @@ export type Database = {
             columns: ["workspace_id", "agent_member_id"]
             isOneToOne: false
             referencedRelation: "time_members"
+            referencedColumns: ["workspace_id", "id"]
+          },
+          {
+            foreignKeyName: "time_agent_grants_workspace_id_consented_team_id_fkey"
+            columns: ["workspace_id", "consented_team_id"]
+            isOneToOne: false
+            referencedRelation: "time_teams"
             referencedColumns: ["workspace_id", "id"]
           },
           {
@@ -2960,6 +2983,1076 @@ export type Database = {
           },
         ]
       }
+      time_calendar_accounts: {
+        Row: {
+          access_mode: string
+          calendar_list_sync_token: string | null
+          connected_at: string
+          consecutive_failures: number
+          granted_scopes: string[]
+          id: string
+          label: string
+          last_attempt_at: string | null
+          last_calendar_list_at: string | null
+          last_success_at: string | null
+          lease_expires_at: string | null
+          member_id: string
+          next_attempt_at: string
+          paused_at: string | null
+          provider: string
+          provider_account_id: string
+          settings: Json
+          status: string
+          status_detail: string | null
+          worker_id: string | null
+          workspace_id: string
+        }
+        Insert: {
+          access_mode: string
+          calendar_list_sync_token?: string | null
+          connected_at?: string
+          consecutive_failures?: number
+          granted_scopes: string[]
+          id?: string
+          label: string
+          last_attempt_at?: string | null
+          last_calendar_list_at?: string | null
+          last_success_at?: string | null
+          lease_expires_at?: string | null
+          member_id: string
+          next_attempt_at?: string
+          paused_at?: string | null
+          provider?: string
+          provider_account_id: string
+          settings?: Json
+          status?: string
+          status_detail?: string | null
+          worker_id?: string | null
+          workspace_id: string
+        }
+        Update: {
+          access_mode?: string
+          calendar_list_sync_token?: string | null
+          connected_at?: string
+          consecutive_failures?: number
+          granted_scopes?: string[]
+          id?: string
+          label?: string
+          last_attempt_at?: string | null
+          last_calendar_list_at?: string | null
+          last_success_at?: string | null
+          lease_expires_at?: string | null
+          member_id?: string
+          next_attempt_at?: string
+          paused_at?: string | null
+          provider?: string
+          provider_account_id?: string
+          settings?: Json
+          status?: string
+          status_detail?: string | null
+          worker_id?: string | null
+          workspace_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "time_calendar_accounts_workspace_id_member_id_fkey"
+            columns: ["workspace_id", "member_id"]
+            isOneToOne: false
+            referencedRelation: "time_members"
+            referencedColumns: ["workspace_id", "id"]
+          },
+        ]
+      }
+      time_calendar_calendars: {
+        Row: {
+          access_role: string
+          account_id: string
+          color_index: number
+          full_sync_time_min: string | null
+          id: string
+          is_destination: boolean
+          is_primary: boolean
+          is_reference: boolean
+          last_full_sync_at: string | null
+          last_incremental_at: string | null
+          member_id: string
+          page_token: string | null
+          provider_calendar_id: string
+          read_enabled: boolean
+          remind_for_imported: boolean
+          share_mode: string
+          state: string
+          summary: string
+          sync_token: string | null
+          team_id: string
+          time_zone: string | null
+          visible_in_view: boolean
+          window_from: string | null
+          window_to: string | null
+          workspace_id: string
+        }
+        Insert: {
+          access_role: string
+          account_id: string
+          color_index?: number
+          full_sync_time_min?: string | null
+          id?: string
+          is_destination?: boolean
+          is_primary?: boolean
+          is_reference?: boolean
+          last_full_sync_at?: string | null
+          last_incremental_at?: string | null
+          member_id: string
+          page_token?: string | null
+          provider_calendar_id: string
+          read_enabled?: boolean
+          remind_for_imported?: boolean
+          share_mode?: string
+          state?: string
+          summary: string
+          sync_token?: string | null
+          team_id: string
+          time_zone?: string | null
+          visible_in_view?: boolean
+          window_from?: string | null
+          window_to?: string | null
+          workspace_id: string
+        }
+        Update: {
+          access_role?: string
+          account_id?: string
+          color_index?: number
+          full_sync_time_min?: string | null
+          id?: string
+          is_destination?: boolean
+          is_primary?: boolean
+          is_reference?: boolean
+          last_full_sync_at?: string | null
+          last_incremental_at?: string | null
+          member_id?: string
+          page_token?: string | null
+          provider_calendar_id?: string
+          read_enabled?: boolean
+          remind_for_imported?: boolean
+          share_mode?: string
+          state?: string
+          summary?: string
+          sync_token?: string | null
+          team_id?: string
+          time_zone?: string | null
+          visible_in_view?: boolean
+          window_from?: string | null
+          window_to?: string | null
+          workspace_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "time_calendar_calendars_workspace_id_member_id_account_id_fkey"
+            columns: ["workspace_id", "member_id", "account_id"]
+            isOneToOne: false
+            referencedRelation: "time_calendar_accounts"
+            referencedColumns: ["workspace_id", "member_id", "id"]
+          },
+          {
+            foreignKeyName: "time_calendar_calendars_workspace_id_team_id_fkey"
+            columns: ["workspace_id", "team_id"]
+            isOneToOne: false
+            referencedRelation: "time_teams"
+            referencedColumns: ["workspace_id", "id"]
+          },
+        ]
+      }
+      time_calendar_channels: {
+        Row: {
+          account_id: string
+          calendar_id: string | null
+          channel_id: string
+          expires_at: string
+          last_message_number: number
+          last_notification_at: string | null
+          registered_at: string
+          resource_id: string
+          retired_at: string | null
+        }
+        Insert: {
+          account_id: string
+          calendar_id?: string | null
+          channel_id: string
+          expires_at: string
+          last_message_number?: number
+          last_notification_at?: string | null
+          registered_at: string
+          resource_id: string
+          retired_at?: string | null
+        }
+        Update: {
+          account_id?: string
+          calendar_id?: string | null
+          channel_id?: string
+          expires_at?: string
+          last_message_number?: number
+          last_notification_at?: string | null
+          registered_at?: string
+          resource_id?: string
+          retired_at?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "time_calendar_channels_account_id_calendar_id_fkey"
+            columns: ["account_id", "calendar_id"]
+            isOneToOne: false
+            referencedRelation: "time_calendar_calendars"
+            referencedColumns: ["account_id", "id"]
+          },
+          {
+            foreignKeyName: "time_calendar_channels_account_id_fkey"
+            columns: ["account_id"]
+            isOneToOne: false
+            referencedRelation: "time_calendar_accounts"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      time_calendar_credentials: {
+        Row: {
+          account_id: string
+          enc_nonce: string
+          issued_at: string
+          key_version: number
+          refresh_token_enc: string
+        }
+        Insert: {
+          account_id: string
+          enc_nonce: string
+          issued_at?: string
+          key_version: number
+          refresh_token_enc: string
+        }
+        Update: {
+          account_id?: string
+          enc_nonce?: string
+          issued_at?: string
+          key_version?: number
+          refresh_token_enc?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "time_calendar_credentials_account_id_fkey"
+            columns: ["account_id"]
+            isOneToOne: true
+            referencedRelation: "time_calendar_accounts"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      time_calendar_events: {
+        Row: {
+          calendar_id: string
+          can_write: boolean
+          etag: string | null
+          ical_uid: string | null
+          id: string
+          kind: string
+          original_start: string | null
+          payload: Json
+          provider_event_id: string
+          recurring_event_id: string | null
+          remote_updated_at: string | null
+          snapshot: Json
+          status: string
+        }
+        Insert: {
+          calendar_id: string
+          can_write?: boolean
+          etag?: string | null
+          ical_uid?: string | null
+          id?: string
+          kind: string
+          original_start?: string | null
+          payload?: Json
+          provider_event_id: string
+          recurring_event_id?: string | null
+          remote_updated_at?: string | null
+          snapshot?: Json
+          status: string
+        }
+        Update: {
+          calendar_id?: string
+          can_write?: boolean
+          etag?: string | null
+          ical_uid?: string | null
+          id?: string
+          kind?: string
+          original_start?: string | null
+          payload?: Json
+          provider_event_id?: string
+          recurring_event_id?: string | null
+          remote_updated_at?: string | null
+          snapshot?: Json
+          status?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "time_calendar_events_calendar_id_fkey"
+            columns: ["calendar_id"]
+            isOneToOne: false
+            referencedRelation: "time_calendar_calendars"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      time_calendar_ignored: {
+        Row: {
+          calendar_id: string
+          created_at: string
+          provider_event_id: string
+          scope: string
+        }
+        Insert: {
+          calendar_id: string
+          created_at?: string
+          provider_event_id: string
+          scope: string
+        }
+        Update: {
+          calendar_id?: string
+          created_at?: string
+          provider_event_id?: string
+          scope?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "time_calendar_ignored_calendar_id_fkey"
+            columns: ["calendar_id"]
+            isOneToOne: false
+            referencedRelation: "time_calendar_calendars"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      time_calendar_links: {
+        Row: {
+          baseline: Json
+          calendar_id: string
+          can_write: boolean
+          conflict: Json | null
+          detached_at: string | null
+          detached_reason: string | null
+          error_code: string | null
+          id: string
+          last_pulled_at: string | null
+          last_pushed_at: string | null
+          local_revision: number | null
+          member_id: string
+          origin: string
+          original_start: string | null
+          plan_id: string | null
+          provider_event_id: string
+          recurring_event_id: string | null
+          remote_etag: string | null
+          state: string
+          workspace_id: string
+        }
+        Insert: {
+          baseline?: Json
+          calendar_id: string
+          can_write: boolean
+          conflict?: Json | null
+          detached_at?: string | null
+          detached_reason?: string | null
+          error_code?: string | null
+          id?: string
+          last_pulled_at?: string | null
+          last_pushed_at?: string | null
+          local_revision?: number | null
+          member_id: string
+          origin: string
+          original_start?: string | null
+          plan_id?: string | null
+          provider_event_id: string
+          recurring_event_id?: string | null
+          remote_etag?: string | null
+          state: string
+          workspace_id: string
+        }
+        Update: {
+          baseline?: Json
+          calendar_id?: string
+          can_write?: boolean
+          conflict?: Json | null
+          detached_at?: string | null
+          detached_reason?: string | null
+          error_code?: string | null
+          id?: string
+          last_pulled_at?: string | null
+          last_pushed_at?: string | null
+          local_revision?: number | null
+          member_id?: string
+          origin?: string
+          original_start?: string | null
+          plan_id?: string | null
+          provider_event_id?: string
+          recurring_event_id?: string | null
+          remote_etag?: string | null
+          state?: string
+          workspace_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "time_calendar_links_plan_id_fkey"
+            columns: ["plan_id"]
+            isOneToOne: true
+            referencedRelation: "time_plans"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "time_calendar_links_workspace_id_member_id_calendar_id_fkey"
+            columns: ["workspace_id", "member_id", "calendar_id"]
+            isOneToOne: false
+            referencedRelation: "time_calendar_calendars"
+            referencedColumns: ["workspace_id", "member_id", "id"]
+          },
+        ]
+      }
+      time_calendar_oauth_states: {
+        Row: {
+          access_mode: string
+          account_id: string | null
+          auth_user_id: string
+          consumed_at: string | null
+          expires_at: string
+          id: string
+          member_id: string
+          pkce_verifier: string | null
+          session_id: string
+          state_hash: string
+          workspace_id: string
+        }
+        Insert: {
+          access_mode: string
+          account_id?: string | null
+          auth_user_id: string
+          consumed_at?: string | null
+          expires_at?: string
+          id?: string
+          member_id: string
+          pkce_verifier?: string | null
+          session_id: string
+          state_hash: string
+          workspace_id: string
+        }
+        Update: {
+          access_mode?: string
+          account_id?: string | null
+          auth_user_id?: string
+          consumed_at?: string | null
+          expires_at?: string
+          id?: string
+          member_id?: string
+          pkce_verifier?: string | null
+          session_id?: string
+          state_hash?: string
+          workspace_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "time_calendar_oauth_states_workspace_id_member_id_account__fkey"
+            columns: ["workspace_id", "member_id", "account_id"]
+            isOneToOne: false
+            referencedRelation: "time_calendar_accounts"
+            referencedColumns: ["workspace_id", "member_id", "id"]
+          },
+          {
+            foreignKeyName: "time_calendar_oauth_states_workspace_id_member_id_fkey"
+            columns: ["workspace_id", "member_id"]
+            isOneToOne: false
+            referencedRelation: "time_members"
+            referencedColumns: ["workspace_id", "id"]
+          },
+        ]
+      }
+      time_calendar_outbox: {
+        Row: {
+          account_id: string
+          attempts: number
+          created_at: string
+          delete_etag: string | null
+          done_at: string | null
+          id: string
+          last_error_code: string | null
+          link_id: string
+          local_revision: number | null
+          next_attempt_at: string
+          op: string
+          payload: Json
+          send_updates: string
+          status: string
+          worker_id: string | null
+        }
+        Insert: {
+          account_id: string
+          attempts?: number
+          created_at?: string
+          delete_etag?: string | null
+          done_at?: string | null
+          id?: string
+          last_error_code?: string | null
+          link_id: string
+          local_revision?: number | null
+          next_attempt_at?: string
+          op: string
+          payload?: Json
+          send_updates?: string
+          status?: string
+          worker_id?: string | null
+        }
+        Update: {
+          account_id?: string
+          attempts?: number
+          created_at?: string
+          delete_etag?: string | null
+          done_at?: string | null
+          id?: string
+          last_error_code?: string | null
+          link_id?: string
+          local_revision?: number | null
+          next_attempt_at?: string
+          op?: string
+          payload?: Json
+          send_updates?: string
+          status?: string
+          worker_id?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "time_calendar_outbox_account_id_fkey"
+            columns: ["account_id"]
+            isOneToOne: false
+            referencedRelation: "time_calendar_accounts"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "time_calendar_outbox_link_id_fkey"
+            columns: ["link_id"]
+            isOneToOne: false
+            referencedRelation: "time_calendar_links"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      time_calendar_pending_deletions: {
+        Row: {
+          calendar_id: string
+          event: Json
+          held: boolean
+          provider_event_id: string
+        }
+        Insert: {
+          calendar_id: string
+          event: Json
+          held?: boolean
+          provider_event_id: string
+        }
+        Update: {
+          calendar_id?: string
+          event?: Json
+          held?: boolean
+          provider_event_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "time_calendar_pending_deletions_calendar_id_fkey"
+            columns: ["calendar_id"]
+            isOneToOne: false
+            referencedRelation: "time_calendar_calendars"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      time_calendar_range_requests: {
+        Row: {
+          calendar_id: string
+          completed_at: string | null
+          days: unknown
+          id: string
+          member_time_zone: string
+          page_token: string | null
+          requested_at: string
+        }
+        Insert: {
+          calendar_id: string
+          completed_at?: string | null
+          days: unknown
+          id?: string
+          member_time_zone: string
+          page_token?: string | null
+          requested_at?: string
+        }
+        Update: {
+          calendar_id?: string
+          completed_at?: string | null
+          days?: unknown
+          id?: string
+          member_time_zone?: string
+          page_token?: string | null
+          requested_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "time_calendar_range_requests_calendar_id_fkey"
+            columns: ["calendar_id"]
+            isOneToOne: false
+            referencedRelation: "time_calendar_calendars"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      time_calendar_sync_log: {
+        Row: {
+          account_id: string
+          at: string
+          error_code: string | null
+          id: number
+          result: string
+        }
+        Insert: {
+          account_id: string
+          at?: string
+          error_code?: string | null
+          id?: never
+          result: string
+        }
+        Update: {
+          account_id?: string
+          at?: string
+          error_code?: string | null
+          id?: never
+          result?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "time_calendar_sync_log_account_id_fkey"
+            columns: ["account_id"]
+            isOneToOne: false
+            referencedRelation: "time_calendar_accounts"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      time_directions: {
+        Row: {
+          closed_at: string | null
+          color_index: number
+          created_at: string
+          created_by: string | null
+          deleted_at: string | null
+          id: string
+          name: string
+          parent_id: string | null
+          project_id: string
+          revision: number
+          sort_order: number
+          updated_at: string
+          updated_by: string | null
+          workspace_id: string
+        }
+        Insert: {
+          closed_at?: string | null
+          color_index?: number
+          created_at?: string
+          created_by?: string | null
+          deleted_at?: string | null
+          id?: string
+          name: string
+          parent_id?: string | null
+          project_id: string
+          revision?: number
+          sort_order?: number
+          updated_at?: string
+          updated_by?: string | null
+          workspace_id: string
+        }
+        Update: {
+          closed_at?: string | null
+          color_index?: number
+          created_at?: string
+          created_by?: string | null
+          deleted_at?: string | null
+          id?: string
+          name?: string
+          parent_id?: string | null
+          project_id?: string
+          revision?: number
+          sort_order?: number
+          updated_at?: string
+          updated_by?: string | null
+          workspace_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "time_catalog_directions_parent_fk"
+            columns: ["workspace_id", "project_id", "parent_id"]
+            isOneToOne: false
+            referencedRelation: "time_directions"
+            referencedColumns: ["workspace_id", "project_id", "id"]
+          },
+          {
+            foreignKeyName: "time_catalog_directions_project_fk"
+            columns: ["workspace_id", "project_id"]
+            isOneToOne: false
+            referencedRelation: "time_projects"
+            referencedColumns: ["workspace_id", "id"]
+          },
+          {
+            foreignKeyName: "time_directions_created_by_catalog"
+            columns: ["workspace_id", "created_by"]
+            isOneToOne: false
+            referencedRelation: "time_members"
+            referencedColumns: ["workspace_id", "id"]
+          },
+          {
+            foreignKeyName: "time_directions_updated_by_catalog"
+            columns: ["workspace_id", "updated_by"]
+            isOneToOne: false
+            referencedRelation: "time_members"
+            referencedColumns: ["workspace_id", "id"]
+          },
+        ]
+      }
+      time_draft_apply_contexts: {
+        Row: {
+          agent_member_id: string
+          confirmer_member_id: string
+          draft_id: string
+          group_id: string
+          transaction_id: unknown
+          workspace_id: string
+        }
+        Insert: {
+          agent_member_id: string
+          confirmer_member_id: string
+          draft_id: string
+          group_id: string
+          transaction_id: unknown
+          workspace_id: string
+        }
+        Update: {
+          agent_member_id?: string
+          confirmer_member_id?: string
+          draft_id?: string
+          group_id?: string
+          transaction_id?: unknown
+          workspace_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "time_draft_apply_contexts_workspace_id_agent_member_id_fkey"
+            columns: ["workspace_id", "agent_member_id"]
+            isOneToOne: false
+            referencedRelation: "time_members"
+            referencedColumns: ["workspace_id", "id"]
+          },
+          {
+            foreignKeyName: "time_draft_apply_contexts_workspace_id_confirmer_member_id_fkey"
+            columns: ["workspace_id", "confirmer_member_id"]
+            isOneToOne: false
+            referencedRelation: "time_members"
+            referencedColumns: ["workspace_id", "id"]
+          },
+          {
+            foreignKeyName: "time_draft_apply_contexts_workspace_id_draft_id_fkey"
+            columns: ["workspace_id", "draft_id"]
+            isOneToOne: false
+            referencedRelation: "time_drafts"
+            referencedColumns: ["workspace_id", "id"]
+          },
+        ]
+      }
+      time_draft_client_requests: {
+        Row: {
+          agent_member_id: string
+          client_token: string
+          consented_team_id: string | null
+          draft_id: string
+          workspace_id: string
+        }
+        Insert: {
+          agent_member_id: string
+          client_token: string
+          consented_team_id?: string | null
+          draft_id: string
+          workspace_id: string
+        }
+        Update: {
+          agent_member_id?: string
+          client_token?: string
+          consented_team_id?: string | null
+          draft_id?: string
+          workspace_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "time_draft_client_requests_workspace_id_agent_member_id_fkey"
+            columns: ["workspace_id", "agent_member_id"]
+            isOneToOne: false
+            referencedRelation: "time_members"
+            referencedColumns: ["workspace_id", "id"]
+          },
+          {
+            foreignKeyName: "time_draft_client_requests_workspace_id_consented_team_id_fkey"
+            columns: ["workspace_id", "consented_team_id"]
+            isOneToOne: false
+            referencedRelation: "time_teams"
+            referencedColumns: ["workspace_id", "id"]
+          },
+          {
+            foreignKeyName: "time_draft_client_requests_workspace_id_draft_id_fkey"
+            columns: ["workspace_id", "draft_id"]
+            isOneToOne: false
+            referencedRelation: "time_drafts"
+            referencedColumns: ["workspace_id", "id"]
+          },
+        ]
+      }
+      time_draft_op_types: {
+        Row: {
+          attention: string
+          domain: string
+          enabled: boolean
+          needs_expected_revision: boolean
+          op_type: string
+          personal: boolean
+        }
+        Insert: {
+          attention: string
+          domain: string
+          enabled?: boolean
+          needs_expected_revision: boolean
+          op_type: string
+          personal: boolean
+        }
+        Update: {
+          attention?: string
+          domain?: string
+          enabled?: boolean
+          needs_expected_revision?: boolean
+          op_type?: string
+          personal?: boolean
+        }
+        Relationships: []
+      }
+      time_draft_ops: {
+        Row: {
+          activity_id: string | null
+          applied_at: string | null
+          args: Json
+          base_snapshot: Json
+          depends_on: string[]
+          draft_id: string
+          error_code: string | null
+          expected_revision: number | null
+          id: string
+          op_key: string
+          op_type: string
+          result: Json | null
+          seq: number
+          status: string
+          target_id: string | null
+          target_ref: string | null
+          team_id: string | null
+          workspace_id: string
+        }
+        Insert: {
+          activity_id?: string | null
+          applied_at?: string | null
+          args: Json
+          base_snapshot: Json
+          depends_on?: string[]
+          draft_id: string
+          error_code?: string | null
+          expected_revision?: number | null
+          id?: string
+          op_key: string
+          op_type: string
+          result?: Json | null
+          seq: number
+          status?: string
+          target_id?: string | null
+          target_ref?: string | null
+          team_id?: string | null
+          workspace_id: string
+        }
+        Update: {
+          activity_id?: string | null
+          applied_at?: string | null
+          args?: Json
+          base_snapshot?: Json
+          depends_on?: string[]
+          draft_id?: string
+          error_code?: string | null
+          expected_revision?: number | null
+          id?: string
+          op_key?: string
+          op_type?: string
+          result?: Json | null
+          seq?: number
+          status?: string
+          target_id?: string | null
+          target_ref?: string | null
+          team_id?: string | null
+          workspace_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "time_draft_ops_op_type_fkey"
+            columns: ["op_type"]
+            isOneToOne: false
+            referencedRelation: "time_draft_op_types"
+            referencedColumns: ["op_type"]
+          },
+          {
+            foreignKeyName: "time_draft_ops_workspace_id_activity_id_fkey"
+            columns: ["workspace_id", "activity_id"]
+            isOneToOne: false
+            referencedRelation: "time_activity"
+            referencedColumns: ["workspace_id", "id"]
+          },
+          {
+            foreignKeyName: "time_draft_ops_workspace_id_draft_id_fkey"
+            columns: ["workspace_id", "draft_id"]
+            isOneToOne: false
+            referencedRelation: "time_drafts"
+            referencedColumns: ["workspace_id", "id"]
+          },
+          {
+            foreignKeyName: "time_draft_ops_workspace_id_team_id_fkey"
+            columns: ["workspace_id", "team_id"]
+            isOneToOne: false
+            referencedRelation: "time_teams"
+            referencedColumns: ["workspace_id", "id"]
+          },
+        ]
+      }
+      time_drafts: {
+        Row: {
+          agent_member_id: string
+          apply_group_id: string | null
+          attention: string
+          client_token: string | null
+          confirm_preview_hash: string | null
+          confirm_request_id: string | null
+          created_at: string
+          decided_at: string | null
+          decided_by_member_id: string | null
+          decision_note: string | null
+          expires_at: string
+          grant_id: string | null
+          id: string
+          ops_applied: number
+          ops_skipped: number
+          ops_total: number
+          payload_hash: string
+          rationale: string | null
+          revision: number
+          sponsor_member_id: string
+          status: string
+          status_reason: string | null
+          supersedes_draft_id: string | null
+          title: string
+          workspace_id: string
+        }
+        Insert: {
+          agent_member_id: string
+          apply_group_id?: string | null
+          attention?: string
+          client_token?: string | null
+          confirm_preview_hash?: string | null
+          confirm_request_id?: string | null
+          created_at?: string
+          decided_at?: string | null
+          decided_by_member_id?: string | null
+          decision_note?: string | null
+          expires_at?: string
+          grant_id?: string | null
+          id?: string
+          ops_applied?: number
+          ops_skipped?: number
+          ops_total: number
+          payload_hash: string
+          rationale?: string | null
+          revision?: number
+          sponsor_member_id: string
+          status?: string
+          status_reason?: string | null
+          supersedes_draft_id?: string | null
+          title: string
+          workspace_id: string
+        }
+        Update: {
+          agent_member_id?: string
+          apply_group_id?: string | null
+          attention?: string
+          client_token?: string | null
+          confirm_preview_hash?: string | null
+          confirm_request_id?: string | null
+          created_at?: string
+          decided_at?: string | null
+          decided_by_member_id?: string | null
+          decision_note?: string | null
+          expires_at?: string
+          grant_id?: string | null
+          id?: string
+          ops_applied?: number
+          ops_skipped?: number
+          ops_total?: number
+          payload_hash?: string
+          rationale?: string | null
+          revision?: number
+          sponsor_member_id?: string
+          status?: string
+          status_reason?: string | null
+          supersedes_draft_id?: string | null
+          title?: string
+          workspace_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "time_drafts_grant_id_fkey"
+            columns: ["grant_id"]
+            isOneToOne: false
+            referencedRelation: "time_agent_grants"
+            referencedColumns: ["grant_id"]
+          },
+          {
+            foreignKeyName: "time_drafts_workspace_id_agent_member_id_fkey"
+            columns: ["workspace_id", "agent_member_id"]
+            isOneToOne: false
+            referencedRelation: "time_members"
+            referencedColumns: ["workspace_id", "id"]
+          },
+          {
+            foreignKeyName: "time_drafts_workspace_id_decided_by_member_id_fkey"
+            columns: ["workspace_id", "decided_by_member_id"]
+            isOneToOne: false
+            referencedRelation: "time_members"
+            referencedColumns: ["workspace_id", "id"]
+          },
+          {
+            foreignKeyName: "time_drafts_workspace_id_sponsor_member_id_fkey"
+            columns: ["workspace_id", "sponsor_member_id"]
+            isOneToOne: false
+            referencedRelation: "time_members"
+            referencedColumns: ["workspace_id", "id"]
+          },
+          {
+            foreignKeyName: "time_drafts_workspace_id_supersedes_draft_id_fkey"
+            columns: ["workspace_id", "supersedes_draft_id"]
+            isOneToOne: false
+            referencedRelation: "time_drafts"
+            referencedColumns: ["workspace_id", "id"]
+          },
+        ]
+      }
       time_event_types: {
         Row: {
           aliases: string[]
@@ -3007,6 +4100,284 @@ export type Database = {
           visibility_class?: string
         }
         Relationships: []
+      }
+      time_focus_events: {
+        Row: {
+          at: string
+          device_id: string | null
+          id: string
+          kind: string
+          member_id: string
+          parallel_group_id: string
+          session_id: string | null
+          task_id: string | null
+          workspace_id: string
+        }
+        Insert: {
+          at: string
+          device_id?: string | null
+          id?: string
+          kind: string
+          member_id: string
+          parallel_group_id: string
+          session_id?: string | null
+          task_id?: string | null
+          workspace_id: string
+        }
+        Update: {
+          at?: string
+          device_id?: string | null
+          id?: string
+          kind?: string
+          member_id?: string
+          parallel_group_id?: string
+          session_id?: string | null
+          task_id?: string | null
+          workspace_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "time_focus_events_session_id_fkey"
+            columns: ["session_id"]
+            isOneToOne: false
+            referencedRelation: "time_work_sessions"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "time_focus_events_workspace_id_member_id_fkey"
+            columns: ["workspace_id", "member_id"]
+            isOneToOne: false
+            referencedRelation: "time_members"
+            referencedColumns: ["workspace_id", "id"]
+          },
+          {
+            foreignKeyName: "time_focus_events_workspace_id_task_id_fkey"
+            columns: ["workspace_id", "task_id"]
+            isOneToOne: false
+            referencedRelation: "time_tasks"
+            referencedColumns: ["workspace_id", "id"]
+          },
+        ]
+      }
+      time_goal_directions: {
+        Row: {
+          bound_at: string
+          direction_id: string
+          goal_id: string
+          mode: string
+        }
+        Insert: {
+          bound_at?: string
+          direction_id: string
+          goal_id: string
+          mode: string
+        }
+        Update: {
+          bound_at?: string
+          direction_id?: string
+          goal_id?: string
+          mode?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "time_goal_directions_direction_id_fkey"
+            columns: ["direction_id"]
+            isOneToOne: false
+            referencedRelation: "time_directions"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "time_goal_directions_goal_id_fkey"
+            columns: ["goal_id"]
+            isOneToOne: false
+            referencedRelation: "time_weekly_goals"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      time_goal_tasks: {
+        Row: {
+          bound_at: string
+          goal_id: string
+          mode: string
+          task_id: string
+        }
+        Insert: {
+          bound_at?: string
+          goal_id: string
+          mode: string
+          task_id: string
+        }
+        Update: {
+          bound_at?: string
+          goal_id?: string
+          mode?: string
+          task_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "time_goal_tasks_goal_id_fkey"
+            columns: ["goal_id"]
+            isOneToOne: false
+            referencedRelation: "time_weekly_goals"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "time_goal_tasks_task_id_fkey"
+            columns: ["task_id"]
+            isOneToOne: false
+            referencedRelation: "time_tasks"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      time_goal_work_snapshots: {
+        Row: {
+          goal_id: string
+          member_id: string
+          task_id: string
+          team_id: string | null
+          work: unknown
+        }
+        Insert: {
+          goal_id: string
+          member_id: string
+          task_id: string
+          team_id?: string | null
+          work: unknown
+        }
+        Update: {
+          goal_id?: string
+          member_id?: string
+          task_id?: string
+          team_id?: string | null
+          work?: unknown
+        }
+        Relationships: [
+          {
+            foreignKeyName: "time_goal_work_snapshots_goal_id_fkey"
+            columns: ["goal_id"]
+            isOneToOne: false
+            referencedRelation: "time_weekly_goals"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      time_labels: {
+        Row: {
+          archived_at: string | null
+          color: string
+          created_at: string
+          created_by: string | null
+          id: string
+          is_group: boolean
+          name: string
+          parent_label_id: string | null
+          revision: number
+          team_id: string | null
+          updated_at: string
+          updated_by: string | null
+          workspace_id: string
+        }
+        Insert: {
+          archived_at?: string | null
+          color: string
+          created_at?: string
+          created_by?: string | null
+          id?: string
+          is_group?: boolean
+          name: string
+          parent_label_id?: string | null
+          revision?: number
+          team_id?: string | null
+          updated_at?: string
+          updated_by?: string | null
+          workspace_id: string
+        }
+        Update: {
+          archived_at?: string | null
+          color?: string
+          created_at?: string
+          created_by?: string | null
+          id?: string
+          is_group?: boolean
+          name?: string
+          parent_label_id?: string | null
+          revision?: number
+          team_id?: string | null
+          updated_at?: string
+          updated_by?: string | null
+          workspace_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "time_labels_workspace_id_created_by_fkey"
+            columns: ["workspace_id", "created_by"]
+            isOneToOne: false
+            referencedRelation: "time_members"
+            referencedColumns: ["workspace_id", "id"]
+          },
+          {
+            foreignKeyName: "time_labels_workspace_id_fkey"
+            columns: ["workspace_id"]
+            isOneToOne: false
+            referencedRelation: "time_workspaces"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "time_labels_workspace_id_parent_label_id_fkey"
+            columns: ["workspace_id", "parent_label_id"]
+            isOneToOne: false
+            referencedRelation: "time_labels"
+            referencedColumns: ["workspace_id", "id"]
+          },
+          {
+            foreignKeyName: "time_labels_workspace_id_team_id_fkey"
+            columns: ["workspace_id", "team_id"]
+            isOneToOne: false
+            referencedRelation: "time_teams"
+            referencedColumns: ["workspace_id", "id"]
+          },
+          {
+            foreignKeyName: "time_labels_workspace_id_updated_by_fkey"
+            columns: ["workspace_id", "updated_by"]
+            isOneToOne: false
+            referencedRelation: "time_members"
+            referencedColumns: ["workspace_id", "id"]
+          },
+        ]
+      }
+      time_live_updates: {
+        Row: {
+          changed_at: string
+          feature: string
+          id: string
+          scope_id: string
+          workspace_id: string
+        }
+        Insert: {
+          changed_at: string
+          feature: string
+          id?: string
+          scope_id: string
+          workspace_id: string
+        }
+        Update: {
+          changed_at?: string
+          feature?: string
+          id?: string
+          scope_id?: string
+          workspace_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "time_live_updates_workspace_id_fkey"
+            columns: ["workspace_id"]
+            isOneToOne: false
+            referencedRelation: "time_workspaces"
+            referencedColumns: ["id"]
+          },
+        ]
       }
       time_member_settings: {
         Row: {
@@ -3196,6 +4567,1754 @@ export type Database = {
             columns: ["workspace_id", "updated_by"]
             isOneToOne: false
             referencedRelation: "time_members"
+            referencedColumns: ["workspace_id", "id"]
+          },
+        ]
+      }
+      time_notification_deliveries: {
+        Row: {
+          attempt_count: number
+          attempt_log: Json
+          digest_id: string | null
+          finished_at: string | null
+          id: string
+          lease_until: string | null
+          next_attempt_at: string
+          notification_id: string
+          scheduled_at: string
+          suppressed_reason: string | null
+        }
+        Insert: {
+          attempt_count?: number
+          attempt_log?: Json
+          digest_id?: string | null
+          finished_at?: string | null
+          id?: string
+          lease_until?: string | null
+          next_attempt_at: string
+          notification_id: string
+          scheduled_at: string
+          suppressed_reason?: string | null
+        }
+        Update: {
+          attempt_count?: number
+          attempt_log?: Json
+          digest_id?: string | null
+          finished_at?: string | null
+          id?: string
+          lease_until?: string | null
+          next_attempt_at?: string
+          notification_id?: string
+          scheduled_at?: string
+          suppressed_reason?: string | null
+        }
+        Relationships: [
+          {
+            foreignKeyName: "time_notification_deliveries_digest_id_fkey"
+            columns: ["digest_id"]
+            isOneToOne: true
+            referencedRelation: "notification_digests"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "time_notification_deliveries_notification_id_fkey"
+            columns: ["notification_id"]
+            isOneToOne: false
+            referencedRelation: "time_notifications"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      time_notification_prefs: {
+        Row: {
+          category: string
+          email: string
+          member_id: string
+          web_push: boolean
+          workspace_id: string
+        }
+        Insert: {
+          category: string
+          email?: string
+          member_id: string
+          web_push: boolean
+          workspace_id: string
+        }
+        Update: {
+          category?: string
+          email?: string
+          member_id?: string
+          web_push?: boolean
+          workspace_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "time_notification_prefs_workspace_id_member_id_fkey"
+            columns: ["workspace_id", "member_id"]
+            isOneToOne: false
+            referencedRelation: "time_members"
+            referencedColumns: ["workspace_id", "id"]
+          },
+        ]
+      }
+      time_notification_types: {
+        Row: {
+          category: string
+          class: string
+          entity_type: string
+          priority: string
+          type: string
+          web_push_default: boolean
+        }
+        Insert: {
+          category: string
+          class: string
+          entity_type: string
+          priority: string
+          type: string
+          web_push_default: boolean
+        }
+        Update: {
+          category?: string
+          class?: string
+          entity_type?: string
+          priority?: string
+          type?: string
+          web_push_default?: boolean
+        }
+        Relationships: []
+      }
+      time_notifications: {
+        Row: {
+          category: string
+          class: string
+          count: number
+          created_at: string
+          dedupe_key: string
+          deleted_at: string | null
+          entity_id: string
+          entity_type: string
+          expires_at: string | null
+          id: string
+          payload: Json
+          priority: string
+          read_at: string | null
+          recipient_member_id: string
+          resolved_at: string | null
+          snoozed_until: string | null
+          type: string
+          updated_at: string
+          workspace_id: string
+        }
+        Insert: {
+          category: string
+          class: string
+          count?: number
+          created_at?: string
+          dedupe_key: string
+          deleted_at?: string | null
+          entity_id: string
+          entity_type: string
+          expires_at?: string | null
+          id?: string
+          payload: Json
+          priority: string
+          read_at?: string | null
+          recipient_member_id: string
+          resolved_at?: string | null
+          snoozed_until?: string | null
+          type: string
+          updated_at?: string
+          workspace_id: string
+        }
+        Update: {
+          category?: string
+          class?: string
+          count?: number
+          created_at?: string
+          dedupe_key?: string
+          deleted_at?: string | null
+          entity_id?: string
+          entity_type?: string
+          expires_at?: string | null
+          id?: string
+          payload?: Json
+          priority?: string
+          read_at?: string | null
+          recipient_member_id?: string
+          resolved_at?: string | null
+          snoozed_until?: string | null
+          type?: string
+          updated_at?: string
+          workspace_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "time_notifications_type_category_entity_type_class_priorit_fkey"
+            columns: ["type", "category", "entity_type", "class", "priority"]
+            isOneToOne: false
+            referencedRelation: "time_notification_types"
+            referencedColumns: [
+              "type",
+              "category",
+              "entity_type",
+              "class",
+              "priority",
+            ]
+          },
+          {
+            foreignKeyName: "time_notifications_workspace_id_recipient_member_id_fkey"
+            columns: ["workspace_id", "recipient_member_id"]
+            isOneToOne: false
+            referencedRelation: "time_members"
+            referencedColumns: ["workspace_id", "id"]
+          },
+        ]
+      }
+      time_plan_create_requests: {
+        Row: {
+          actor_member_id: string
+          payload_digest: string
+          plan_id: string
+          request_id: string
+          workspace_id: string
+        }
+        Insert: {
+          actor_member_id: string
+          payload_digest: string
+          plan_id: string
+          request_id: string
+          workspace_id: string
+        }
+        Update: {
+          actor_member_id?: string
+          payload_digest?: string
+          plan_id?: string
+          request_id?: string
+          workspace_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "time_plan_create_requests_workspace_id_actor_member_id_fkey"
+            columns: ["workspace_id", "actor_member_id"]
+            isOneToOne: false
+            referencedRelation: "time_members"
+            referencedColumns: ["workspace_id", "id"]
+          },
+        ]
+      }
+      time_planner_preferences: {
+        Row: {
+          created_at: string
+          created_by: string
+          default_slot_minutes: number
+          goal_minutes: number
+          goals_grouping: string
+          member_id: string
+          morning_digest_enabled: boolean
+          morning_digest_time: string
+          planner_agenda: string
+          planner_sort: string
+          reminder_offsets_minutes: number[]
+          reminders_enabled: boolean
+          reminders_updated_at: string
+          revision: number
+          today_goals_collapsed: boolean
+          updated_at: string
+          updated_by: string
+          work_weekdays: number[]
+          workspace_id: string
+        }
+        Insert: {
+          created_at?: string
+          created_by: string
+          default_slot_minutes?: number
+          goal_minutes?: number
+          goals_grouping?: string
+          member_id: string
+          morning_digest_enabled?: boolean
+          morning_digest_time?: string
+          planner_agenda?: string
+          planner_sort?: string
+          reminder_offsets_minutes?: number[]
+          reminders_enabled?: boolean
+          reminders_updated_at?: string
+          revision?: number
+          today_goals_collapsed?: boolean
+          updated_at?: string
+          updated_by: string
+          work_weekdays?: number[]
+          workspace_id: string
+        }
+        Update: {
+          created_at?: string
+          created_by?: string
+          default_slot_minutes?: number
+          goal_minutes?: number
+          goals_grouping?: string
+          member_id?: string
+          morning_digest_enabled?: boolean
+          morning_digest_time?: string
+          planner_agenda?: string
+          planner_sort?: string
+          reminder_offsets_minutes?: number[]
+          reminders_enabled?: boolean
+          reminders_updated_at?: string
+          revision?: number
+          today_goals_collapsed?: boolean
+          updated_at?: string
+          updated_by?: string
+          work_weekdays?: number[]
+          workspace_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "time_planner_preferences_workspace_id_created_by_fkey"
+            columns: ["workspace_id", "created_by"]
+            isOneToOne: false
+            referencedRelation: "time_members"
+            referencedColumns: ["workspace_id", "id"]
+          },
+          {
+            foreignKeyName: "time_planner_preferences_workspace_id_member_id_fkey"
+            columns: ["workspace_id", "member_id"]
+            isOneToOne: false
+            referencedRelation: "time_members"
+            referencedColumns: ["workspace_id", "id"]
+          },
+          {
+            foreignKeyName: "time_planner_preferences_workspace_id_updated_by_fkey"
+            columns: ["workspace_id", "updated_by"]
+            isOneToOne: false
+            referencedRelation: "time_members"
+            referencedColumns: ["workspace_id", "id"]
+          },
+        ]
+      }
+      time_plans: {
+        Row: {
+          canceled_at: string | null
+          closed_by_event_id: string | null
+          completed_at: string | null
+          created_at: string
+          created_by: string | null
+          deleted_at: string | null
+          duration_minutes: number | null
+          estimate_minutes: number | null
+          hidden_by_series: boolean
+          id: string
+          is_exception: boolean
+          is_read_only: boolean
+          kind: string
+          location: string | null
+          member_id: string
+          notes: string | null
+          occurrence_date: string | null
+          plan_date: string
+          priority_override: number | null
+          reminder_schedule_changed_at: string
+          revision: number
+          series_id: string | null
+          sort_order: number
+          source: string
+          span_days: number
+          starts_at: string | null
+          task_id: string | null
+          team_id: string
+          time_mode: string
+          time_zone: string
+          title: string | null
+          updated_at: string
+          updated_by: string | null
+          visibility: string
+          workspace_id: string
+        }
+        Insert: {
+          canceled_at?: string | null
+          closed_by_event_id?: string | null
+          completed_at?: string | null
+          created_at?: string
+          created_by?: string | null
+          deleted_at?: string | null
+          duration_minutes?: number | null
+          estimate_minutes?: number | null
+          hidden_by_series?: boolean
+          id?: string
+          is_exception?: boolean
+          is_read_only?: boolean
+          kind: string
+          location?: string | null
+          member_id: string
+          notes?: string | null
+          occurrence_date?: string | null
+          plan_date: string
+          priority_override?: number | null
+          reminder_schedule_changed_at?: string
+          revision?: number
+          series_id?: string | null
+          sort_order: number
+          source?: string
+          span_days?: number
+          starts_at?: string | null
+          task_id?: string | null
+          team_id: string
+          time_mode: string
+          time_zone: string
+          title?: string | null
+          updated_at?: string
+          updated_by?: string | null
+          visibility?: string
+          workspace_id: string
+        }
+        Update: {
+          canceled_at?: string | null
+          closed_by_event_id?: string | null
+          completed_at?: string | null
+          created_at?: string
+          created_by?: string | null
+          deleted_at?: string | null
+          duration_minutes?: number | null
+          estimate_minutes?: number | null
+          hidden_by_series?: boolean
+          id?: string
+          is_exception?: boolean
+          is_read_only?: boolean
+          kind?: string
+          location?: string | null
+          member_id?: string
+          notes?: string | null
+          occurrence_date?: string | null
+          plan_date?: string
+          priority_override?: number | null
+          reminder_schedule_changed_at?: string
+          revision?: number
+          series_id?: string | null
+          sort_order?: number
+          source?: string
+          span_days?: number
+          starts_at?: string | null
+          task_id?: string | null
+          team_id?: string
+          time_mode?: string
+          time_zone?: string
+          title?: string | null
+          updated_at?: string
+          updated_by?: string | null
+          visibility?: string
+          workspace_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "time_plans_series_fk"
+            columns: ["workspace_id", "series_id"]
+            isOneToOne: false
+            referencedRelation: "time_recurrence_series"
+            referencedColumns: ["workspace_id", "id"]
+          },
+          {
+            foreignKeyName: "time_plans_workspace_id_closed_by_event_id_fkey"
+            columns: ["workspace_id", "closed_by_event_id"]
+            isOneToOne: false
+            referencedRelation: "time_activity"
+            referencedColumns: ["workspace_id", "id"]
+          },
+          {
+            foreignKeyName: "time_plans_workspace_id_created_by_fkey"
+            columns: ["workspace_id", "created_by"]
+            isOneToOne: false
+            referencedRelation: "time_members"
+            referencedColumns: ["workspace_id", "id"]
+          },
+          {
+            foreignKeyName: "time_plans_workspace_id_member_id_fkey"
+            columns: ["workspace_id", "member_id"]
+            isOneToOne: false
+            referencedRelation: "time_members"
+            referencedColumns: ["workspace_id", "id"]
+          },
+          {
+            foreignKeyName: "time_plans_workspace_id_task_id_fkey"
+            columns: ["workspace_id", "task_id"]
+            isOneToOne: false
+            referencedRelation: "time_tasks"
+            referencedColumns: ["workspace_id", "id"]
+          },
+          {
+            foreignKeyName: "time_plans_workspace_id_team_id_fkey"
+            columns: ["workspace_id", "team_id"]
+            isOneToOne: false
+            referencedRelation: "time_teams"
+            referencedColumns: ["workspace_id", "id"]
+          },
+          {
+            foreignKeyName: "time_plans_workspace_id_updated_by_fkey"
+            columns: ["workspace_id", "updated_by"]
+            isOneToOne: false
+            referencedRelation: "time_members"
+            referencedColumns: ["workspace_id", "id"]
+          },
+        ]
+      }
+      time_project_teams: {
+        Row: {
+          added_via: string
+          created_at: string
+          created_by: string | null
+          project_id: string
+          team_id: string
+          workspace_id: string
+        }
+        Insert: {
+          added_via?: string
+          created_at?: string
+          created_by?: string | null
+          project_id: string
+          team_id: string
+          workspace_id: string
+        }
+        Update: {
+          added_via?: string
+          created_at?: string
+          created_by?: string | null
+          project_id?: string
+          team_id?: string
+          workspace_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "time_project_teams_workspace_id_created_by_fkey"
+            columns: ["workspace_id", "created_by"]
+            isOneToOne: false
+            referencedRelation: "time_members"
+            referencedColumns: ["workspace_id", "id"]
+          },
+          {
+            foreignKeyName: "time_project_teams_workspace_id_project_id_fkey"
+            columns: ["workspace_id", "project_id"]
+            isOneToOne: false
+            referencedRelation: "time_projects"
+            referencedColumns: ["workspace_id", "id"]
+          },
+          {
+            foreignKeyName: "time_project_teams_workspace_id_team_id_fkey"
+            columns: ["workspace_id", "team_id"]
+            isOneToOne: false
+            referencedRelation: "time_teams"
+            referencedColumns: ["workspace_id", "id"]
+          },
+        ]
+      }
+      time_projects: {
+        Row: {
+          canceled_at: string | null
+          closed_at: string | null
+          color_index: number
+          completed_at: string | null
+          created_at: string
+          created_by: string | null
+          deleted_at: string | null
+          description: string | null
+          icon: string | null
+          id: string
+          kind: string
+          lead_member_id: string | null
+          lead_team_id: string
+          name: string
+          number: number
+          priority: number
+          progress_basis: string
+          revision: number
+          sort_order: number
+          start_date: string | null
+          start_precision: string | null
+          started_at: string | null
+          status: string
+          summary: string | null
+          target_date: string | null
+          target_precision: string | null
+          update_schedule: string
+          update_schedule_rule: Json | null
+          updated_at: string
+          updated_by: string | null
+          workspace_id: string
+        }
+        Insert: {
+          canceled_at?: string | null
+          closed_at?: string | null
+          color_index?: number
+          completed_at?: string | null
+          created_at?: string
+          created_by?: string | null
+          deleted_at?: string | null
+          description?: string | null
+          icon?: string | null
+          id?: string
+          kind?: string
+          lead_member_id?: string | null
+          lead_team_id: string
+          name: string
+          number: number
+          priority?: number
+          progress_basis: string
+          revision?: number
+          sort_order?: number
+          start_date?: string | null
+          start_precision?: string | null
+          started_at?: string | null
+          status?: string
+          summary?: string | null
+          target_date?: string | null
+          target_precision?: string | null
+          update_schedule?: string
+          update_schedule_rule?: Json | null
+          updated_at?: string
+          updated_by?: string | null
+          workspace_id: string
+        }
+        Update: {
+          canceled_at?: string | null
+          closed_at?: string | null
+          color_index?: number
+          completed_at?: string | null
+          created_at?: string
+          created_by?: string | null
+          deleted_at?: string | null
+          description?: string | null
+          icon?: string | null
+          id?: string
+          kind?: string
+          lead_member_id?: string | null
+          lead_team_id?: string
+          name?: string
+          number?: number
+          priority?: number
+          progress_basis?: string
+          revision?: number
+          sort_order?: number
+          start_date?: string | null
+          start_precision?: string | null
+          started_at?: string | null
+          status?: string
+          summary?: string | null
+          target_date?: string | null
+          target_precision?: string | null
+          update_schedule?: string
+          update_schedule_rule?: Json | null
+          updated_at?: string
+          updated_by?: string | null
+          workspace_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "time_catalog_projects_lead_team_fk"
+            columns: ["workspace_id", "lead_team_id"]
+            isOneToOne: false
+            referencedRelation: "time_teams"
+            referencedColumns: ["workspace_id", "id"]
+          },
+          {
+            foreignKeyName: "time_catalog_projects_workspace_fk"
+            columns: ["workspace_id"]
+            isOneToOne: false
+            referencedRelation: "time_workspaces"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "time_project_lead_member"
+            columns: ["workspace_id", "lead_member_id"]
+            isOneToOne: false
+            referencedRelation: "time_members"
+            referencedColumns: ["workspace_id", "id"]
+          },
+          {
+            foreignKeyName: "time_project_leading_link"
+            columns: ["workspace_id", "id", "lead_team_id"]
+            isOneToOne: false
+            referencedRelation: "time_project_teams"
+            referencedColumns: ["workspace_id", "project_id", "team_id"]
+          },
+          {
+            foreignKeyName: "time_projects_created_by_catalog"
+            columns: ["workspace_id", "created_by"]
+            isOneToOne: false
+            referencedRelation: "time_members"
+            referencedColumns: ["workspace_id", "id"]
+          },
+          {
+            foreignKeyName: "time_projects_updated_by_catalog"
+            columns: ["workspace_id", "updated_by"]
+            isOneToOne: false
+            referencedRelation: "time_members"
+            referencedColumns: ["workspace_id", "id"]
+          },
+        ]
+      }
+      time_recurrence_exceptions: {
+        Row: {
+          kind: string
+          occurrence_date: string
+          permanent: boolean
+          replacement: Json | null
+          series_id: string
+          updated_at: string
+          workspace_id: string
+        }
+        Insert: {
+          kind: string
+          occurrence_date: string
+          permanent?: boolean
+          replacement?: Json | null
+          series_id: string
+          updated_at?: string
+          workspace_id: string
+        }
+        Update: {
+          kind?: string
+          occurrence_date?: string
+          permanent?: boolean
+          replacement?: Json | null
+          series_id?: string
+          updated_at?: string
+          workspace_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "time_recurrence_exceptions_workspace_id_series_id_fkey"
+            columns: ["workspace_id", "series_id"]
+            isOneToOne: false
+            referencedRelation: "time_recurrence_series"
+            referencedColumns: ["workspace_id", "id"]
+          },
+        ]
+      }
+      time_recurrence_requests: {
+        Row: {
+          member_id: string
+          payload_digest: string
+          request_id: string
+          series_id: string
+          workspace_id: string
+        }
+        Insert: {
+          member_id: string
+          payload_digest: string
+          request_id: string
+          series_id: string
+          workspace_id: string
+        }
+        Update: {
+          member_id?: string
+          payload_digest?: string
+          request_id?: string
+          series_id?: string
+          workspace_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "time_recurrence_requests_workspace_id_member_id_fkey"
+            columns: ["workspace_id", "member_id"]
+            isOneToOne: false
+            referencedRelation: "time_members"
+            referencedColumns: ["workspace_id", "id"]
+          },
+          {
+            foreignKeyName: "time_recurrence_requests_workspace_id_series_id_fkey"
+            columns: ["workspace_id", "series_id"]
+            isOneToOne: false
+            referencedRelation: "time_recurrence_series"
+            referencedColumns: ["workspace_id", "id"]
+          },
+        ]
+      }
+      time_recurrence_series: {
+        Row: {
+          anchor_date: string
+          created_at: string
+          created_by: string
+          deleted_at: string | null
+          direction_id: string | null
+          duration_minutes: number | null
+          enabled: boolean
+          end_count: number | null
+          end_date: string | null
+          end_kind: string
+          estimate_minutes: number | null
+          frequency: string
+          id: string
+          interval: number
+          kind: string
+          location: string | null
+          materialized_through: string | null
+          member_id: string
+          month_ordinal: number | null
+          monthly_pattern: string | null
+          notes: string | null
+          preset: string
+          priority_override: number | null
+          project_id: string | null
+          revision: number
+          split_from_series_id: string | null
+          start_time: string | null
+          task_defaults: Json
+          task_priority: number
+          team_id: string
+          time_mode: string
+          time_zone: string
+          title: string
+          updated_at: string
+          updated_by: string
+          weekdays: number[]
+          workspace_id: string
+        }
+        Insert: {
+          anchor_date: string
+          created_at?: string
+          created_by: string
+          deleted_at?: string | null
+          direction_id?: string | null
+          duration_minutes?: number | null
+          enabled?: boolean
+          end_count?: number | null
+          end_date?: string | null
+          end_kind: string
+          estimate_minutes?: number | null
+          frequency: string
+          id?: string
+          interval: number
+          kind: string
+          location?: string | null
+          materialized_through?: string | null
+          member_id: string
+          month_ordinal?: number | null
+          monthly_pattern?: string | null
+          notes?: string | null
+          preset: string
+          priority_override?: number | null
+          project_id?: string | null
+          revision?: number
+          split_from_series_id?: string | null
+          start_time?: string | null
+          task_defaults?: Json
+          task_priority?: number
+          team_id: string
+          time_mode: string
+          time_zone: string
+          title: string
+          updated_at?: string
+          updated_by: string
+          weekdays: number[]
+          workspace_id: string
+        }
+        Update: {
+          anchor_date?: string
+          created_at?: string
+          created_by?: string
+          deleted_at?: string | null
+          direction_id?: string | null
+          duration_minutes?: number | null
+          enabled?: boolean
+          end_count?: number | null
+          end_date?: string | null
+          end_kind?: string
+          estimate_minutes?: number | null
+          frequency?: string
+          id?: string
+          interval?: number
+          kind?: string
+          location?: string | null
+          materialized_through?: string | null
+          member_id?: string
+          month_ordinal?: number | null
+          monthly_pattern?: string | null
+          notes?: string | null
+          preset?: string
+          priority_override?: number | null
+          project_id?: string | null
+          revision?: number
+          split_from_series_id?: string | null
+          start_time?: string | null
+          task_defaults?: Json
+          task_priority?: number
+          team_id?: string
+          time_mode?: string
+          time_zone?: string
+          title?: string
+          updated_at?: string
+          updated_by?: string
+          weekdays?: number[]
+          workspace_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "time_recurrence_series_workspace_id_created_by_fkey"
+            columns: ["workspace_id", "created_by"]
+            isOneToOne: false
+            referencedRelation: "time_members"
+            referencedColumns: ["workspace_id", "id"]
+          },
+          {
+            foreignKeyName: "time_recurrence_series_workspace_id_member_id_fkey"
+            columns: ["workspace_id", "member_id"]
+            isOneToOne: false
+            referencedRelation: "time_members"
+            referencedColumns: ["workspace_id", "id"]
+          },
+          {
+            foreignKeyName: "time_recurrence_series_workspace_id_project_id_direction_i_fkey"
+            columns: ["workspace_id", "project_id", "direction_id"]
+            isOneToOne: false
+            referencedRelation: "time_directions"
+            referencedColumns: ["workspace_id", "project_id", "id"]
+          },
+          {
+            foreignKeyName: "time_recurrence_series_workspace_id_project_id_fkey"
+            columns: ["workspace_id", "project_id"]
+            isOneToOne: false
+            referencedRelation: "time_projects"
+            referencedColumns: ["workspace_id", "id"]
+          },
+          {
+            foreignKeyName: "time_recurrence_series_workspace_id_split_from_series_id_fkey"
+            columns: ["workspace_id", "split_from_series_id"]
+            isOneToOne: false
+            referencedRelation: "time_recurrence_series"
+            referencedColumns: ["workspace_id", "id"]
+          },
+          {
+            foreignKeyName: "time_recurrence_series_workspace_id_team_id_fkey"
+            columns: ["workspace_id", "team_id"]
+            isOneToOne: false
+            referencedRelation: "time_teams"
+            referencedColumns: ["workspace_id", "id"]
+          },
+          {
+            foreignKeyName: "time_recurrence_series_workspace_id_updated_by_fkey"
+            columns: ["workspace_id", "updated_by"]
+            isOneToOne: false
+            referencedRelation: "time_members"
+            referencedColumns: ["workspace_id", "id"]
+          },
+        ]
+      }
+      time_strategy_counters: {
+        Row: {
+          next_initiative_number: number
+          next_project_number: number
+          workspace_id: string
+        }
+        Insert: {
+          next_initiative_number?: number
+          next_project_number?: number
+          workspace_id: string
+        }
+        Update: {
+          next_initiative_number?: number
+          next_project_number?: number
+          workspace_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "time_strategy_counters_workspace_id_fkey"
+            columns: ["workspace_id"]
+            isOneToOne: true
+            referencedRelation: "time_workspaces"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      time_strategy_settings: {
+        Row: {
+          created_at: string
+          created_by: string | null
+          default_progress_basis: string
+          initiative_max_depth: number
+          initiative_reminders: Json
+          initiatives_enabled: boolean
+          project_reminders: Json
+          revision: number
+          updated_at: string
+          updated_by: string | null
+          workspace_id: string
+        }
+        Insert: {
+          created_at?: string
+          created_by?: string | null
+          default_progress_basis?: string
+          initiative_max_depth?: number
+          initiative_reminders?: Json
+          initiatives_enabled?: boolean
+          project_reminders?: Json
+          revision?: number
+          updated_at?: string
+          updated_by?: string | null
+          workspace_id: string
+        }
+        Update: {
+          created_at?: string
+          created_by?: string | null
+          default_progress_basis?: string
+          initiative_max_depth?: number
+          initiative_reminders?: Json
+          initiatives_enabled?: boolean
+          project_reminders?: Json
+          revision?: number
+          updated_at?: string
+          updated_by?: string | null
+          workspace_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "time_strategy_settings_workspace_id_created_by_fkey"
+            columns: ["workspace_id", "created_by"]
+            isOneToOne: false
+            referencedRelation: "time_members"
+            referencedColumns: ["workspace_id", "id"]
+          },
+          {
+            foreignKeyName: "time_strategy_settings_workspace_id_fkey"
+            columns: ["workspace_id"]
+            isOneToOne: true
+            referencedRelation: "time_workspaces"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "time_strategy_settings_workspace_id_updated_by_fkey"
+            columns: ["workspace_id", "updated_by"]
+            isOneToOne: false
+            referencedRelation: "time_members"
+            referencedColumns: ["workspace_id", "id"]
+          },
+        ]
+      }
+      time_task_activity_contexts: {
+        Row: {
+          group_id: string
+          group_kind: string
+          task_id: string
+          undo_of_id: string | null
+        }
+        Insert: {
+          group_id: string
+          group_kind: string
+          task_id: string
+          undo_of_id?: string | null
+        }
+        Update: {
+          group_id?: string
+          group_kind?: string
+          task_id?: string
+          undo_of_id?: string | null
+        }
+        Relationships: []
+      }
+      time_task_batch_entries: {
+        Row: {
+          batch_id: string
+          before_fields: Json
+          before_labels: string[]
+          before_revision: number
+          expected_revision: number | null
+          task_id: string
+        }
+        Insert: {
+          batch_id: string
+          before_fields: Json
+          before_labels: string[]
+          before_revision: number
+          expected_revision?: number | null
+          task_id: string
+        }
+        Update: {
+          batch_id?: string
+          before_fields?: Json
+          before_labels?: string[]
+          before_revision?: number
+          expected_revision?: number | null
+          task_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "time_task_batch_entries_batch_id_fkey"
+            columns: ["batch_id"]
+            isOneToOne: false
+            referencedRelation: "time_task_batches"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      time_task_batch_families: {
+        Row: {
+          batch_id: string
+          expected_members: string[] | null
+          root_task_id: string
+        }
+        Insert: {
+          batch_id: string
+          expected_members?: string[] | null
+          root_task_id: string
+        }
+        Update: {
+          batch_id?: string
+          expected_members?: string[] | null
+          root_task_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "time_task_batch_families_batch_id_fkey"
+            columns: ["batch_id"]
+            isOneToOne: false
+            referencedRelation: "time_task_batches"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      time_task_batch_labels: {
+        Row: {
+          batch_id: string
+          expected_revision: number
+          label_id: string
+        }
+        Insert: {
+          batch_id: string
+          expected_revision: number
+          label_id: string
+        }
+        Update: {
+          batch_id?: string
+          expected_revision?: number
+          label_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "time_task_batch_labels_batch_id_fkey"
+            columns: ["batch_id"]
+            isOneToOne: false
+            referencedRelation: "time_task_batches"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      time_task_batch_project_links: {
+        Row: {
+          batch_id: string
+          event_id: string
+          expected_revision: number | null
+          project_id: string
+          team_id: string
+        }
+        Insert: {
+          batch_id: string
+          event_id: string
+          expected_revision?: number | null
+          project_id: string
+          team_id: string
+        }
+        Update: {
+          batch_id?: string
+          event_id?: string
+          expected_revision?: number | null
+          project_id?: string
+          team_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "time_task_batch_project_links_batch_id_fkey"
+            columns: ["batch_id"]
+            isOneToOne: false
+            referencedRelation: "time_task_batches"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      time_task_batches: {
+        Row: {
+          actor_member_id: string
+          created_at: string
+          id: string
+          phase: string
+          reorder_scope: Json | null
+          sibling_ids: string[] | null
+          undo_group_id: string | null
+          workspace_id: string
+        }
+        Insert: {
+          actor_member_id: string
+          created_at?: string
+          id?: string
+          phase?: string
+          reorder_scope?: Json | null
+          sibling_ids?: string[] | null
+          undo_group_id?: string | null
+          workspace_id: string
+        }
+        Update: {
+          actor_member_id?: string
+          created_at?: string
+          id?: string
+          phase?: string
+          reorder_scope?: Json | null
+          sibling_ids?: string[] | null
+          undo_group_id?: string | null
+          workspace_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "time_task_batches_workspace_id_actor_member_id_fkey"
+            columns: ["workspace_id", "actor_member_id"]
+            isOneToOne: false
+            referencedRelation: "time_members"
+            referencedColumns: ["workspace_id", "id"]
+          },
+          {
+            foreignKeyName: "time_task_batches_workspace_id_fkey"
+            columns: ["workspace_id"]
+            isOneToOne: false
+            referencedRelation: "time_workspaces"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      time_task_completion_entries: {
+        Row: {
+          before_canceled_at: string | null
+          before_completed_at: string | null
+          before_started_at: string | null
+          before_state_id: string
+          completion_id: string
+          event_id: string | null
+          expected_revision: number
+          in_root_family: boolean
+          target_state_id: string | null
+          task_id: string
+        }
+        Insert: {
+          before_canceled_at?: string | null
+          before_completed_at?: string | null
+          before_started_at?: string | null
+          before_state_id: string
+          completion_id: string
+          event_id?: string | null
+          expected_revision: number
+          in_root_family?: boolean
+          target_state_id?: string | null
+          task_id: string
+        }
+        Update: {
+          before_canceled_at?: string | null
+          before_completed_at?: string | null
+          before_started_at?: string | null
+          before_state_id?: string
+          completion_id?: string
+          event_id?: string | null
+          expected_revision?: number
+          in_root_family?: boolean
+          target_state_id?: string | null
+          task_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "time_task_completion_entries_completion_id_fkey"
+            columns: ["completion_id"]
+            isOneToOne: false
+            referencedRelation: "time_task_completions"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      time_task_completions: {
+        Row: {
+          actor_member_id: string
+          created_at: string
+          id: string
+          mode: string
+          phase: string
+          root_task_id: string
+          team_id: string
+          undo_group_id: string | null
+          workspace_id: string
+        }
+        Insert: {
+          actor_member_id: string
+          created_at?: string
+          id?: string
+          mode: string
+          phase?: string
+          root_task_id: string
+          team_id: string
+          undo_group_id?: string | null
+          workspace_id: string
+        }
+        Update: {
+          actor_member_id?: string
+          created_at?: string
+          id?: string
+          mode?: string
+          phase?: string
+          root_task_id?: string
+          team_id?: string
+          undo_group_id?: string | null
+          workspace_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "time_task_completions_workspace_id_actor_member_id_fkey"
+            columns: ["workspace_id", "actor_member_id"]
+            isOneToOne: false
+            referencedRelation: "time_members"
+            referencedColumns: ["workspace_id", "id"]
+          },
+          {
+            foreignKeyName: "time_task_completions_workspace_id_fkey"
+            columns: ["workspace_id"]
+            isOneToOne: false
+            referencedRelation: "time_workspaces"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "time_task_completions_workspace_id_team_id_fkey"
+            columns: ["workspace_id", "team_id"]
+            isOneToOne: false
+            referencedRelation: "time_teams"
+            referencedColumns: ["workspace_id", "id"]
+          },
+        ]
+      }
+      time_task_create_requests: {
+        Row: {
+          creator_member_id: string
+          payload_digest: string
+          request_id: string
+          task_id: string
+          workspace_id: string
+        }
+        Insert: {
+          creator_member_id: string
+          payload_digest: string
+          request_id: string
+          task_id: string
+          workspace_id: string
+        }
+        Update: {
+          creator_member_id?: string
+          payload_digest?: string
+          request_id?: string
+          task_id?: string
+          workspace_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "time_task_create_requests_workspace_id_creator_member_id_fkey"
+            columns: ["workspace_id", "creator_member_id"]
+            isOneToOne: false
+            referencedRelation: "time_members"
+            referencedColumns: ["workspace_id", "id"]
+          },
+          {
+            foreignKeyName: "time_task_create_requests_workspace_id_fkey"
+            columns: ["workspace_id"]
+            isOneToOne: false
+            referencedRelation: "time_workspaces"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      time_task_duplicate_resets: {
+        Row: {
+          state_id: string
+          task_id: string
+          workspace_id: string
+        }
+        Insert: {
+          state_id: string
+          task_id: string
+          workspace_id: string
+        }
+        Update: {
+          state_id?: string
+          task_id?: string
+          workspace_id?: string
+        }
+        Relationships: []
+      }
+      time_task_identifiers: {
+        Row: {
+          created_at: string
+          identifier: string
+          is_current: boolean
+          number: number
+          task_id: string
+          team_id: string
+          workspace_id: string
+        }
+        Insert: {
+          created_at?: string
+          identifier: string
+          is_current?: boolean
+          number: number
+          task_id: string
+          team_id: string
+          workspace_id: string
+        }
+        Update: {
+          created_at?: string
+          identifier?: string
+          is_current?: boolean
+          number?: number
+          task_id?: string
+          team_id?: string
+          workspace_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "time_task_identifiers_workspace_id_task_id_fkey"
+            columns: ["workspace_id", "task_id"]
+            isOneToOne: false
+            referencedRelation: "time_tasks"
+            referencedColumns: ["workspace_id", "id"]
+          },
+          {
+            foreignKeyName: "time_task_identifiers_workspace_id_team_id_fkey"
+            columns: ["workspace_id", "team_id"]
+            isOneToOne: false
+            referencedRelation: "time_teams"
+            referencedColumns: ["workspace_id", "id"]
+          },
+        ]
+      }
+      time_task_label_detachments: {
+        Row: {
+          task_id: string
+          workspace_id: string
+        }
+        Insert: {
+          task_id: string
+          workspace_id: string
+        }
+        Update: {
+          task_id?: string
+          workspace_id?: string
+        }
+        Relationships: []
+      }
+      time_task_labels: {
+        Row: {
+          created_at: string
+          created_by: string | null
+          label_id: string
+          parent_label_id: string | null
+          task_id: string
+          workspace_id: string
+        }
+        Insert: {
+          created_at?: string
+          created_by?: string | null
+          label_id: string
+          parent_label_id?: string | null
+          task_id: string
+          workspace_id: string
+        }
+        Update: {
+          created_at?: string
+          created_by?: string | null
+          label_id?: string
+          parent_label_id?: string | null
+          task_id?: string
+          workspace_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "time_task_labels_workspace_id_created_by_fkey"
+            columns: ["workspace_id", "created_by"]
+            isOneToOne: false
+            referencedRelation: "time_members"
+            referencedColumns: ["workspace_id", "id"]
+          },
+          {
+            foreignKeyName: "time_task_labels_workspace_id_label_id_fkey"
+            columns: ["workspace_id", "label_id"]
+            isOneToOne: false
+            referencedRelation: "time_labels"
+            referencedColumns: ["workspace_id", "id"]
+          },
+          {
+            foreignKeyName: "time_task_labels_workspace_id_task_id_fkey"
+            columns: ["workspace_id", "task_id"]
+            isOneToOne: false
+            referencedRelation: "time_tasks"
+            referencedColumns: ["workspace_id", "id"]
+          },
+        ]
+      }
+      time_task_relation_locks: {
+        Row: {
+          workspace_id: string
+        }
+        Insert: {
+          workspace_id: string
+        }
+        Update: {
+          workspace_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "time_task_relation_locks_workspace_id_fkey"
+            columns: ["workspace_id"]
+            isOneToOne: true
+            referencedRelation: "time_workspaces"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      time_task_relations: {
+        Row: {
+          created_at: string
+          created_by: string | null
+          id: string
+          related_task_id: string
+          task_id: string
+          type: string
+          updated_at: string
+          updated_by: string | null
+          workspace_id: string
+        }
+        Insert: {
+          created_at?: string
+          created_by?: string | null
+          id?: string
+          related_task_id: string
+          task_id: string
+          type: string
+          updated_at?: string
+          updated_by?: string | null
+          workspace_id: string
+        }
+        Update: {
+          created_at?: string
+          created_by?: string | null
+          id?: string
+          related_task_id?: string
+          task_id?: string
+          type?: string
+          updated_at?: string
+          updated_by?: string | null
+          workspace_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "time_task_relations_workspace_id_created_by_fkey"
+            columns: ["workspace_id", "created_by"]
+            isOneToOne: false
+            referencedRelation: "time_members"
+            referencedColumns: ["workspace_id", "id"]
+          },
+          {
+            foreignKeyName: "time_task_relations_workspace_id_related_task_id_fkey"
+            columns: ["workspace_id", "related_task_id"]
+            isOneToOne: false
+            referencedRelation: "time_tasks"
+            referencedColumns: ["workspace_id", "id"]
+          },
+          {
+            foreignKeyName: "time_task_relations_workspace_id_task_id_fkey"
+            columns: ["workspace_id", "task_id"]
+            isOneToOne: false
+            referencedRelation: "time_tasks"
+            referencedColumns: ["workspace_id", "id"]
+          },
+          {
+            foreignKeyName: "time_task_relations_workspace_id_updated_by_fkey"
+            columns: ["workspace_id", "updated_by"]
+            isOneToOne: false
+            referencedRelation: "time_members"
+            referencedColumns: ["workspace_id", "id"]
+          },
+        ]
+      }
+      time_tasks: {
+        Row: {
+          archived_at: string | null
+          assignee_member_id: string | null
+          canceled_at: string | null
+          color_index: number | null
+          completed_at: string | null
+          created_at: string
+          created_by: string | null
+          creator_member_id: string | null
+          cycle_id: string | null
+          delegate_member_id: string | null
+          deleted_at: string | null
+          description: string | null
+          direction_id: string | null
+          due_date: string | null
+          estimate: number | null
+          id: string
+          is_unplanned: boolean
+          milestone_id: string | null
+          number: number
+          origin_draft_id: string | null
+          parent_task_id: string | null
+          priority: number
+          project_id: string | null
+          revision: number
+          sort_order: number
+          source_series_id: string | null
+          started_at: string | null
+          state_id: string
+          team_id: string
+          title: string
+          unplanned_on: string | null
+          updated_at: string
+          updated_by: string | null
+          workspace_id: string
+        }
+        Insert: {
+          archived_at?: string | null
+          assignee_member_id?: string | null
+          canceled_at?: string | null
+          color_index?: number | null
+          completed_at?: string | null
+          created_at?: string
+          created_by?: string | null
+          creator_member_id?: string | null
+          cycle_id?: string | null
+          delegate_member_id?: string | null
+          deleted_at?: string | null
+          description?: string | null
+          direction_id?: string | null
+          due_date?: string | null
+          estimate?: number | null
+          id?: string
+          is_unplanned?: boolean
+          milestone_id?: string | null
+          number: number
+          origin_draft_id?: string | null
+          parent_task_id?: string | null
+          priority?: number
+          project_id?: string | null
+          revision?: number
+          sort_order?: number
+          source_series_id?: string | null
+          started_at?: string | null
+          state_id: string
+          team_id: string
+          title: string
+          unplanned_on?: string | null
+          updated_at?: string
+          updated_by?: string | null
+          workspace_id: string
+        }
+        Update: {
+          archived_at?: string | null
+          assignee_member_id?: string | null
+          canceled_at?: string | null
+          color_index?: number | null
+          completed_at?: string | null
+          created_at?: string
+          created_by?: string | null
+          creator_member_id?: string | null
+          cycle_id?: string | null
+          delegate_member_id?: string | null
+          deleted_at?: string | null
+          description?: string | null
+          direction_id?: string | null
+          due_date?: string | null
+          estimate?: number | null
+          id?: string
+          is_unplanned?: boolean
+          milestone_id?: string | null
+          number?: number
+          origin_draft_id?: string | null
+          parent_task_id?: string | null
+          priority?: number
+          project_id?: string | null
+          revision?: number
+          sort_order?: number
+          source_series_id?: string | null
+          started_at?: string | null
+          state_id?: string
+          team_id?: string
+          title?: string
+          unplanned_on?: string | null
+          updated_at?: string
+          updated_by?: string | null
+          workspace_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "time_tasks_assignee_fk"
+            columns: ["workspace_id", "assignee_member_id"]
+            isOneToOne: false
+            referencedRelation: "time_members"
+            referencedColumns: ["workspace_id", "id"]
+          },
+          {
+            foreignKeyName: "time_tasks_author_fk"
+            columns: ["workspace_id", "created_by"]
+            isOneToOne: false
+            referencedRelation: "time_members"
+            referencedColumns: ["workspace_id", "id"]
+          },
+          {
+            foreignKeyName: "time_tasks_creator_fk"
+            columns: ["workspace_id", "creator_member_id"]
+            isOneToOne: false
+            referencedRelation: "time_members"
+            referencedColumns: ["workspace_id", "id"]
+          },
+          {
+            foreignKeyName: "time_tasks_delegate_fk"
+            columns: ["workspace_id", "delegate_member_id"]
+            isOneToOne: false
+            referencedRelation: "time_members"
+            referencedColumns: ["workspace_id", "id"]
+          },
+          {
+            foreignKeyName: "time_tasks_direction_fk"
+            columns: ["workspace_id", "project_id", "direction_id"]
+            isOneToOne: false
+            referencedRelation: "time_directions"
+            referencedColumns: ["workspace_id", "project_id", "id"]
+          },
+          {
+            foreignKeyName: "time_tasks_editor_fk"
+            columns: ["workspace_id", "updated_by"]
+            isOneToOne: false
+            referencedRelation: "time_members"
+            referencedColumns: ["workspace_id", "id"]
+          },
+          {
+            foreignKeyName: "time_tasks_parent_fk"
+            columns: ["workspace_id", "team_id", "parent_task_id"]
+            isOneToOne: false
+            referencedRelation: "time_tasks"
+            referencedColumns: ["workspace_id", "team_id", "id"]
+          },
+          {
+            foreignKeyName: "time_tasks_project_fk"
+            columns: ["workspace_id", "project_id"]
+            isOneToOne: false
+            referencedRelation: "time_projects"
+            referencedColumns: ["workspace_id", "id"]
+          },
+          {
+            foreignKeyName: "time_tasks_scope_fk"
+            columns: ["workspace_id", "team_id"]
+            isOneToOne: false
+            referencedRelation: "time_teams"
+            referencedColumns: ["workspace_id", "id"]
+          },
+          {
+            foreignKeyName: "time_tasks_state_fk"
+            columns: ["workspace_id", "team_id", "state_id"]
+            isOneToOne: false
+            referencedRelation: "time_workflow_states"
+            referencedColumns: ["workspace_id", "team_id", "id"]
+          },
+          {
+            foreignKeyName: "time_tasks_workspace_id_source_series_id_fkey"
+            columns: ["workspace_id", "source_series_id"]
+            isOneToOne: false
+            referencedRelation: "time_recurrence_series"
             referencedColumns: ["workspace_id", "id"]
           },
         ]
@@ -3406,6 +6525,407 @@ export type Database = {
           },
           {
             foreignKeyName: "time_teams_workspace_id_updated_by_fkey"
+            columns: ["workspace_id", "updated_by"]
+            isOneToOne: false
+            referencedRelation: "time_members"
+            referencedColumns: ["workspace_id", "id"]
+          },
+        ]
+      }
+      time_timer_state: {
+        Row: {
+          last_device_id: string | null
+          member_id: string
+          parallel_group_id: string
+          primary_session_id: string
+          revision: number
+          status: string
+          status_changed_at: string
+          updated_at: string
+          workspace_id: string
+        }
+        Insert: {
+          last_device_id?: string | null
+          member_id: string
+          parallel_group_id: string
+          primary_session_id: string
+          revision?: number
+          status: string
+          status_changed_at: string
+          updated_at?: string
+          workspace_id: string
+        }
+        Update: {
+          last_device_id?: string | null
+          member_id?: string
+          parallel_group_id?: string
+          primary_session_id?: string
+          revision?: number
+          status?: string
+          status_changed_at?: string
+          updated_at?: string
+          workspace_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "time_timer_state_workspace_id_member_id_fkey"
+            columns: ["workspace_id", "member_id"]
+            isOneToOne: false
+            referencedRelation: "time_members"
+            referencedColumns: ["workspace_id", "id"]
+          },
+          {
+            foreignKeyName: "time_timer_state_workspace_id_member_id_primary_session_id_fkey"
+            columns: ["workspace_id", "member_id", "primary_session_id"]
+            isOneToOne: false
+            referencedRelation: "time_work_sessions"
+            referencedColumns: ["workspace_id", "member_id", "id"]
+          },
+        ]
+      }
+      time_tracking_requests: {
+        Row: {
+          domain: string
+          entity_id: string | null
+          member_id: string
+          payload_digest: string
+          request_id: string
+          workspace_id: string
+        }
+        Insert: {
+          domain: string
+          entity_id?: string | null
+          member_id: string
+          payload_digest: string
+          request_id: string
+          workspace_id: string
+        }
+        Update: {
+          domain?: string
+          entity_id?: string | null
+          member_id?: string
+          payload_digest?: string
+          request_id?: string
+          workspace_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "time_tracking_requests_workspace_id_member_id_fkey"
+            columns: ["workspace_id", "member_id"]
+            isOneToOne: false
+            referencedRelation: "time_members"
+            referencedColumns: ["workspace_id", "id"]
+          },
+        ]
+      }
+      time_weekly_goals: {
+        Row: {
+          completed_at: string | null
+          continued_from_goal_id: string | null
+          created_at: string
+          created_by: string | null
+          deleted_at: string | null
+          id: string
+          outcome_note: string | null
+          period_closed_at: string | null
+          period_review: Json | null
+          project_id: string
+          revision: number
+          sort_order: number
+          success_criterion: string | null
+          title: string
+          updated_at: string
+          updated_by: string | null
+          week_start: string
+          workspace_id: string
+        }
+        Insert: {
+          completed_at?: string | null
+          continued_from_goal_id?: string | null
+          created_at?: string
+          created_by?: string | null
+          deleted_at?: string | null
+          id?: string
+          outcome_note?: string | null
+          period_closed_at?: string | null
+          period_review?: Json | null
+          project_id: string
+          revision?: number
+          sort_order?: number
+          success_criterion?: string | null
+          title: string
+          updated_at?: string
+          updated_by?: string | null
+          week_start: string
+          workspace_id: string
+        }
+        Update: {
+          completed_at?: string | null
+          continued_from_goal_id?: string | null
+          created_at?: string
+          created_by?: string | null
+          deleted_at?: string | null
+          id?: string
+          outcome_note?: string | null
+          period_closed_at?: string | null
+          period_review?: Json | null
+          project_id?: string
+          revision?: number
+          sort_order?: number
+          success_criterion?: string | null
+          title?: string
+          updated_at?: string
+          updated_by?: string | null
+          week_start?: string
+          workspace_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "time_catalog_weekly_goals_project_fk"
+            columns: ["workspace_id", "project_id"]
+            isOneToOne: false
+            referencedRelation: "time_projects"
+            referencedColumns: ["workspace_id", "id"]
+          },
+          {
+            foreignKeyName: "time_weekly_goals_continued_from_goal_id_fkey"
+            columns: ["continued_from_goal_id"]
+            isOneToOne: true
+            referencedRelation: "time_weekly_goals"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "time_weekly_goals_created_by_catalog"
+            columns: ["workspace_id", "created_by"]
+            isOneToOne: false
+            referencedRelation: "time_members"
+            referencedColumns: ["workspace_id", "id"]
+          },
+          {
+            foreignKeyName: "time_weekly_goals_updated_by_catalog"
+            columns: ["workspace_id", "updated_by"]
+            isOneToOne: false
+            referencedRelation: "time_members"
+            referencedColumns: ["workspace_id", "id"]
+          },
+        ]
+      }
+      time_work_intervals: {
+        Row: {
+          closed_reason: string | null
+          created_at: string
+          created_by: string | null
+          deleted_at: string | null
+          direction_id_snapshot: string | null
+          direction_name_snapshot: string | null
+          end_at: string | null
+          hidden_by_session: boolean
+          id: string
+          is_edited: boolean
+          is_time_approximate: boolean
+          member_id: string
+          needs_review: boolean
+          parallel_group_id: string | null
+          project_id_snapshot: string | null
+          project_name_snapshot: string | null
+          revision: number
+          session_id: string
+          source: string
+          start_at: string
+          task_id_snapshot: string | null
+          task_identifier_snapshot: string | null
+          task_title_snapshot: string | null
+          team_id_snapshot: string | null
+          team_name_snapshot: string | null
+          tz: string
+          updated_at: string
+          updated_by: string | null
+          workspace_id: string
+        }
+        Insert: {
+          closed_reason?: string | null
+          created_at?: string
+          created_by?: string | null
+          deleted_at?: string | null
+          direction_id_snapshot?: string | null
+          direction_name_snapshot?: string | null
+          end_at?: string | null
+          hidden_by_session?: boolean
+          id?: string
+          is_edited?: boolean
+          is_time_approximate?: boolean
+          member_id: string
+          needs_review?: boolean
+          parallel_group_id?: string | null
+          project_id_snapshot?: string | null
+          project_name_snapshot?: string | null
+          revision?: number
+          session_id: string
+          source: string
+          start_at: string
+          task_id_snapshot?: string | null
+          task_identifier_snapshot?: string | null
+          task_title_snapshot?: string | null
+          team_id_snapshot?: string | null
+          team_name_snapshot?: string | null
+          tz: string
+          updated_at?: string
+          updated_by?: string | null
+          workspace_id: string
+        }
+        Update: {
+          closed_reason?: string | null
+          created_at?: string
+          created_by?: string | null
+          deleted_at?: string | null
+          direction_id_snapshot?: string | null
+          direction_name_snapshot?: string | null
+          end_at?: string | null
+          hidden_by_session?: boolean
+          id?: string
+          is_edited?: boolean
+          is_time_approximate?: boolean
+          member_id?: string
+          needs_review?: boolean
+          parallel_group_id?: string | null
+          project_id_snapshot?: string | null
+          project_name_snapshot?: string | null
+          revision?: number
+          session_id?: string
+          source?: string
+          start_at?: string
+          task_id_snapshot?: string | null
+          task_identifier_snapshot?: string | null
+          task_title_snapshot?: string | null
+          team_id_snapshot?: string | null
+          team_name_snapshot?: string | null
+          tz?: string
+          updated_at?: string
+          updated_by?: string | null
+          workspace_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "time_work_intervals_workspace_id_created_by_fkey"
+            columns: ["workspace_id", "created_by"]
+            isOneToOne: false
+            referencedRelation: "time_members"
+            referencedColumns: ["workspace_id", "id"]
+          },
+          {
+            foreignKeyName: "time_work_intervals_workspace_id_member_id_session_id_fkey"
+            columns: ["workspace_id", "member_id", "session_id"]
+            isOneToOne: false
+            referencedRelation: "time_work_sessions"
+            referencedColumns: ["workspace_id", "member_id", "id"]
+          },
+          {
+            foreignKeyName: "time_work_intervals_workspace_id_updated_by_fkey"
+            columns: ["workspace_id", "updated_by"]
+            isOneToOne: false
+            referencedRelation: "time_members"
+            referencedColumns: ["workspace_id", "id"]
+          },
+        ]
+      }
+      time_work_sessions: {
+        Row: {
+          created_at: string
+          created_by: string | null
+          deleted_at: string | null
+          finished_at: string | null
+          id: string
+          is_unplanned: boolean
+          member_id: string
+          note: string | null
+          origin_draft_id: string | null
+          parallel_group_id: string | null
+          plan_id: string | null
+          plan_snapshot: Json | null
+          revision: number
+          source: string
+          started_at: string
+          task_id: string | null
+          title: string | null
+          updated_at: string
+          updated_by: string | null
+          workspace_id: string
+        }
+        Insert: {
+          created_at?: string
+          created_by?: string | null
+          deleted_at?: string | null
+          finished_at?: string | null
+          id?: string
+          is_unplanned: boolean
+          member_id: string
+          note?: string | null
+          origin_draft_id?: string | null
+          parallel_group_id?: string | null
+          plan_id?: string | null
+          plan_snapshot?: Json | null
+          revision?: number
+          source: string
+          started_at: string
+          task_id?: string | null
+          title?: string | null
+          updated_at?: string
+          updated_by?: string | null
+          workspace_id: string
+        }
+        Update: {
+          created_at?: string
+          created_by?: string | null
+          deleted_at?: string | null
+          finished_at?: string | null
+          id?: string
+          is_unplanned?: boolean
+          member_id?: string
+          note?: string | null
+          origin_draft_id?: string | null
+          parallel_group_id?: string | null
+          plan_id?: string | null
+          plan_snapshot?: Json | null
+          revision?: number
+          source?: string
+          started_at?: string
+          task_id?: string | null
+          title?: string | null
+          updated_at?: string
+          updated_by?: string | null
+          workspace_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "time_work_sessions_plan_id_fkey"
+            columns: ["plan_id"]
+            isOneToOne: false
+            referencedRelation: "time_plans"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "time_work_sessions_workspace_id_created_by_fkey"
+            columns: ["workspace_id", "created_by"]
+            isOneToOne: false
+            referencedRelation: "time_members"
+            referencedColumns: ["workspace_id", "id"]
+          },
+          {
+            foreignKeyName: "time_work_sessions_workspace_id_member_id_fkey"
+            columns: ["workspace_id", "member_id"]
+            isOneToOne: false
+            referencedRelation: "time_members"
+            referencedColumns: ["workspace_id", "id"]
+          },
+          {
+            foreignKeyName: "time_work_sessions_workspace_id_task_id_fkey"
+            columns: ["workspace_id", "task_id"]
+            isOneToOne: false
+            referencedRelation: "time_tasks"
+            referencedColumns: ["workspace_id", "id"]
+          },
+          {
+            foreignKeyName: "time_work_sessions_workspace_id_updated_by_fkey"
             columns: ["workspace_id", "updated_by"]
             isOneToOne: false
             referencedRelation: "time_members"
@@ -4176,6 +7696,7 @@ export type Database = {
       }
       run_money_fx_sync_http: { Args: never; Returns: undefined }
       run_notifications_cron_http: { Args: never; Returns: undefined }
+      run_time_calendar_sync_http: { Args: never; Returns: undefined }
       search_medical_records: {
         Args: {
           p_limit?: number
@@ -4238,6 +7759,108 @@ export type Database = {
         }
         Returns: string
       }
+      time_add_task_relation: {
+        Args: {
+          p_expected_revision: number
+          p_related_task_id: string
+          p_task_id: string
+          p_type: string
+          p_workspace_id: string
+        }
+        Returns: string
+      }
+      time_agent_consent_is_live: {
+        Args: {
+          p_agent_id: string
+          p_sponsor_id: string
+          p_team_id: string
+          p_workspace_id: string
+        }
+        Returns: boolean
+      }
+      time_agent_create_draft: {
+        Args: {
+          p_client_token?: string
+          p_ops: Json
+          p_rationale?: string
+          p_supersedes_draft_id?: string
+          p_title: string
+          p_workspace_id: string
+        }
+        Returns: {
+          agent_member_id: string
+          apply_group_id: string | null
+          attention: string
+          client_token: string | null
+          confirm_preview_hash: string | null
+          confirm_request_id: string | null
+          created_at: string
+          decided_at: string | null
+          decided_by_member_id: string | null
+          decision_note: string | null
+          expires_at: string
+          grant_id: string | null
+          id: string
+          ops_applied: number
+          ops_skipped: number
+          ops_total: number
+          payload_hash: string
+          rationale: string | null
+          revision: number
+          sponsor_member_id: string
+          status: string
+          status_reason: string | null
+          supersedes_draft_id: string | null
+          title: string
+          workspace_id: string
+        }
+        SetofOptions: {
+          from: "*"
+          to: "time_drafts"
+          isOneToOne: true
+          isSetofReturn: false
+        }
+      }
+      time_agent_withdraw_draft: {
+        Args: {
+          p_draft_id: string
+          p_expected_revision: number
+          p_workspace_id: string
+        }
+        Returns: {
+          agent_member_id: string
+          apply_group_id: string | null
+          attention: string
+          client_token: string | null
+          confirm_preview_hash: string | null
+          confirm_request_id: string | null
+          created_at: string
+          decided_at: string | null
+          decided_by_member_id: string | null
+          decision_note: string | null
+          expires_at: string
+          grant_id: string | null
+          id: string
+          ops_applied: number
+          ops_skipped: number
+          ops_total: number
+          payload_hash: string
+          rationale: string | null
+          revision: number
+          sponsor_member_id: string
+          status: string
+          status_reason: string | null
+          supersedes_draft_id: string | null
+          title: string
+          workspace_id: string
+        }
+        SetofOptions: {
+          from: "*"
+          to: "time_drafts"
+          isOneToOne: true
+          isSetofReturn: false
+        }
+      }
       time_append_activity: {
         Args: {
           p_changes?: Json
@@ -4253,12 +7876,1035 @@ export type Database = {
         }
         Returns: string
       }
+      time_apply_catalog_trash: {
+        Args: {
+          p_bundle: boolean
+          p_expected_revision: number
+          p_id: string
+          p_keep_tasks: boolean
+          p_kind: string
+          p_restore: boolean
+          p_workspace_id: string
+        }
+        Returns: undefined
+      }
+      time_apply_goal_action: {
+        Args: {
+          p_action: string
+          p_direction_ids?: string[]
+          p_expected_continuation_id?: string
+          p_expected_continuation_revision?: number
+          p_expected_revision: number
+          p_goal_id: string
+          p_note?: string
+          p_task_ids?: string[]
+          p_workspace_id: string
+        }
+        Returns: {
+          continuation_goal_id: string
+          revision: number
+        }[]
+      }
+      time_apply_notification_action: {
+        Args: {
+          p_action: string
+          p_notification_ids: string[]
+          p_snoozed_until?: string
+          p_workspace_id: string
+        }
+        Returns: undefined
+      }
+      time_apply_plan_action: {
+        Args: {
+          p_action: Json
+          p_expected_revision: number
+          p_plan_id: string
+          p_workspace_id: string
+        }
+        Returns: {
+          canceled_at: string | null
+          closed_by_event_id: string | null
+          completed_at: string | null
+          created_at: string
+          created_by: string | null
+          deleted_at: string | null
+          duration_minutes: number | null
+          estimate_minutes: number | null
+          hidden_by_series: boolean
+          id: string
+          is_exception: boolean
+          is_read_only: boolean
+          kind: string
+          location: string | null
+          member_id: string
+          notes: string | null
+          occurrence_date: string | null
+          plan_date: string
+          priority_override: number | null
+          reminder_schedule_changed_at: string
+          revision: number
+          series_id: string | null
+          sort_order: number
+          source: string
+          span_days: number
+          starts_at: string | null
+          task_id: string | null
+          team_id: string
+          time_mode: string
+          time_zone: string
+          title: string | null
+          updated_at: string
+          updated_by: string | null
+          visibility: string
+          workspace_id: string
+        }
+        SetofOptions: {
+          from: "*"
+          to: "time_plans"
+          isOneToOne: true
+          isSetofReturn: false
+        }
+      }
+      time_apply_series_action: {
+        Args: {
+          p_action: Json
+          p_expected_revision: number
+          p_series_id: string
+          p_workspace_id: string
+        }
+        Returns: {
+          anchor_date: string
+          created_at: string
+          created_by: string
+          deleted_at: string | null
+          direction_id: string | null
+          duration_minutes: number | null
+          enabled: boolean
+          end_count: number | null
+          end_date: string | null
+          end_kind: string
+          estimate_minutes: number | null
+          frequency: string
+          id: string
+          interval: number
+          kind: string
+          location: string | null
+          materialized_through: string | null
+          member_id: string
+          month_ordinal: number | null
+          monthly_pattern: string | null
+          notes: string | null
+          preset: string
+          priority_override: number | null
+          project_id: string | null
+          revision: number
+          split_from_series_id: string | null
+          start_time: string | null
+          task_defaults: Json
+          task_priority: number
+          team_id: string
+          time_mode: string
+          time_zone: string
+          title: string
+          updated_at: string
+          updated_by: string
+          weekdays: number[]
+          workspace_id: string
+        }
+        SetofOptions: {
+          from: "*"
+          to: "time_recurrence_series"
+          isOneToOne: true
+          isSetofReturn: false
+        }
+      }
+      time_apply_task_batch_item: {
+        Args: {
+          p_action: Json
+          p_actor: string
+          p_task: Database["public"]["Tables"]["time_tasks"]["Row"]
+          p_workspace_id: string
+        }
+        Returns: undefined
+      }
+      time_apply_timer_command: {
+        Args: {
+          p_action: Json
+          p_expected_revision: number
+          p_request_id: string
+          p_workspace_id: string
+        }
+        Returns: Json
+      }
+      time_apply_work_action: {
+        Args: {
+          p_action: Json
+          p_expected_revision: number
+          p_target_id: string
+          p_workspace_id: string
+        }
+        Returns: Json
+      }
+      time_apply_work_session_action: {
+        Args: {
+          p_action: Json
+          p_actor: string
+          p_expected_revision: number
+          p_target_id: string
+          p_workspace_id: string
+        }
+        Returns: Json
+      }
+      time_attach_task_project: {
+        Args: {
+          p_actor: string
+          p_direction_id: string
+          p_project_id: string
+          p_team_id: string
+          p_workspace_id: string
+        }
+        Returns: undefined
+      }
+      time_audit_report_export: {
+        Args: {
+          p_filter: Json
+          p_format: string
+          p_from: string
+          p_row_count: number
+          p_to: string
+          p_workspace_id: string
+        }
+        Returns: string
+      }
+      time_backfill_series: {
+        Args: { p_through: string; p_workspace_id: string }
+        Returns: number
+      }
+      time_batch_tasks: {
+        Args: { p_action: Json; p_items: Json; p_workspace_id: string }
+        Returns: Json
+      }
       time_bootstrap_family: {
         Args: { p_owner_email?: string }
         Returns: string
       }
+      time_build_draft_preview: {
+        Args: {
+          p_draft: Database["public"]["Tables"]["time_drafts"]["Row"]
+          p_op_keys: string[]
+        }
+        Returns: Json
+      }
+      time_calendar_accept_webhook: {
+        Args: {
+          p_channel_id: string
+          p_message_number: string
+          p_resource_id: string
+        }
+        Returns: boolean
+      }
+      time_calendar_attach_plan: {
+        Args: {
+          p_calendar: Database["public"]["Tables"]["time_calendar_calendars"]["Row"]
+          p_plan: Database["public"]["Tables"]["time_plans"]["Row"]
+          p_settings: Json
+        }
+        Returns: string
+      }
+      time_calendar_attention: {
+        Args: { p_workspace_id: string }
+        Returns: Json
+      }
+      time_calendar_connect_complete: {
+        Args: {
+          p_consent_id: string
+          p_enc_nonce: string
+          p_granted_scopes: string[]
+          p_key_version: number
+          p_label: string
+          p_provider_account_id: string
+          p_refresh_token_enc: string
+        }
+        Returns: Json
+      }
+      time_calendar_connect_consume: {
+        Args: { p_state_hash: string }
+        Returns: Json
+      }
+      time_calendar_connect_start: {
+        Args: {
+          p_access_mode: string
+          p_account_id?: string
+          p_pkce_verifier: string
+          p_state_hash: string
+          p_workspace_id: string
+        }
+        Returns: string
+      }
+      time_calendar_delete_event: {
+        Args: {
+          p_link_id: string
+          p_send_updates?: string
+          p_workspace_id: string
+        }
+        Returns: undefined
+      }
+      time_calendar_detach: {
+        Args: { p_link_id: string; p_workspace_id: string }
+        Returns: undefined
+      }
+      time_calendar_detach_link: {
+        Args: { p_link_id: string; p_reason: string }
+        Returns: undefined
+      }
+      time_calendar_disconnect: {
+        Args: {
+          p_account_id: string
+          p_keep_imported?: boolean
+          p_workspace_id: string
+        }
+        Returns: undefined
+      }
+      time_calendar_group_keys: { Args: { p_group: string }; Returns: string[] }
+      time_calendar_groups_equal: {
+        Args: { p_group: string; p_left: Json; p_right: Json }
+        Returns: boolean
+      }
+      time_calendar_human: { Args: { p_workspace_id: string }; Returns: string }
+      time_calendar_list_accounts: {
+        Args: { p_workspace_id: string }
+        Returns: Json
+      }
+      time_calendar_list_calendars: {
+        Args: { p_workspace_id: string }
+        Returns: Json
+      }
+      time_calendar_loaded_ranges: {
+        Args: { p_calendar_id: string }
+        Returns: Json
+      }
+      time_calendar_mark_remote_deleted: {
+        Args: { p_link_id: string }
+        Returns: undefined
+      }
+      time_calendar_member_zone: {
+        Args: { p_member_id: string; p_workspace_id: string }
+        Returns: string
+      }
+      time_calendar_merge_event: {
+        Args: {
+          p_calendar: Database["public"]["Tables"]["time_calendar_calendars"]["Row"]
+          p_event: Json
+          p_worker_id: string
+        }
+        Returns: string
+      }
+      time_calendar_owner_account: {
+        Args: { p_account_id: string; p_workspace_id: string }
+        Returns: {
+          access_mode: string
+          calendar_list_sync_token: string | null
+          connected_at: string
+          consecutive_failures: number
+          granted_scopes: string[]
+          id: string
+          label: string
+          last_attempt_at: string | null
+          last_calendar_list_at: string | null
+          last_success_at: string | null
+          lease_expires_at: string | null
+          member_id: string
+          next_attempt_at: string
+          paused_at: string | null
+          provider: string
+          provider_account_id: string
+          settings: Json
+          status: string
+          status_detail: string | null
+          worker_id: string | null
+          workspace_id: string
+        }
+        SetofOptions: {
+          from: "*"
+          to: "time_calendar_accounts"
+          isOneToOne: true
+          isSetofReturn: false
+        }
+      }
+      time_calendar_owner_link: {
+        Args: { p_link_id: string; p_workspace_id: string }
+        Returns: {
+          baseline: Json
+          calendar_id: string
+          can_write: boolean
+          conflict: Json | null
+          detached_at: string | null
+          detached_reason: string | null
+          error_code: string | null
+          id: string
+          last_pulled_at: string | null
+          last_pushed_at: string | null
+          local_revision: number | null
+          member_id: string
+          origin: string
+          original_start: string | null
+          plan_id: string | null
+          provider_event_id: string
+          recurring_event_id: string | null
+          remote_etag: string | null
+          state: string
+          workspace_id: string
+        }
+        SetofOptions: {
+          from: "*"
+          to: "time_calendar_links"
+          isOneToOne: true
+          isSetofReturn: false
+        }
+      }
+      time_calendar_patch: {
+        Args: { p_baseline: Json; p_excluded?: string[]; p_local: Json }
+        Returns: Json
+      }
+      time_calendar_pause: {
+        Args: { p_account_id: string; p_workspace_id: string }
+        Returns: undefined
+      }
+      time_calendar_plan_snapshot: {
+        Args: {
+          p_plan: Database["public"]["Tables"]["time_plans"]["Row"]
+          p_settings: Json
+        }
+        Returns: Json
+      }
+      time_calendar_queue: {
+        Args: {
+          p_link: Database["public"]["Tables"]["time_calendar_links"]["Row"]
+          p_op: string
+          p_payload: Json
+          p_revision: number
+          p_send_updates?: string
+        }
+        Returns: undefined
+      }
+      time_calendar_range: {
+        Args: {
+          p_from: string
+          p_member_id?: string
+          p_to: string
+          p_workspace_id: string
+        }
+        Returns: Json
+      }
+      time_calendar_range_eligible: {
+        Args: {
+          p_calendar: Database["public"]["Tables"]["time_calendar_calendars"]["Row"]
+        }
+        Returns: boolean
+      }
+      time_calendar_range_horizon: {
+        Args: { p_zone: string }
+        Returns: unknown
+      }
+      time_calendar_read_level: {
+        Args: { p_plan: Database["public"]["Tables"]["time_plans"]["Row"] }
+        Returns: string
+      }
+      time_calendar_recreate_event: {
+        Args: { p_link_id: string; p_workspace_id: string }
+        Returns: string
+      }
+      time_calendar_remove_imports: {
+        Args: {
+          p_calendar_id: string
+          p_keep_imported: boolean
+          p_reason: string
+        }
+        Returns: undefined
+      }
+      time_calendar_request_range: {
+        Args: { p_from: string; p_to: string; p_workspace_id: string }
+        Returns: Json
+      }
+      time_calendar_resolve_conflict: {
+        Args: {
+          p_choice: string
+          p_group: string
+          p_link_id: string
+          p_workspace_id: string
+        }
+        Returns: undefined
+      }
+      time_calendar_resolve_deletions: {
+        Args: {
+          p_apply: boolean
+          p_calendar_id: string
+          p_workspace_id: string
+        }
+        Returns: undefined
+      }
+      time_calendar_resume: {
+        Args: { p_account_id: string; p_workspace_id: string }
+        Returns: undefined
+      }
+      time_calendar_set_export: {
+        Args: {
+          p_calendar_id?: string
+          p_enabled: boolean
+          p_plan_id: string
+          p_workspace_id: string
+        }
+        Returns: string
+      }
+      time_calendar_snapshot_group: {
+        Args: { p_group: string; p_snapshot: Json }
+        Returns: Json
+      }
+      time_calendar_sync_now: {
+        Args: { p_account_id: string; p_workspace_id: string }
+        Returns: undefined
+      }
+      time_calendar_update_account: {
+        Args: { p_account_id: string; p_patch: Json; p_workspace_id: string }
+        Returns: Json
+      }
+      time_calendar_update_calendar: {
+        Args: { p_calendar_id: string; p_patch: Json; p_workspace_id: string }
+        Returns: undefined
+      }
+      time_calendar_visibility: {
+        Args: { p_google_visibility: string; p_share_mode: string }
+        Returns: string
+      }
+      time_calendar_worker_account: {
+        Args: { p_account_id: string; p_worker_id: string }
+        Returns: {
+          access_mode: string
+          calendar_list_sync_token: string | null
+          connected_at: string
+          consecutive_failures: number
+          granted_scopes: string[]
+          id: string
+          label: string
+          last_attempt_at: string | null
+          last_calendar_list_at: string | null
+          last_success_at: string | null
+          lease_expires_at: string | null
+          member_id: string
+          next_attempt_at: string
+          paused_at: string | null
+          provider: string
+          provider_account_id: string
+          settings: Json
+          status: string
+          status_detail: string | null
+          worker_id: string | null
+          workspace_id: string
+        }
+        SetofOptions: {
+          from: "*"
+          to: "time_calendar_accounts"
+          isOneToOne: true
+          isSetofReturn: false
+        }
+      }
+      time_calendar_worker_calendar_error: {
+        Args: {
+          p_calendar_id: string
+          p_error_code: string
+          p_worker_id: string
+        }
+        Returns: undefined
+      }
+      time_calendar_worker_channels: {
+        Args: { p_account_id: string; p_worker_id: string }
+        Returns: Json
+      }
+      time_calendar_worker_claim: {
+        Args: { p_limit?: number; p_worker_id: string }
+        Returns: Json
+      }
+      time_calendar_worker_claim_outbox: {
+        Args: { p_account_id: string; p_worker_id: string }
+        Returns: Json
+      }
+      time_calendar_worker_complete_outbox: {
+        Args: {
+          p_error_code?: string
+          p_event?: Json
+          p_outbox_id: string
+          p_retry_at?: string
+          p_worker_id: string
+        }
+        Returns: undefined
+      }
+      time_calendar_worker_finish: {
+        Args: {
+          p_account_id: string
+          p_error_code?: string
+          p_retry_at?: string
+          p_status?: string
+          p_worker_id: string
+        }
+        Returns: undefined
+      }
+      time_calendar_worker_ingest: {
+        Args: {
+          p_calendar_id: string
+          p_events: Json
+          p_full_sync_time_min: string
+          p_next_page_token: string
+          p_next_sync_token: string
+          p_warning_count?: number
+          p_window_from: string
+          p_window_to: string
+          p_worker_id: string
+        }
+        Returns: Json
+      }
+      time_calendar_worker_ingest_range: {
+        Args: {
+          p_events: Json
+          p_next_page_token: string
+          p_request_id: string
+          p_warning_count?: number
+          p_worker_id: string
+        }
+        Returns: undefined
+      }
+      time_calendar_worker_operation: {
+        Args: { p_outbox_id: string }
+        Returns: Json
+      }
+      time_calendar_worker_prepare_patch: {
+        Args: { p_event: Json; p_outbox_id: string; p_worker_id: string }
+        Returns: Json
+      }
+      time_calendar_worker_range_for_update: {
+        Args: { p_request_id: string; p_worker_id: string }
+        Returns: {
+          calendar_id: string
+          completed_at: string | null
+          days: unknown
+          id: string
+          member_time_zone: string
+          page_token: string | null
+          requested_at: string
+        }
+        SetofOptions: {
+          from: "*"
+          to: "time_calendar_range_requests"
+          isOneToOne: true
+          isSetofReturn: false
+        }
+      }
+      time_calendar_worker_ranges: {
+        Args: { p_account_id: string; p_worker_id: string }
+        Returns: Json
+      }
+      time_calendar_worker_reset_cursor: {
+        Args: { p_calendar_id: string; p_worker_id: string }
+        Returns: undefined
+      }
+      time_calendar_worker_reset_range: {
+        Args: { p_request_id: string; p_worker_id: string }
+        Returns: undefined
+      }
+      time_calendar_worker_series: {
+        Args: { p_calendar_id: string; p_worker_id: string }
+        Returns: Json
+      }
+      time_calendar_worker_set_channel: {
+        Args: {
+          p_account_id: string
+          p_calendar_id: string
+          p_channel_id: string
+          p_expires_at: string
+          p_resource_id: string
+          p_worker_id: string
+        }
+        Returns: undefined
+      }
+      time_calendar_worker_update_calendars: {
+        Args: { p_account_id: string; p_calendars: Json; p_worker_id: string }
+        Returns: Json
+      }
+      time_calendar_write_plan: {
+        Args: {
+          p_calendar: Database["public"]["Tables"]["time_calendar_calendars"]["Row"]
+          p_event: Database["public"]["Tables"]["time_calendar_events"]["Row"]
+          p_fields: Json
+          p_plan: Database["public"]["Tables"]["time_plans"]["Row"]
+          p_read_only: boolean
+          p_restore: boolean
+        }
+        Returns: {
+          canceled_at: string | null
+          closed_by_event_id: string | null
+          completed_at: string | null
+          created_at: string
+          created_by: string | null
+          deleted_at: string | null
+          duration_minutes: number | null
+          estimate_minutes: number | null
+          hidden_by_series: boolean
+          id: string
+          is_exception: boolean
+          is_read_only: boolean
+          kind: string
+          location: string | null
+          member_id: string
+          notes: string | null
+          occurrence_date: string | null
+          plan_date: string
+          priority_override: number | null
+          reminder_schedule_changed_at: string
+          revision: number
+          series_id: string | null
+          sort_order: number
+          source: string
+          span_days: number
+          starts_at: string | null
+          task_id: string | null
+          team_id: string
+          time_mode: string
+          time_zone: string
+          title: string | null
+          updated_at: string
+          updated_by: string | null
+          visibility: string
+          workspace_id: string
+        }
+        SetofOptions: {
+          from: "*"
+          to: "time_plans"
+          isOneToOne: true
+          isSetofReturn: false
+        }
+      }
+      time_can_edit_project: {
+        Args: { p_project_id: string }
+        Returns: boolean
+      }
       time_can_manage_team: { Args: { p_team_id: string }; Returns: boolean }
+      time_can_read_deleted_catalog: {
+        Args: { p_id: string; p_kind: string }
+        Returns: boolean
+      }
+      time_can_read_draft: { Args: { p_draft_id: string }; Returns: boolean }
+      time_can_read_label: { Args: { p_label_id: string }; Returns: boolean }
+      time_can_read_live_task: { Args: { p_task_id: string }; Returns: boolean }
+      time_can_read_notification: {
+        Args: { p_notification_id: string }
+        Returns: boolean
+      }
+      time_can_read_project: {
+        Args: { p_project_id: string }
+        Returns: boolean
+      }
+      time_can_read_task: { Args: { p_task_id: string }; Returns: boolean }
+      time_can_read_work: {
+        Args: { p_member_id: string; p_team_id: string; p_workspace_id: string }
+        Returns: boolean
+      }
+      time_can_read_work_session: {
+        Args: { p_session_id: string }
+        Returns: boolean
+      }
       time_candidate: { Args: { p_email: string }; Returns: string }
+      time_catalog_batch: {
+        Args: {
+          p_batch_at: string
+          p_id: string
+          p_include_all: boolean
+          p_kind: string
+          p_workspace_id: string
+        }
+        Returns: {
+          depth: number
+          item_id: string
+          item_kind: string
+        }[]
+      }
+      time_catalog_item: {
+        Args: {
+          p_expected_revision: number
+          p_id: string
+          p_in_trash: boolean
+          p_kind: string
+          p_workspace_id: string
+        }
+        Returns: Json
+      }
+      time_catalog_lane: {
+        Args: {
+          p_kind: string
+          p_parent_id: string
+          p_project_id: string
+          p_week_start: string
+          p_workspace_id: string
+        }
+        Returns: {
+          id: string
+          sort_order: number
+        }[]
+      }
+      time_catalog_legacy_tasks: {
+        Args: {
+          p_batch_at: string
+          p_directions: string[]
+          p_id: string
+          p_include_all: boolean
+          p_kind: string
+          p_workspace_id: string
+        }
+        Returns: string[]
+      }
+      time_catalog_open_project: {
+        Args: {
+          p_allow_closed: boolean
+          p_project_id: string
+          p_workspace_id: string
+        }
+        Returns: undefined
+      }
+      time_catalog_parent: {
+        Args: {
+          p_allow_closed?: boolean
+          p_moving_id: string
+          p_parent_id: string
+          p_project_id: string
+          p_workspace_id: string
+        }
+        Returns: undefined
+      }
+      time_catalog_patch: {
+        Args: { p_keys: string[]; p_patch: Json }
+        Returns: undefined
+      }
+      time_catalog_position: {
+        Args: {
+          p_actor: string
+          p_before_id: string
+          p_kind: string
+          p_moving_id: string
+          p_parent_id: string
+          p_project_id: string
+          p_week_start: string
+          p_workspace_id: string
+        }
+        Returns: number
+      }
+      time_catalog_subtree: {
+        Args: { p_direction_id: string; p_workspace_id: string }
+        Returns: {
+          depth: number
+          id: string
+        }[]
+      }
+      time_catalog_table: { Args: { p_kind: string }; Returns: unknown }
+      time_change_goal_bindings: {
+        Args: {
+          p_action: string
+          p_at: string
+          p_direction_ids: string[]
+          p_goal: Database["public"]["Tables"]["time_weekly_goals"]["Row"]
+          p_task_ids: string[]
+        }
+        Returns: boolean
+      }
+      time_change_project_team: {
+        Args: {
+          p_action: string
+          p_expected_revision: number
+          p_project_id: string
+          p_team_id: string
+          p_workspace_id: string
+        }
+        Returns: undefined
+      }
+      time_check_recurrence_template: {
+        Args: {
+          p_actor: string
+          p_series: Database["public"]["Tables"]["time_recurrence_series"]["Row"]
+        }
+        Returns: undefined
+      }
+      time_claim_notification_deliveries: {
+        Args: { p_limit?: number; p_now?: string }
+        Returns: {
+          attempt: number
+          auth_user_id: string
+          delivery_id: string
+          entity_id: string
+          expires_at: string
+          hide_content: boolean
+          locale: string
+          notification_id: string
+          notification_type: string
+          payload: Json
+          time_zone: string
+        }[]
+      }
+      time_complete_task: {
+        Args: {
+          p_expected_revision: number
+          p_mode?: string
+          p_state_id?: string
+          p_task_id: string
+          p_workspace_id: string
+        }
+        Returns: string
+      }
+      time_confirm_draft: {
+        Args: {
+          p_draft_id: string
+          p_expected_revision: number
+          p_op_keys: string[]
+          p_preview_hash: string
+          p_request_id: string
+          p_workspace_id: string
+        }
+        Returns: Json
+      }
+      time_create_direction: {
+        Args: {
+          p_details?: Json
+          p_name: string
+          p_parent_id?: string
+          p_project_id: string
+          p_workspace_id: string
+        }
+        Returns: string
+      }
+      time_create_label: {
+        Args: {
+          p_color: string
+          p_is_group?: boolean
+          p_name: string
+          p_parent_label_id?: string
+          p_team_id?: string
+          p_workspace_id: string
+        }
+        Returns: string
+      }
+      time_create_plan: {
+        Args: { p_fields: Json; p_request_id: string; p_workspace_id: string }
+        Returns: {
+          canceled_at: string | null
+          closed_by_event_id: string | null
+          completed_at: string | null
+          created_at: string
+          created_by: string | null
+          deleted_at: string | null
+          duration_minutes: number | null
+          estimate_minutes: number | null
+          hidden_by_series: boolean
+          id: string
+          is_exception: boolean
+          is_read_only: boolean
+          kind: string
+          location: string | null
+          member_id: string
+          notes: string | null
+          occurrence_date: string | null
+          plan_date: string
+          priority_override: number | null
+          reminder_schedule_changed_at: string
+          revision: number
+          series_id: string | null
+          sort_order: number
+          source: string
+          span_days: number
+          starts_at: string | null
+          task_id: string | null
+          team_id: string
+          time_mode: string
+          time_zone: string
+          title: string | null
+          updated_at: string
+          updated_by: string | null
+          visibility: string
+          workspace_id: string
+        }
+        SetofOptions: {
+          from: "*"
+          to: "time_plans"
+          isOneToOne: true
+          isSetofReturn: false
+        }
+      }
+      time_create_project: {
+        Args: {
+          p_details?: Json
+          p_name: string
+          p_team_id?: string
+          p_workspace_id: string
+        }
+        Returns: string
+      }
+      time_create_recurrence_task: {
+        Args: { p_plan: Database["public"]["Tables"]["time_plans"]["Row"] }
+        Returns: string
+      }
+      time_create_series: {
+        Args: { p_fields: Json; p_request_id: string; p_workspace_id: string }
+        Returns: {
+          anchor_date: string
+          created_at: string
+          created_by: string
+          deleted_at: string | null
+          direction_id: string | null
+          duration_minutes: number | null
+          enabled: boolean
+          end_count: number | null
+          end_date: string | null
+          end_kind: string
+          estimate_minutes: number | null
+          frequency: string
+          id: string
+          interval: number
+          kind: string
+          location: string | null
+          materialized_through: string | null
+          member_id: string
+          month_ordinal: number | null
+          monthly_pattern: string | null
+          notes: string | null
+          preset: string
+          priority_override: number | null
+          project_id: string | null
+          revision: number
+          split_from_series_id: string | null
+          start_time: string | null
+          task_defaults: Json
+          task_priority: number
+          team_id: string
+          time_mode: string
+          time_zone: string
+          title: string
+          updated_at: string
+          updated_by: string
+          weekdays: number[]
+          workspace_id: string
+        }
+        SetofOptions: {
+          from: "*"
+          to: "time_recurrence_series"
+          isOneToOne: true
+          isSetofReturn: false
+        }
+      }
+      time_create_task: {
+        Args: {
+          p_fields?: Json
+          p_request_id: string
+          p_team_id: string
+          p_title: string
+          p_workspace_id: string
+        }
+        Returns: string
+      }
       time_create_team: {
         Args: {
           p_details?: Json
@@ -4268,7 +8914,59 @@ export type Database = {
         }
         Returns: string
       }
+      time_create_weekly_goal: {
+        Args: {
+          p_project_id: string
+          p_title: string
+          p_week_start: string
+          p_workspace_id: string
+        }
+        Returns: string
+      }
+      time_create_work_entry: {
+        Args: { p_fields: Json; p_request_id: string; p_workspace_id: string }
+        Returns: {
+          created_at: string
+          created_by: string | null
+          deleted_at: string | null
+          finished_at: string | null
+          id: string
+          is_unplanned: boolean
+          member_id: string
+          note: string | null
+          origin_draft_id: string | null
+          parallel_group_id: string | null
+          plan_id: string | null
+          plan_snapshot: Json | null
+          revision: number
+          source: string
+          started_at: string
+          task_id: string | null
+          title: string | null
+          updated_at: string
+          updated_by: string | null
+          workspace_id: string
+        }
+        SetofOptions: {
+          from: "*"
+          to: "time_work_sessions"
+          isOneToOne: true
+          isSetofReturn: false
+        }
+      }
       time_current_member: { Args: { p_workspace_id: string }; Returns: string }
+      time_delete_label: {
+        Args: {
+          p_expected_revision: number
+          p_label_id: string
+          p_workspace_id: string
+        }
+        Returns: undefined
+      }
+      time_detach_unavailable_label: {
+        Args: { p_label_id: string; p_workspace_id: string }
+        Returns: undefined
+      }
       time_disable_member: {
         Args: {
           p_actor: string
@@ -4278,7 +8976,206 @@ export type Database = {
         }
         Returns: undefined
       }
+      time_dispatch_plan_reminders: {
+        Args: { p_now?: string }
+        Returns: undefined
+      }
+      time_dispatch_timer_maintenance: {
+        Args: { p_now?: string }
+        Returns: number
+      }
+      time_draft_live_grant: {
+        Args: {
+          p_agent_id: string
+          p_grant_id: string
+          p_sponsor_id: string
+          p_workspace_id: string
+        }
+        Returns: boolean
+      }
+      time_draft_operation_scope: {
+        Args: {
+          p_args: Json
+          p_current: Json
+          p_draft: Database["public"]["Tables"]["time_drafts"]["Row"]
+          p_type: string
+        }
+        Returns: string
+      }
+      time_draft_selection: {
+        Args: { p_draft_id: string; p_op_keys: string[] }
+        Returns: string[]
+      }
+      time_draft_summary: {
+        Args: { p_draft: Database["public"]["Tables"]["time_drafts"]["Row"] }
+        Returns: Json
+      }
+      time_draft_target_snapshot: {
+        Args: {
+          p_domain: string
+          p_id: string
+          p_owner: string
+          p_workspace_id: string
+        }
+        Returns: Json
+      }
+      time_draft_team_visible: {
+        Args: {
+          p_agent_id: string
+          p_grant_id: string
+          p_sponsor_id: string
+          p_team_id: string
+          p_workspace_id: string
+        }
+        Returns: boolean
+      }
+      time_draft_work_target_visible: {
+        Args: {
+          p_draft: Database["public"]["Tables"]["time_drafts"]["Row"]
+          p_id: string
+          p_type: string
+        }
+        Returns: boolean
+      }
+      time_emit_notification: {
+        Args: {
+          p_class: string
+          p_dedupe_key: string
+          p_delivery_at?: string
+          p_entity_id: string
+          p_entity_type: string
+          p_expires_at?: string
+          p_now?: string
+          p_payload: Json
+          p_recipient_member_id: string
+          p_type: string
+        }
+        Returns: string
+      }
+      time_execute_draft_op: {
+        Args: {
+          p_draft: Database["public"]["Tables"]["time_drafts"]["Row"]
+          p_op: Database["public"]["Tables"]["time_draft_ops"]["Row"]
+        }
+        Returns: Json
+      }
+      time_expire_drafts: { Args: { p_now?: string }; Returns: number }
       time_family_gate: { Args: never; Returns: boolean }
+      time_fill_recurrence: {
+        Args: {
+          p_from: string
+          p_limit?: number
+          p_series: Database["public"]["Tables"]["time_recurrence_series"]["Row"]
+          p_through: string
+        }
+        Returns: number
+      }
+      time_find_project: {
+        Args: { p_reference: string; p_workspace_id: string }
+        Returns: string
+      }
+      time_find_task: {
+        Args: { p_reference: string; p_workspace_id: string }
+        Returns: string
+      }
+      time_finish_notification_delivery: {
+        Args: {
+          p_attempt: number
+          p_delivery_id: string
+          p_now?: string
+          p_outcome: string
+        }
+        Returns: undefined
+      }
+      time_generate_recurrences: { Args: { p_now?: string }; Returns: number }
+      time_get_project_assignments: {
+        Args: { p_project_id: string; p_workspace_id: string }
+        Returns: {
+          lead_member_id: string
+          lead_team_id: string
+        }[]
+      }
+      time_get_task_for_update: {
+        Args: {
+          p_expected_revision: number
+          p_in_trash?: boolean
+          p_task_id: string
+          p_workspace_id: string
+        }
+        Returns: {
+          archived_at: string | null
+          assignee_member_id: string | null
+          canceled_at: string | null
+          color_index: number | null
+          completed_at: string | null
+          created_at: string
+          created_by: string | null
+          creator_member_id: string | null
+          cycle_id: string | null
+          delegate_member_id: string | null
+          deleted_at: string | null
+          description: string | null
+          direction_id: string | null
+          due_date: string | null
+          estimate: number | null
+          id: string
+          is_unplanned: boolean
+          milestone_id: string | null
+          number: number
+          origin_draft_id: string | null
+          parent_task_id: string | null
+          priority: number
+          project_id: string | null
+          revision: number
+          sort_order: number
+          source_series_id: string | null
+          started_at: string | null
+          state_id: string
+          team_id: string
+          title: string
+          unplanned_on: string | null
+          updated_at: string
+          updated_by: string | null
+          workspace_id: string
+        }
+        SetofOptions: {
+          from: "*"
+          to: "time_tasks"
+          isOneToOne: true
+          isSetofReturn: false
+        }
+      }
+      time_goal_continuation_candidate: {
+        Args: {
+          p_goal: Database["public"]["Tables"]["time_weekly_goals"]["Row"]
+        }
+        Returns: {
+          continuation_goal_id: string
+          continuation_revision: number
+          kind: string
+        }[]
+      }
+      time_goal_live_tasks: {
+        Args: {
+          p_goal: Database["public"]["Tables"]["time_weekly_goals"]["Row"]
+        }
+        Returns: {
+          completed: boolean
+          task_id: string
+          team_id: string
+        }[]
+      }
+      time_goal_work_seconds: {
+        Args: {
+          p_closed: boolean
+          p_from: string
+          p_goal_id: string
+          p_task_ids: string[]
+          p_to: string
+          p_workspace_id: string
+        }
+        Returns: number
+      }
       time_has_role: {
         Args: { p_min_role: string; p_workspace_id: string }
         Returns: boolean
@@ -4287,9 +9184,177 @@ export type Database = {
         Args: { p_role: string; p_team_id: string }
         Returns: boolean
       }
+      time_hide_series_plans: {
+        Args: {
+          p_cut: string
+          p_reset: boolean
+          p_series: Database["public"]["Tables"]["time_recurrence_series"]["Row"]
+          p_today: string
+        }
+        Returns: undefined
+      }
+      time_insert_recurrence: {
+        Args: {
+          p_actor: string
+          p_series: Database["public"]["Tables"]["time_recurrence_series"]["Row"]
+        }
+        Returns: {
+          anchor_date: string
+          created_at: string
+          created_by: string
+          deleted_at: string | null
+          direction_id: string | null
+          duration_minutes: number | null
+          enabled: boolean
+          end_count: number | null
+          end_date: string | null
+          end_kind: string
+          estimate_minutes: number | null
+          frequency: string
+          id: string
+          interval: number
+          kind: string
+          location: string | null
+          materialized_through: string | null
+          member_id: string
+          month_ordinal: number | null
+          monthly_pattern: string | null
+          notes: string | null
+          preset: string
+          priority_override: number | null
+          project_id: string | null
+          revision: number
+          split_from_series_id: string | null
+          start_time: string | null
+          task_defaults: Json
+          task_priority: number
+          team_id: string
+          time_mode: string
+          time_zone: string
+          title: string
+          updated_at: string
+          updated_by: string
+          weekdays: number[]
+          workspace_id: string
+        }
+        SetofOptions: {
+          from: "*"
+          to: "time_recurrence_series"
+          isOneToOne: true
+          isSetofReturn: false
+        }
+      }
+      time_interval_slices: {
+        Args: {
+          p_filter?: Json
+          p_from: string
+          p_member_ids: string[]
+          p_to: string
+        }
+        Returns: {
+          day: string
+          direction_id_snapshot: string
+          direction_name_snapshot: string
+          duration_seconds: number
+          end_at: string
+          interval_id: string
+          is_edited: boolean
+          is_parallel: boolean
+          is_running: boolean
+          is_time_approximate: boolean
+          is_unplanned: boolean
+          member_id: string
+          needs_review: boolean
+          note: string
+          plan_id: string
+          project_id_snapshot: string
+          project_name_snapshot: string
+          revision: number
+          session_id: string
+          session_revision: number
+          source: string
+          start_at: string
+          task_id: string
+          task_id_snapshot: string
+          task_identifier_snapshot: string
+          task_title_snapshot: string
+          team_id_snapshot: string
+          team_name_snapshot: string
+          title: string
+          tz: string
+        }[]
+      }
       time_is_human_actor: { Args: never; Returns: boolean }
       time_is_member: { Args: { p_workspace_id: string }; Returns: boolean }
       time_is_team_member: { Args: { p_team_id: string }; Returns: boolean }
+      time_kept_trash_moves: {
+        Args: {
+          p_group_id: string
+          p_id: string
+          p_kind: string
+          p_workspace_id: string
+        }
+        Returns: {
+          actor_kind: string
+          actor_member_id: string | null
+          agent_session_id: string | null
+          changes: Json
+          confirmed_by_member_id: string | null
+          context: Json
+          draft_id: string | null
+          entity_id: string
+          entity_type: string
+          event_type: string
+          group_id: string
+          group_kind: string
+          id: string
+          is_undo: boolean
+          occurred_at: string
+          quiet: boolean
+          redacted_at: string | null
+          revision_after: number | null
+          seq: number
+          system_reason: string | null
+          team_id: string | null
+          undo_of_id: string | null
+          via: string
+          workspace_id: string
+        }[]
+        SetofOptions: {
+          from: "*"
+          to: "time_activity"
+          isOneToOne: false
+          isSetofReturn: true
+        }
+      }
+      time_label_for_update: {
+        Args: {
+          p_expected_revision: number
+          p_label_id: string
+          p_workspace_id: string
+        }
+        Returns: {
+          archived_at: string | null
+          color: string
+          created_at: string
+          created_by: string | null
+          id: string
+          is_group: boolean
+          name: string
+          parent_label_id: string | null
+          revision: number
+          team_id: string | null
+          updated_at: string
+          updated_by: string | null
+          workspace_id: string
+        }
+        SetofOptions: {
+          from: "*"
+          to: "time_labels"
+          isOneToOne: true
+          isSetofReturn: false
+        }
+      }
       time_legacy_catalog_seed: {
         Args: never
         Returns: Record<string, unknown>
@@ -4314,9 +9379,191 @@ export type Database = {
           status: string
         }[]
       }
+      time_list_trash: {
+        Args: { p_workspace_id: string }
+        Returns: {
+          actor_id: string
+          actor_kind: string
+          actor_name: string
+          blocker_kind: string
+          blocker_title: string
+          bundle_id: string
+          bundle_kind: string
+          can_purge: boolean
+          can_restore: boolean
+          confirmed_by_name: string
+          deleted_at: string
+          direction_title: string
+          group_id: string
+          id: string
+          identifier: string
+          kept_count: number
+          kind: string
+          parent_title: string
+          project_title: string
+          purge_count: number
+          revision: number
+          team_id: string
+          title: string
+        }[]
+      }
       time_lock_actor: {
         Args: { p_min_role: string; p_workspace_id: string }
         Returns: string
+      }
+      time_lock_task_relations: {
+        Args: { p_workspace_id: string }
+        Returns: undefined
+      }
+      time_materialize_plan_task: {
+        Args: {
+          p_expected_revision: number
+          p_plan_id: string
+          p_workspace_id: string
+        }
+        Returns: {
+          canceled_at: string | null
+          closed_by_event_id: string | null
+          completed_at: string | null
+          created_at: string
+          created_by: string | null
+          deleted_at: string | null
+          duration_minutes: number | null
+          estimate_minutes: number | null
+          hidden_by_series: boolean
+          id: string
+          is_exception: boolean
+          is_read_only: boolean
+          kind: string
+          location: string | null
+          member_id: string
+          notes: string | null
+          occurrence_date: string | null
+          plan_date: string
+          priority_override: number | null
+          reminder_schedule_changed_at: string
+          revision: number
+          series_id: string | null
+          sort_order: number
+          source: string
+          span_days: number
+          starts_at: string | null
+          task_id: string | null
+          team_id: string
+          time_mode: string
+          time_zone: string
+          title: string | null
+          updated_at: string
+          updated_by: string | null
+          visibility: string
+          workspace_id: string
+        }
+        SetofOptions: {
+          from: "*"
+          to: "time_plans"
+          isOneToOne: true
+          isSetofReturn: false
+        }
+      }
+      time_mcp_consent_teams: {
+        Args: never
+        Returns: {
+          team_id: string
+          team_name: string
+          workspace_name: string
+        }[]
+      }
+      time_mcp_issue_grant: {
+        Args: {
+          p_access_hash: string
+          p_code_id?: string
+          p_refresh_hash: string
+          p_rotated_from?: string
+        }
+        Returns: {
+          grant_id: string
+          scope: string
+        }[]
+      }
+      time_mcp_resolve_grant: {
+        Args: {
+          p_auth_user_id: string
+          p_client_id: string
+          p_grant_id: string
+        }
+        Returns: {
+          agent_member_id: string
+          scopes: string[]
+          sponsor_member_id: string
+          team_id: string
+          workspace_id: string
+        }[]
+      }
+      time_mcp_revoke_grant_chain: {
+        Args: { p_grant_id: string }
+        Returns: undefined
+      }
+      time_merge_recurrence: {
+        Args: {
+          p_before: Database["public"]["Tables"]["time_recurrence_series"]["Row"]
+          p_fields: Json
+        }
+        Returns: {
+          anchor_date: string
+          created_at: string
+          created_by: string
+          deleted_at: string | null
+          direction_id: string | null
+          duration_minutes: number | null
+          enabled: boolean
+          end_count: number | null
+          end_date: string | null
+          end_kind: string
+          estimate_minutes: number | null
+          frequency: string
+          id: string
+          interval: number
+          kind: string
+          location: string | null
+          materialized_through: string | null
+          member_id: string
+          month_ordinal: number | null
+          monthly_pattern: string | null
+          notes: string | null
+          preset: string
+          priority_override: number | null
+          project_id: string | null
+          revision: number
+          split_from_series_id: string | null
+          start_time: string | null
+          task_defaults: Json
+          task_priority: number
+          team_id: string
+          time_mode: string
+          time_zone: string
+          title: string
+          updated_at: string
+          updated_by: string
+          weekdays: number[]
+          workspace_id: string
+        }
+        SetofOptions: {
+          from: "*"
+          to: "time_recurrence_series"
+          isOneToOne: true
+          isSetofReturn: false
+        }
+      }
+      time_move_direction: {
+        Args: {
+          p_before_id?: string
+          p_direction_id: string
+          p_expected_revision: number
+          p_parent_id?: string
+          p_project_id: string
+          p_workspace_id: string
+        }
+        Returns: undefined
       }
       time_new_identity: {
         Args: { p_auth_user_id: string; p_member_id: string }
@@ -4325,6 +9572,206 @@ export type Database = {
           handle: string
         }[]
       }
+      time_notification_plan_visible: {
+        Args: {
+          p_member_id: string
+          p_plan: Database["public"]["Tables"]["time_plans"]["Row"]
+        }
+        Returns: boolean
+      }
+      time_notification_push_enabled: {
+        Args: {
+          p_notice: Database["public"]["Tables"]["time_notifications"]["Row"]
+        }
+        Returns: boolean
+      }
+      time_notification_recipient_active: {
+        Args: { p_member_id: string; p_workspace_id: string }
+        Returns: boolean
+      }
+      time_notification_subject_visible: {
+        Args: {
+          p_entity_id: string
+          p_entity_type: string
+          p_member_id: string
+          p_workspace_id: string
+        }
+        Returns: boolean
+      }
+      time_overlap_seconds: {
+        Args: {
+          p_filter?: Json
+          p_from: string
+          p_member_ids: string[]
+          p_to: string
+        }
+        Returns: number
+      }
+      time_plan_append_order: {
+        Args: { p_member_id: string; p_plan_date: string }
+        Returns: number
+      }
+      time_plan_task: {
+        Args: { p_task_id: string; p_workspace_id: string }
+        Returns: {
+          archived_at: string | null
+          assignee_member_id: string | null
+          canceled_at: string | null
+          color_index: number | null
+          completed_at: string | null
+          created_at: string
+          created_by: string | null
+          creator_member_id: string | null
+          cycle_id: string | null
+          delegate_member_id: string | null
+          deleted_at: string | null
+          description: string | null
+          direction_id: string | null
+          due_date: string | null
+          estimate: number | null
+          id: string
+          is_unplanned: boolean
+          milestone_id: string | null
+          number: number
+          origin_draft_id: string | null
+          parent_task_id: string | null
+          priority: number
+          project_id: string | null
+          revision: number
+          sort_order: number
+          source_series_id: string | null
+          started_at: string | null
+          state_id: string
+          team_id: string
+          title: string
+          unplanned_on: string | null
+          updated_at: string
+          updated_by: string | null
+          workspace_id: string
+        }
+        SetofOptions: {
+          from: "*"
+          to: "time_tasks"
+          isOneToOne: true
+          isSetofReturn: false
+        }
+      }
+      time_plan_task_estimate: {
+        Args: { p_task: Database["public"]["Tables"]["time_tasks"]["Row"] }
+        Returns: number
+      }
+      time_planner_member_zone: {
+        Args: { p_member_id: string; p_workspace_id: string }
+        Returns: string
+      }
+      time_preview_catalog_trash: {
+        Args: {
+          p_expected_revision: number
+          p_id: string
+          p_kind: string
+          p_workspace_id: string
+        }
+        Returns: Json
+      }
+      time_preview_draft: {
+        Args: {
+          p_draft_id: string
+          p_op_keys?: string[]
+          p_workspace_id: string
+        }
+        Returns: Json
+      }
+      time_preview_goal_carry: {
+        Args: { p_goal_id: string; p_workspace_id: string }
+        Returns: {
+          continuation_goal_id: string
+          continuation_revision: number
+          kind: string
+          next_week_start: string
+          revision: number
+        }[]
+      }
+      time_preview_series_action: {
+        Args: {
+          p_occurrence_date: string
+          p_reset_exceptions?: boolean
+          p_series_id: string
+          p_workspace_id: string
+        }
+        Returns: Json
+      }
+      time_preview_work_overlap: {
+        Args: {
+          p_end_at: string
+          p_exclude_interval?: string
+          p_start_at: string
+          p_workspace_id: string
+        }
+        Returns: Json
+      }
+      time_project_lead_is_eligible: {
+        Args: {
+          p_member_id: string
+          p_project_id: string
+          p_workspace_id: string
+        }
+        Returns: boolean
+      }
+      time_project_team_is_visible: {
+        Args: { p_team_id: string }
+        Returns: boolean
+      }
+      time_purge_catalog_item: {
+        Args: {
+          p_expected_revision: number
+          p_id: string
+          p_kind: string
+          p_workspace_id: string
+        }
+        Returns: undefined
+      }
+      time_purge_task: {
+        Args: {
+          p_expected_revision: number
+          p_task_id: string
+          p_workspace_id: string
+        }
+        Returns: undefined
+      }
+      time_purge_trash_item: {
+        Args: {
+          p_confirm_count: number
+          p_expected_revision: number
+          p_id: string
+          p_kind: string
+          p_workspace_id: string
+        }
+        Returns: undefined
+      }
+      time_queue_notification_delivery: {
+        Args: {
+          p_due: string
+          p_notice: Database["public"]["Tables"]["time_notifications"]["Row"]
+        }
+        Returns: undefined
+      }
+      time_read_goal_periods: {
+        Args: {
+          p_goal_id?: string
+          p_task_id?: string
+          p_week_start?: string
+          p_workspace_id: string
+        }
+        Returns: {
+          captured_at: string
+          completed_task_ids: string[]
+          goal_id: string
+          status: string
+          task_ids: string[]
+          work_seconds: number
+        }[]
+      }
+      time_read_timer: { Args: { p_workspace_id: string }; Returns: Json }
       time_record_catalog_migration: {
         Args: {
           p_rows_migrated: number
@@ -4333,8 +9780,498 @@ export type Database = {
         }
         Returns: string
       }
+      time_record_task_link_change: {
+        Args: {
+          p_actor: string
+          p_add: Json
+          p_counterparty?: string
+          p_field: string
+          p_remove: Json
+          p_task: Database["public"]["Tables"]["time_tasks"]["Row"]
+        }
+        Returns: undefined
+      }
+      time_recurrence_dates: {
+        Args: {
+          p_from: string
+          p_series: Database["public"]["Tables"]["time_recurrence_series"]["Row"]
+          p_through: string
+        }
+        Returns: string[]
+      }
+      time_reject_draft: {
+        Args: {
+          p_draft_id: string
+          p_expected_revision: number
+          p_note?: string
+          p_workspace_id: string
+        }
+        Returns: {
+          agent_member_id: string
+          apply_group_id: string | null
+          attention: string
+          client_token: string | null
+          confirm_preview_hash: string | null
+          confirm_request_id: string | null
+          created_at: string
+          decided_at: string | null
+          decided_by_member_id: string | null
+          decision_note: string | null
+          expires_at: string
+          grant_id: string | null
+          id: string
+          ops_applied: number
+          ops_skipped: number
+          ops_total: number
+          payload_hash: string
+          rationale: string | null
+          revision: number
+          sponsor_member_id: string
+          status: string
+          status_reason: string | null
+          supersedes_draft_id: string | null
+          title: string
+          workspace_id: string
+        }
+        SetofOptions: {
+          from: "*"
+          to: "time_drafts"
+          isOneToOne: true
+          isSetofReturn: false
+        }
+      }
+      time_relation_task: {
+        Args: { p_task_id: string; p_workspace_id: string }
+        Returns: {
+          archived_at: string | null
+          assignee_member_id: string | null
+          canceled_at: string | null
+          color_index: number | null
+          completed_at: string | null
+          created_at: string
+          created_by: string | null
+          creator_member_id: string | null
+          cycle_id: string | null
+          delegate_member_id: string | null
+          deleted_at: string | null
+          description: string | null
+          direction_id: string | null
+          due_date: string | null
+          estimate: number | null
+          id: string
+          is_unplanned: boolean
+          milestone_id: string | null
+          number: number
+          origin_draft_id: string | null
+          parent_task_id: string | null
+          priority: number
+          project_id: string | null
+          revision: number
+          sort_order: number
+          source_series_id: string | null
+          started_at: string | null
+          state_id: string
+          team_id: string
+          title: string
+          unplanned_on: string | null
+          updated_at: string
+          updated_by: string | null
+          workspace_id: string
+        }
+        SetofOptions: {
+          from: "*"
+          to: "time_tasks"
+          isOneToOne: true
+          isSetofReturn: false
+        }
+      }
+      time_remove_task_relation: {
+        Args: {
+          p_expected_revision: number
+          p_relation_id: string
+          p_task_id: string
+          p_workspace_id: string
+        }
+        Returns: undefined
+      }
+      time_reorder_plans: {
+        Args: {
+          p_items: Json
+          p_member_id: string
+          p_plan_date: string
+          p_workspace_id: string
+        }
+        Returns: {
+          canceled_at: string | null
+          closed_by_event_id: string | null
+          completed_at: string | null
+          created_at: string
+          created_by: string | null
+          deleted_at: string | null
+          duration_minutes: number | null
+          estimate_minutes: number | null
+          hidden_by_series: boolean
+          id: string
+          is_exception: boolean
+          is_read_only: boolean
+          kind: string
+          location: string | null
+          member_id: string
+          notes: string | null
+          occurrence_date: string | null
+          plan_date: string
+          priority_override: number | null
+          reminder_schedule_changed_at: string
+          revision: number
+          series_id: string | null
+          sort_order: number
+          source: string
+          span_days: number
+          starts_at: string | null
+          task_id: string | null
+          team_id: string
+          time_mode: string
+          time_zone: string
+          title: string | null
+          updated_at: string
+          updated_by: string | null
+          visibility: string
+          workspace_id: string
+        }[]
+        SetofOptions: {
+          from: "*"
+          to: "time_plans"
+          isOneToOne: false
+          isSetofReturn: true
+        }
+      }
+      time_reorder_project: {
+        Args: {
+          p_before_id?: string
+          p_expected_revision: number
+          p_project_id: string
+          p_workspace_id: string
+        }
+        Returns: undefined
+      }
+      time_reorder_task_batch: {
+        Args: {
+          p_actor: string
+          p_batch_id: string
+          p_items: Json
+          p_scope: Json
+          p_workspace_id: string
+        }
+        Returns: Json
+      }
+      time_reorder_weekly_goal: {
+        Args: {
+          p_before_id?: string
+          p_expected_revision: number
+          p_goal_id: string
+          p_workspace_id: string
+        }
+        Returns: undefined
+      }
+      time_report: {
+        Args: {
+          p_filter?: Json
+          p_from: string
+          p_group_by?: string
+          p_member_ids: string[]
+          p_to: string
+        }
+        Returns: Json
+      }
+      time_require_draft_agent: {
+        Args: { p_workspace_id: string }
+        Returns: {
+          agent_member_id: string
+          consented_team_id: string | null
+          created_at: string
+          grant_id: string
+          registered_by_member_id: string
+          revoke_reason: string | null
+          revoked_at: string | null
+          revoked_by_member_id: string | null
+          scopes: string[]
+          sponsor_member_id: string
+          workspace_id: string
+        }
+        SetofOptions: {
+          from: "*"
+          to: "time_agent_grants"
+          isOneToOne: true
+          isSetofReturn: false
+        }
+      }
+      time_require_label_scope: {
+        Args: { p_team_id: string; p_workspace_id: string }
+        Returns: undefined
+      }
+      time_require_plan_editor: {
+        Args: {
+          p_actor: string
+          p_member_id: string
+          p_team_id: string
+          p_workspace_id: string
+        }
+        Returns: undefined
+      }
+      time_require_task_team: {
+        Args: { p_team_id: string; p_workspace_id: string }
+        Returns: undefined
+      }
+      time_require_work_bounds: {
+        Args: { p_end: string; p_start: string }
+        Returns: undefined
+      }
+      time_resolve_draft_args: {
+        Args: { p_op: Database["public"]["Tables"]["time_draft_ops"]["Row"] }
+        Returns: Json
+      }
+      time_resolve_plan_schedule: {
+        Args: {
+          p_patch: Json
+          p_plan: Database["public"]["Tables"]["time_plans"]["Row"]
+          p_task_estimate: number
+        }
+        Returns: {
+          canceled_at: string | null
+          closed_by_event_id: string | null
+          completed_at: string | null
+          created_at: string
+          created_by: string | null
+          deleted_at: string | null
+          duration_minutes: number | null
+          estimate_minutes: number | null
+          hidden_by_series: boolean
+          id: string
+          is_exception: boolean
+          is_read_only: boolean
+          kind: string
+          location: string | null
+          member_id: string
+          notes: string | null
+          occurrence_date: string | null
+          plan_date: string
+          priority_override: number | null
+          reminder_schedule_changed_at: string
+          revision: number
+          series_id: string | null
+          sort_order: number
+          source: string
+          span_days: number
+          starts_at: string | null
+          task_id: string | null
+          team_id: string
+          time_mode: string
+          time_zone: string
+          title: string | null
+          updated_at: string
+          updated_by: string | null
+          visibility: string
+          workspace_id: string
+        }
+        SetofOptions: {
+          from: "*"
+          to: "time_plans"
+          isOneToOne: true
+          isSetofReturn: false
+        }
+      }
+      time_restore_catalog_item: {
+        Args: {
+          p_expected_revision: number
+          p_id: string
+          p_kind: string
+          p_workspace_id: string
+        }
+        Returns: undefined
+      }
+      time_restore_task: {
+        Args: {
+          p_expected_revision: number
+          p_task_id: string
+          p_workspace_id: string
+        }
+        Returns: undefined
+      }
+      time_restore_trash_item: {
+        Args: {
+          p_expected_revision: number
+          p_id: string
+          p_kind: string
+          p_mode: string
+          p_workspace_id: string
+        }
+        Returns: undefined
+      }
+      time_resume_series_plans: {
+        Args: {
+          p_series: Database["public"]["Tables"]["time_recurrence_series"]["Row"]
+          p_today: string
+        }
+        Returns: undefined
+      }
+      time_save_notification_preferences: {
+        Args: { p_patch: Json; p_workspace_id: string }
+        Returns: undefined
+      }
+      time_save_planner_preferences: {
+        Args: { p_patch: Json; p_workspace_id: string }
+        Returns: {
+          created_at: string
+          created_by: string
+          default_slot_minutes: number
+          goal_minutes: number
+          goals_grouping: string
+          member_id: string
+          morning_digest_enabled: boolean
+          morning_digest_time: string
+          planner_agenda: string
+          planner_sort: string
+          reminder_offsets_minutes: number[]
+          reminders_enabled: boolean
+          reminders_updated_at: string
+          revision: number
+          today_goals_collapsed: boolean
+          updated_at: string
+          updated_by: string
+          work_weekdays: number[]
+          workspace_id: string
+        }
+        SetofOptions: {
+          from: "*"
+          to: "time_planner_preferences"
+          isOneToOne: true
+          isSetofReturn: false
+        }
+      }
+      time_save_workflow_state: {
+        Args: { p_state: Json; p_team_id: string; p_workspace_id: string }
+        Returns: string
+      }
       time_seed_workflow_states: {
         Args: { p_team_id: string }
+        Returns: undefined
+      }
+      time_select_work_plan: {
+        Args: {
+          p_actor: string
+          p_plan_id: string
+          p_task_id: string
+          p_workspace_id: string
+        }
+        Returns: {
+          canceled_at: string | null
+          closed_by_event_id: string | null
+          completed_at: string | null
+          created_at: string
+          created_by: string | null
+          deleted_at: string | null
+          duration_minutes: number | null
+          estimate_minutes: number | null
+          hidden_by_series: boolean
+          id: string
+          is_exception: boolean
+          is_read_only: boolean
+          kind: string
+          location: string | null
+          member_id: string
+          notes: string | null
+          occurrence_date: string | null
+          plan_date: string
+          priority_override: number | null
+          reminder_schedule_changed_at: string
+          revision: number
+          series_id: string | null
+          sort_order: number
+          source: string
+          span_days: number
+          starts_at: string | null
+          task_id: string | null
+          team_id: string
+          time_mode: string
+          time_zone: string
+          title: string | null
+          updated_at: string
+          updated_by: string | null
+          visibility: string
+          workspace_id: string
+        }
+        SetofOptions: {
+          from: "*"
+          to: "time_plans"
+          isOneToOne: true
+          isSetofReturn: false
+        }
+      }
+      time_send_test_notification: {
+        Args: { p_workspace_id: string }
+        Returns: string
+      }
+      time_series_for_update: {
+        Args: {
+          p_actor: string
+          p_expected_revision: number
+          p_series_id: string
+          p_workspace_id: string
+        }
+        Returns: {
+          anchor_date: string
+          created_at: string
+          created_by: string
+          deleted_at: string | null
+          direction_id: string | null
+          duration_minutes: number | null
+          enabled: boolean
+          end_count: number | null
+          end_date: string | null
+          end_kind: string
+          estimate_minutes: number | null
+          frequency: string
+          id: string
+          interval: number
+          kind: string
+          location: string | null
+          materialized_through: string | null
+          member_id: string
+          month_ordinal: number | null
+          monthly_pattern: string | null
+          notes: string | null
+          preset: string
+          priority_override: number | null
+          project_id: string | null
+          revision: number
+          split_from_series_id: string | null
+          start_time: string | null
+          task_defaults: Json
+          task_priority: number
+          team_id: string
+          time_mode: string
+          time_zone: string
+          title: string
+          updated_at: string
+          updated_by: string
+          weekdays: number[]
+          workspace_id: string
+        }
+        SetofOptions: {
+          from: "*"
+          to: "time_recurrence_series"
+          isOneToOne: true
+          isSetofReturn: false
+        }
+      }
+      time_set_catalog_trash: {
+        Args: {
+          p_expected_revision: number
+          p_id: string
+          p_kind: string
+          p_restore: boolean
+          p_workspace_id: string
+        }
         Returns: undefined
       }
       time_set_member_active: {
@@ -4345,11 +10282,362 @@ export type Database = {
         Args: { p_member_id: string; p_role: string; p_workspace_id: string }
         Returns: undefined
       }
+      time_set_project_lead: {
+        Args: {
+          p_expected_revision: number
+          p_lead_member_id: string
+          p_project_id: string
+          p_workspace_id: string
+        }
+        Returns: undefined
+      }
+      time_set_task_label: {
+        Args: {
+          p_assigned: boolean
+          p_expected_revision: number
+          p_label_id: string
+          p_task_id: string
+          p_workspace_id: string
+        }
+        Returns: undefined
+      }
+      time_set_task_trash: {
+        Args: {
+          p_expected_revision: number
+          p_keep_children: boolean
+          p_restore: boolean
+          p_task_id: string
+          p_workspace_id: string
+        }
+        Returns: undefined
+      }
       time_set_team_membership: {
         Args: {
           p_member_id: string
           p_team_id: string
           p_team_role: string
+          p_workspace_id: string
+        }
+        Returns: undefined
+      }
+      time_share_project_team: {
+        Args: { p_member_id: string; p_project_id: string }
+        Returns: boolean
+      }
+      time_split_long_timer_intervals: {
+        Args: {
+          p_now: string
+          p_timer: Database["public"]["Tables"]["time_timer_state"]["Row"]
+          p_zone: string
+        }
+        Returns: undefined
+      }
+      time_task_activity_group: {
+        Args: { p_task_id: string }
+        Returns: {
+          group_id: string
+          group_kind: string
+          undo_of_id: string
+        }[]
+      }
+      time_task_append_order: {
+        Args: {
+          p_direction_id: string
+          p_parent_task_id: string
+          p_project_id: string
+          p_team_id: string
+          p_workspace_id: string
+        }
+        Returns: number
+      }
+      time_task_batch_active: {
+        Args: { p_workspace_id: string }
+        Returns: {
+          actor_member_id: string
+          created_at: string
+          id: string
+          phase: string
+          reorder_scope: Json | null
+          sibling_ids: string[] | null
+          undo_group_id: string | null
+          workspace_id: string
+        }
+        SetofOptions: {
+          from: "*"
+          to: "time_task_batches"
+          isOneToOne: true
+          isSetofReturn: false
+        }
+      }
+      time_task_batch_capture: {
+        Args: { p_batch_id: string; p_task_ids: string[] }
+        Returns: undefined
+      }
+      time_task_batch_family_ids: {
+        Args: { p_root_id: string; p_workspace_id: string }
+        Returns: string[]
+      }
+      time_task_batch_label_ids: {
+        Args: { p_task_id: string }
+        Returns: string[]
+      }
+      time_task_batch_sibling_ids: {
+        Args: { p_scope: Json; p_workspace_id: string }
+        Returns: string[]
+      }
+      time_task_batch_undo_event: {
+        Args: { p_kind: string; p_task_id: string }
+        Returns: string
+      }
+      time_task_batch_undo_fields: {
+        Args: { p_task_id: string }
+        Returns: Json
+      }
+      time_task_default_state: {
+        Args: { p_team_id: string; p_type: string; p_workspace_id: string }
+        Returns: string
+      }
+      time_task_descendants: {
+        Args: { p_task_id: string; p_workspace_id: string }
+        Returns: {
+          depth: number
+          id: string
+        }[]
+      }
+      time_task_fact: {
+        Args: { p_include_subtasks?: boolean; p_task_ids: string[] }
+        Returns: {
+          own_seconds: number
+          task_id: string
+          work_seconds: number
+        }[]
+      }
+      time_task_member_is_eligible: {
+        Args: {
+          p_kind: string
+          p_member_id: string
+          p_team_id: string
+          p_workspace_id: string
+        }
+        Returns: boolean
+      }
+      time_task_original: {
+        Args: { p_task_id: string; p_workspace_id: string }
+        Returns: string
+      }
+      time_task_parent: {
+        Args: { p_parent_task_id: string; p_workspace_id: string }
+        Returns: {
+          archived_at: string | null
+          assignee_member_id: string | null
+          canceled_at: string | null
+          color_index: number | null
+          completed_at: string | null
+          created_at: string
+          created_by: string | null
+          creator_member_id: string | null
+          cycle_id: string | null
+          delegate_member_id: string | null
+          deleted_at: string | null
+          description: string | null
+          direction_id: string | null
+          due_date: string | null
+          estimate: number | null
+          id: string
+          is_unplanned: boolean
+          milestone_id: string | null
+          number: number
+          origin_draft_id: string | null
+          parent_task_id: string | null
+          priority: number
+          project_id: string | null
+          revision: number
+          sort_order: number
+          source_series_id: string | null
+          started_at: string | null
+          state_id: string
+          team_id: string
+          title: string
+          unplanned_on: string | null
+          updated_at: string
+          updated_by: string | null
+          workspace_id: string
+        }
+        SetofOptions: {
+          from: "*"
+          to: "time_tasks"
+          isOneToOne: true
+          isSetofReturn: false
+        }
+      }
+      time_task_system_change: {
+        Args: { p_after: Json; p_before: Json }
+        Returns: boolean
+      }
+      time_timer_add_session: {
+        Args: {
+          p_action: Json
+          p_started: string
+          p_timer: Database["public"]["Tables"]["time_timer_state"]["Row"]
+          p_tz: string
+        }
+        Returns: {
+          created_at: string
+          created_by: string | null
+          deleted_at: string | null
+          finished_at: string | null
+          id: string
+          is_unplanned: boolean
+          member_id: string
+          note: string | null
+          origin_draft_id: string | null
+          parallel_group_id: string | null
+          plan_id: string | null
+          plan_snapshot: Json | null
+          revision: number
+          source: string
+          started_at: string
+          task_id: string | null
+          title: string | null
+          updated_at: string
+          updated_by: string | null
+          workspace_id: string
+        }
+        SetofOptions: {
+          from: "*"
+          to: "time_work_sessions"
+          isOneToOne: true
+          isSetofReturn: false
+        }
+      }
+      time_timer_close_sessions: {
+        Args: {
+          p_actor: string
+          p_at: string
+          p_finish: boolean
+          p_reason: string
+          p_session_id: string
+          p_timer: Database["public"]["Tables"]["time_timer_state"]["Row"]
+        }
+        Returns: undefined
+      }
+      time_timer_log: {
+        Args: {
+          p_at: string
+          p_device: string
+          p_kind: string
+          p_session_id: string
+          p_timer: Database["public"]["Tables"]["time_timer_state"]["Row"]
+        }
+        Returns: undefined
+      }
+      time_timer_open_intervals: {
+        Args: {
+          p_actor: string
+          p_at: string
+          p_group: string
+          p_member: string
+          p_tz: string
+        }
+        Returns: undefined
+      }
+      time_timer_resolve_notices: {
+        Args: {
+          p_at: string
+          p_timer: Database["public"]["Tables"]["time_timer_state"]["Row"]
+        }
+        Returns: undefined
+      }
+      time_timer_snapshot: {
+        Args: { p_actor: string; p_workspace_id: string }
+        Returns: Json
+      }
+      time_touch_live_update: {
+        Args: { p_feature: string; p_scope_id: string; p_workspace_id: string }
+        Returns: undefined
+      }
+      time_transfer_series_plans: {
+        Args: {
+          p_next: Database["public"]["Tables"]["time_recurrence_series"]["Row"]
+          p_old: Database["public"]["Tables"]["time_recurrence_series"]["Row"]
+          p_reset: boolean
+          p_today: string
+        }
+        Returns: undefined
+      }
+      time_trash_catalog_item: {
+        Args: {
+          p_expected_revision: number
+          p_id: string
+          p_kind: string
+          p_workspace_id: string
+        }
+        Returns: undefined
+      }
+      time_trash_catalog_with_options: {
+        Args: {
+          p_expected_revision: number
+          p_id: string
+          p_keep_tasks: boolean
+          p_kind: string
+          p_workspace_id: string
+        }
+        Returns: undefined
+      }
+      time_trash_scope: {
+        Args: {
+          p_deleted_at: string
+          p_id: string
+          p_include_all: boolean
+          p_kind: string
+          p_workspace_id: string
+        }
+        Returns: {
+          depth: number
+          id: string
+          kind: string
+        }[]
+      }
+      time_trash_task: {
+        Args: {
+          p_expected_revision: number
+          p_keep_children?: boolean
+          p_task_id: string
+          p_workspace_id: string
+        }
+        Returns: undefined
+      }
+      time_undo_task_batch: {
+        Args: { p_group_id: string; p_workspace_id: string }
+        Returns: undefined
+      }
+      time_undo_task_completion: {
+        Args: { p_completion_id: string; p_workspace_id: string }
+        Returns: undefined
+      }
+      time_union_seconds: {
+        Args: {
+          p_filter?: Json
+          p_from: string
+          p_member_ids: string[]
+          p_to: string
+        }
+        Returns: number
+      }
+      time_update_direction: {
+        Args: {
+          p_direction_id: string
+          p_expected_revision: number
+          p_patch: Json
+          p_workspace_id: string
+        }
+        Returns: undefined
+      }
+      time_update_label: {
+        Args: {
+          p_expected_revision: number
+          p_label_id: string
+          p_patch: Json
           p_workspace_id: string
         }
         Returns: undefined
@@ -4362,8 +10650,52 @@ export type Database = {
         Args: { p_member_id: string; p_patch: Json; p_workspace_id: string }
         Returns: undefined
       }
+      time_update_project: {
+        Args: {
+          p_expected_revision: number
+          p_patch: Json
+          p_project_id: string
+          p_workspace_id: string
+        }
+        Returns: undefined
+      }
+      time_update_project_strategy: {
+        Args: {
+          p_expected_revision: number
+          p_patch: Json
+          p_project_id: string
+          p_workspace_id: string
+        }
+        Returns: undefined
+      }
+      time_update_strategy_settings: {
+        Args: {
+          p_expected_revision: number
+          p_patch: Json
+          p_workspace_id: string
+        }
+        Returns: undefined
+      }
+      time_update_task: {
+        Args: {
+          p_expected_revision: number
+          p_patch: Json
+          p_task_id: string
+          p_workspace_id: string
+        }
+        Returns: undefined
+      }
       time_update_team: {
         Args: { p_patch: Json; p_team_id: string; p_workspace_id: string }
+        Returns: undefined
+      }
+      time_update_weekly_goal: {
+        Args: {
+          p_expected_revision: number
+          p_goal_id: string
+          p_patch: Json
+          p_workspace_id: string
+        }
         Returns: undefined
       }
       time_update_workspace: {
@@ -4374,6 +10706,121 @@ export type Database = {
         }
         Returns: undefined
       }
+      time_validate_draft_args: {
+        Args: { p_args: Json; p_type: string }
+        Returns: undefined
+      }
+      time_validate_plan_fields: {
+        Args: { p_fields: Json; p_type: string }
+        Returns: undefined
+      }
+      time_validate_project_reminder: {
+        Args: { p_has_options: boolean; p_rule: Json }
+        Returns: undefined
+      }
+      time_validate_strategy_patch: {
+        Args: { p_keys: string[]; p_patch: Json }
+        Returns: undefined
+      }
+      time_validate_task_batch: {
+        Args: { p_action: Json; p_items: Json }
+        Returns: undefined
+      }
+      time_validate_task_patch: {
+        Args: { p_creating: boolean; p_patch: Json }
+        Returns: undefined
+      }
+      time_work_interval_snapshot: {
+        Args: {
+          p_interval: Database["public"]["Tables"]["time_work_intervals"]["Row"]
+          p_session: Database["public"]["Tables"]["time_work_sessions"]["Row"]
+        }
+        Returns: {
+          closed_reason: string | null
+          created_at: string
+          created_by: string | null
+          deleted_at: string | null
+          direction_id_snapshot: string | null
+          direction_name_snapshot: string | null
+          end_at: string | null
+          hidden_by_session: boolean
+          id: string
+          is_edited: boolean
+          is_time_approximate: boolean
+          member_id: string
+          needs_review: boolean
+          parallel_group_id: string | null
+          project_id_snapshot: string | null
+          project_name_snapshot: string | null
+          revision: number
+          session_id: string
+          source: string
+          start_at: string
+          task_id_snapshot: string | null
+          task_identifier_snapshot: string | null
+          task_title_snapshot: string | null
+          team_id_snapshot: string | null
+          team_name_snapshot: string | null
+          tz: string
+          updated_at: string
+          updated_by: string | null
+          workspace_id: string
+        }
+        SetofOptions: {
+          from: "*"
+          to: "time_work_intervals"
+          isOneToOne: true
+          isSetofReturn: false
+        }
+      }
+      time_work_mark_unplanned: {
+        Args: {
+          p_actor: string
+          p_session: Database["public"]["Tables"]["time_work_sessions"]["Row"]
+          p_zone: string
+        }
+        Returns: undefined
+      }
+      time_work_ranges: {
+        Args: {
+          p_filter: Json
+          p_from: string
+          p_member_ids: string[]
+          p_to: string
+        }
+        Returns: {
+          direction_id_snapshot: string
+          direction_name_snapshot: string
+          end_at: string
+          interval_id: string
+          is_edited: boolean
+          is_parallel: boolean
+          is_running: boolean
+          is_time_approximate: boolean
+          is_unplanned: boolean
+          member_id: string
+          needs_review: boolean
+          note: string
+          plan_id: string
+          project_id_snapshot: string
+          project_name_snapshot: string
+          revision: number
+          session_id: string
+          session_revision: number
+          source: string
+          start_at: string
+          task_id: string
+          task_id_snapshot: string
+          task_identifier_snapshot: string
+          task_title_snapshot: string
+          team_id_snapshot: string
+          team_name_snapshot: string
+          title: string
+          tz: string
+          workspace_id: string
+        }[]
+      }
+      time_work_seconds: { Args: { p_work: unknown }; Returns: number }
       undo_dose_intake: {
         Args: { p_dose_event_id: string }
         Returns: undefined

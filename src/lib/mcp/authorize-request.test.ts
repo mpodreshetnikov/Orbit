@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   buildErrorRedirectUrl,
   buildSuccessRedirectUrl,
@@ -40,6 +40,54 @@ function params(overrides: Record<string, string | null> = {}) {
 }
 
 describe("validateAuthorizeRequest", () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  it("requires explicit Time authorization even for a registered Time client", () => {
+    vi.stubEnv("MCP_SERVER_ENABLED", "1");
+    vi.stubEnv("MCP_TIME_ENABLED", "1");
+    const timeClient = { ...client, scope: "time:read time:draft" };
+    expect(validateAuthorizeRequest(params({ scope: null }), timeClient)).toMatchObject({
+      kind: "redirect",
+      error: "invalid_scope",
+    });
+    expect(validateAuthorizeRequest(params({ scope: timeClient.scope }), timeClient)).toMatchObject(
+      {
+        kind: "ok",
+        request: { scope: "time:read time:draft" },
+      },
+    );
+    vi.stubEnv("MCP_TIME_ENABLED", "");
+    expect(validateAuthorizeRequest(params({ scope: timeClient.scope }), timeClient)).toMatchObject(
+      {
+        kind: "redirect",
+        error: "invalid_scope",
+      },
+    );
+  });
+
+  it.each(["time:read health:read", "time:read money:read", "time:draft", "time:write"])(
+    "rejects the Time scope set %s before narrowing to the client scope",
+    (scope) => {
+      vi.stubEnv("MCP_SERVER_ENABLED", "1");
+      vi.stubEnv("MCP_TIME_ENABLED", "1");
+      expect(validateAuthorizeRequest(params({ scope }), { ...client, scope })).toMatchObject({
+        kind: "redirect",
+        error: "invalid_scope",
+      });
+    },
+  );
+  it.each([
+    ["a mixed request after narrowing to Time read", "time:read health:read", "time:read"],
+    ["a dedicated request narrowed to draft only", "time:read time:draft", "time:draft"],
+  ])("rejects %s", (_label, scope, registeredScope) => {
+    vi.stubEnv("MCP_SERVER_ENABLED", "1");
+    vi.stubEnv("MCP_TIME_ENABLED", "1");
+
+    expect(
+      validateAuthorizeRequest(params({ scope }), { ...client, scope: registeredScope }),
+    ).toMatchObject({ kind: "redirect", error: "invalid_scope", state: "state-1" });
+  });
+
   it("accepts a well-formed request", () => {
     const result = validateAuthorizeRequest(params(), client);
 
@@ -81,11 +129,14 @@ describe("validateAuthorizeRequest", () => {
   });
 
   it.each([
-    ["missing client_id", { client_id: null }],
-    ["missing redirect_uri", { redirect_uri: null }],
-  ])("is fatal when %s", (_label, overrides) => {
-    const result = validateAuthorizeRequest(params(overrides), client);
-    expect(result.kind).toBe("fatal");
+    ["client_id", "Missing client_id."],
+    ["redirect_uri", "Missing redirect_uri."],
+  ])("returns an in-page error for a missing %s", (key, description) => {
+    expect(validateAuthorizeRequest(params({ [key]: null }), client)).toEqual({
+      kind: "fatal",
+      error: "invalid_request",
+      description,
+    });
   });
 
   it.each([
@@ -138,6 +189,32 @@ describe("validateAuthorizeRequest", () => {
     if (result.kind !== "ok") return;
     expect(result.request.scope).toBe("health:read health:write");
   });
+
+  it("uses only the non-Time defaults when no scope tokens are requested", () => {
+    const registered = { ...client, scope: "  health:read\t\n time:read  health:write " };
+    expect(validateAuthorizeRequest(params({ scope: "  \t " }), registered)).toMatchObject({
+      kind: "ok",
+      request: { scope: "health:read health:write" },
+    });
+  });
+
+  it("rejects omitted scopes when the registered scope contains only whitespace", () => {
+    const registered = { ...client, scope: " \t " };
+    expect(validateAuthorizeRequest(params({ scope: null }), registered)).toMatchObject({
+      kind: "redirect",
+      error: "invalid_scope",
+      state: "state-1",
+    });
+  });
+
+  it("intersects whitespace-separated scopes while preserving the requested order", () => {
+    const registered = { ...client, scope: " health:read\t\n health:write " };
+    const scope = " health:write  \t health:read ";
+    expect(validateAuthorizeRequest(params({ scope }), registered)).toMatchObject({
+      kind: "ok",
+      request: { scope: "health:write health:read" },
+    });
+  });
 });
 
 describe("redirect builders", () => {
@@ -166,6 +243,12 @@ describe("redirect builders", () => {
     expect(url.searchParams.get("error_description")).toBe("PKCE is required.");
     expect(url.searchParams.get("state")).toBe("state-1");
   });
+
+  it("omits state on an error redirect when the client did not send one", () => {
+    const url = new URL(buildErrorRedirectUrl(REDIRECT_URI, "invalid_scope", "Unavailable.", null));
+    expect(url.searchParams.get("error")).toBe("invalid_scope");
+    expect(url.searchParams.has("state")).toBe(false);
+  });
 });
 
 describe("isAcceptableRedirectUri", () => {
@@ -173,6 +256,7 @@ describe("isAcceptableRedirectUri", () => {
     "https://claude.ai/api/mcp/auth_callback",
     "http://localhost:6274/oauth/callback",
     "http://127.0.0.1:8080/cb",
+    "http://[::1]:8080/cb",
   ])("accepts %s", (value) => {
     expect(isAcceptableRedirectUri(value)).toBe(true);
   });
@@ -181,6 +265,7 @@ describe("isAcceptableRedirectUri", () => {
     ["plaintext http on a public host", "http://evil.example/cb"],
     ["a fragment", "https://claude.ai/cb#frag"],
     ["a non-http scheme", "javascript:alert(1)"],
+    ["FTP on loopback", "ftp://localhost/cb"],
     ["a data URL", "data:text/html,hi"],
     ["nonsense", "not-a-url"],
   ])("rejects %s", (_label, value) => {

@@ -135,6 +135,7 @@ assemble_functions() {
     { echo "{"; cat; echo "}"; } >"$out/functions/deno.jsonc"
   # _shared/database.types.ts re-exports ../../db/database.types.ts, i.e. supabase/db.
   cp "$ORBIT_ROOT/supabase/db/database.types.ts" "$out/db/database.types.ts"
+  cp "$ORBIT_ROOT/supabase/calendar-credentials.ts" "$out/calendar-credentials.ts"
   cp "$DEPLOY_DIR/functions.Dockerfile" "$out/Dockerfile"
   cp "$DEPLOY_DIR/functions-warm.sh" "$out/warm.sh"
   # The runtime upstream pins for this release, so the functions run on what upstream tested.
