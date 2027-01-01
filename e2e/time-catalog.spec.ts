@@ -47,8 +47,10 @@ test("Time keeps a project, its nested directions, and its weekly goal through r
   const title = "Finish the first session";
   const monday = "2026-01-05";
   const button = (name: string) => page.getByRole("button", { name, exact: true });
-  const projectButton = page.getByRole("button", { name: new RegExp(`^${project} PRJ-\\d+$`) });
+  const projectButton = page.getByRole("button", { name: new RegExp(`^${project} PRJ-\\d+\\b`) });
   const projectHeading = page.getByRole("heading", { name: project, exact: true });
+  const catalogSearch = page.getByLabel("Find a project", { exact: true });
+  const directionSearch = page.getByLabel("Find a task or direction", { exact: true });
   const dialog = page.getByRole("dialog");
   const goal = page.getByRole("checkbox", { name: title, exact: true });
   const trashRow = page.getByRole("listitem").filter({ has: button(`Actions for ${project}`) });
@@ -94,12 +96,13 @@ test("Time keeps a project, its nested directions, and its weekly goal through r
     await dialog.getByLabel("Project name", { exact: true }).fill(project);
     await submit("Create");
     created = true;
-    await projectButton.click();
     await expect(projectHeading).toBeVisible();
 
     await createDirection(parent);
     await createDirection(child, parent);
     const parentRow = page.getByRole("listitem").filter({ has: button(`Actions for ${parent}`) });
+    await expect(parentRow.getByText(child, { exact: true })).toHaveCount(0);
+    await button("Expand all").click();
     await expect(parentRow.getByText(child, { exact: true })).toBeVisible();
 
     await button("New weekly goal").click();
@@ -120,10 +123,28 @@ test("Time keeps a project, its nested directions, and its weekly goal through r
 
     await page.reload();
     await openProjects();
+    const query = `  ${project.toUpperCase()}  `;
+    await catalogSearch.fill(query);
+    await expect(projectButton).toContainText("2 open directions");
     await projectButton.click();
     await expect(parentRow.getByText(child, { exact: true })).toBeVisible();
     await page.getByLabel("Week starts on", { exact: true }).fill(monday);
     await expect(goal).toBeChecked();
+
+    await directionSearch.fill(child.toUpperCase());
+    await expect(button("Collapse all")).toBeDisabled();
+    await button(`Actions for ${project}`).click();
+    await page.getByRole("menuitem", { name: "Project tasks", exact: true }).click();
+    await expect(
+      page.getByRole("button", { name: "Time sections, current section Tasks" }),
+    ).toBeVisible();
+    await button("Back to projects").click();
+    await expect(directionSearch).toHaveValue(child.toUpperCase());
+    await expect(goal).toBeChecked();
+    await button("Back to projects").click();
+    await expect(catalogSearch).toHaveValue(query);
+    await expect(projectButton).toBeFocused();
+    await projectButton.click();
 
     await projectAction("Move to trash");
     await expect(projectHeading).toHaveCount(0);

@@ -2,7 +2,7 @@
 
 import React, { useEffect, useState } from "react";
 import { useTranslations } from "next-intl";
-import { ChevronDown, Layers, LockKeyhole, Plus, UserPlus } from "lucide-react";
+import { ArrowLeft, ChevronDown, Layers, LockKeyhole, Plus, UserPlus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -23,7 +23,7 @@ import {
   type TimeWorkspace,
 } from "@/hooks/use-time-workspace";
 import { TimeCatalog } from "./catalog";
-import { TimeTasksWithFeatures } from "./tasks";
+import { TimeTasksWithFeatures, type TaskListSettings } from "./tasks";
 import { TeamProcessEntry } from "./team-process";
 import { TimeTrash } from "./trash";
 import { TimeInbox } from "./time-inbox";
@@ -70,7 +70,7 @@ export default function TimePage() {
         </Button>
       </section>
     );
-  return <WorkspaceTabs key={data.me.id} data={data} />;
+  return <WorkspaceTabs key={`${data.workspace.id}:${data.me.id}`} data={data} />;
 }
 
 function opensInbox(
@@ -96,6 +96,7 @@ function WorkspaceTabs({ data }: Context) {
   const [tab, setTab] = useState<TimeSection>(
     route && !opensInbox(route) ? route.section : defaultTab,
   );
+  const [projectsVisited, setProjectsVisited] = useState(tab === "projects");
   const [inboxOpen, setInboxOpen] = useState(() => opensInbox(route));
   useEffect(() => {
     function restoreRoute() {
@@ -128,6 +129,7 @@ function WorkspaceTabs({ data }: Context) {
     create: boolean;
     directionId?: string;
   }>();
+  const mainTaskList = useState<TaskListSettings>();
   const sections = (
     [
       "today",
@@ -161,6 +163,7 @@ function WorkspaceTabs({ data }: Context) {
     const section = sections.find((key) => key === value);
     if (!section) return;
     clearRoute();
+    if (section === "projects") setProjectsVisited(true);
     setTab(section);
     setTrashEntry(undefined);
     setGoalEntry(undefined);
@@ -213,23 +216,39 @@ function WorkspaceTabs({ data }: Context) {
         <TabsContent value="teams">
           <Directory data={data} teams />
         </TabsContent>
-        <TabsContent value="projects">
-          <TimeCatalog
-            data={data}
-            initialWeek={trashEntry?.origin === "projects" ? trashEntry.week : undefined}
-            onOpenTrash={(week, kind) => openTrash({ origin: "projects", week, kind })}
-            onOpenGoal={openGoal}
-            onShowTasks={(id, create, directionId) => {
-              clearRoute();
-              setProjectContext({ id, create, directionId });
-              setTab("tasks");
-            }}
-          />
-        </TabsContent>
+        {projectsVisited && (
+          <TabsContent value="projects" forceMount hidden={tab !== "projects"}>
+            <TimeCatalog
+              data={data}
+              active={tab === "projects"}
+              initialWeek={trashEntry?.origin === "projects" ? trashEntry.week : undefined}
+              onOpenTrash={(week, kind) => openTrash({ origin: "projects", week, kind })}
+              onOpenGoal={openGoal}
+              onShowTasks={(id, create, directionId) => {
+                clearRoute();
+                setProjectContext({ id, create, directionId });
+                setTab("tasks");
+              }}
+            />
+          </TabsContent>
+        )}
         <TabsContent value="tasks">
+          {projectContext && (
+            <Button
+              variant="ghost"
+              size="sm"
+              className="mb-3"
+              onClick={() => changeSection("projects")}
+            >
+              <ArrowLeft aria-hidden />
+              {t("catalog.back")}
+            </Button>
+          )}
           <TimeTasksWithFeatures
+            key={projectContext ? `project:${projectContext.id}` : "main"}
             data={data}
             projectContext={projectContext}
+            mainListState={projectContext ? undefined : mainTaskList}
             onOpenTrash={() => openTrash({ origin: "tasks", kind: "task" })}
             onOpenGoal={openGoal}
           />

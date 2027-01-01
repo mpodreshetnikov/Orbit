@@ -1,7 +1,15 @@
 import postcss from "postcss";
 import tailwindcss from "tailwindcss";
 import React from "react";
-import { cleanup, createEvent, fireEvent, render, screen, within } from "@testing-library/react";
+import {
+  cleanup,
+  createEvent,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { NextIntlClientProvider } from "next-intl";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -12,11 +20,13 @@ import {
   type CatalogGoal,
   type CatalogProject,
 } from "@/hooks/use-time-catalog";
+import type { TimeTask, TimeTasksData } from "@/hooks/use-time-tasks";
 import { mondayFor } from "./catalog-dialog";
 import { TimeCatalog } from "./catalog";
 
 const hooks = vi.hoisted(() => ({
   useTimeCatalog: vi.fn(),
+  useTimeTasks: vi.fn(),
   useTimeCatalogMutation: vi.fn(),
   useCatalogTrashPreview: vi.fn(),
 }));
@@ -31,6 +41,31 @@ vi.mock("@/hooks/use-time-catalog", async (load) => {
     useTimeCatalogMutation: hooks.useTimeCatalogMutation,
   };
 });
+
+vi.mock("@/hooks/use-time-tasks", () => ({ useTimeTasks: hooks.useTimeTasks }));
+vi.mock("./project-task-row", () => ({
+  ProjectTaskRowsProvider: ({ children }: { children: React.ReactNode }) => children,
+  ProjectTaskRow: ({ task, onOpen }: { task: TimeTask; onOpen: () => void }) => (
+    <button data-project-task-title={task.id} onClick={onOpen}>
+      {task.title}
+    </button>
+  ),
+}));
+vi.mock("./project-task-dialog", () => ({
+  ProjectTaskDialog: ({
+    projectId,
+    directionId,
+    taskId,
+    onClose,
+  }: React.ComponentProps<typeof import("./project-task-dialog").ProjectTaskDialog>) => (
+    <div role="dialog" aria-label={taskId ? "Task details" : "Create task"}>
+      <p>
+        {projectId} / {directionId ?? "None"}
+      </p>
+      <button onClick={onClose}>Cancel</button>
+    </div>
+  ),
+}));
 
 const today = new Date().toISOString().slice(0, 10);
 const weekStart = mondayFor(today);
@@ -78,6 +113,54 @@ const goal: CatalogGoal = {
   deleted_at: null,
   revision: 1,
 };
+const taskFixture: TimeTask = {
+  id: "task-1",
+  team_id: "t1",
+  number: 1,
+  title: "Gather props",
+  state_id: "backlog",
+  project_id: "p1",
+  direction_id: "d2",
+  parent_task_id: null,
+  assignee_member_id: null,
+  creator_member_id: "m1",
+  delegate_member_id: null,
+  priority: 2,
+  estimate: null,
+  due_date: null,
+  revision: 1,
+  sort_order: 0,
+  archived_at: null,
+  completed_at: null,
+  canceled_at: null,
+  created_at: weekStart,
+  updated_at: weekStart,
+};
+const taskData: TimeTasksData = {
+  tasks: [
+    taskFixture,
+    { ...taskFixture, id: "task-2", title: "Send sketch", state_id: "completed" },
+    {
+      ...taskFixture,
+      id: "task-3",
+      title: "Prepare estimate",
+      project_id: null,
+      direction_id: null,
+    },
+  ],
+  identifiers: [{ task_id: taskFixture.id, identifier: "OLD-42", is_current: false }],
+  states: ["backlog", "completed"].map((type, position) => ({
+    id: type,
+    name: type,
+    type,
+    team_id: "t1",
+    color: "slate",
+    position,
+    is_type_default: true,
+    is_duplicate_state: false,
+  })),
+  teams: [],
+};
 const member = {
   id: "m1",
   kind: "human",
@@ -114,13 +197,28 @@ function show(
       teams: { project_id: string; team_id: string }[];
     }>;
     queryState?: Record<string, unknown>;
+    taskQuery?: Record<string, unknown>;
+    expandDirections?: boolean;
     mutationState?: Record<string, unknown>;
   } = {},
 ) {
-  const mutateAsync = vi.fn(async (_action: unknown) => undefined);
+  const mutateAsync = vi.fn(async (_action: unknown): Promise<string | undefined> => undefined);
   const reset = vi.fn();
   const onOpenTrash = vi.fn();
   const data = { ...defaultData, ...options.data };
+  const branchKey = `time:projects:${data.workspace.id}:${data.me.id}:p1:branches`;
+  if (options.expandDirections !== false && localStorage.getItem(branchKey) === null) {
+    localStorage.setItem(
+      branchKey,
+      JSON.stringify((options.catalog?.directions ?? [root, child]).map(({ id }) => id)),
+    );
+  }
+  hooks.useTimeTasks.mockReturnValue({
+    data: { tasks: [], identifiers: [], states: [], teams: [] } satisfies TimeTasksData,
+    isError: false,
+    refetch: vi.fn(),
+    ...options.taskQuery,
+  });
   hooks.useTimeCatalog.mockReturnValue({
     data: {
       projects: [project],
@@ -158,6 +256,8 @@ function show(
 }
 
 beforeEach(() => {
+  localStorage.clear();
+  hooks.useTimeTasks.mockReset();
   hooks.useTimeCatalog.mockReset();
   hooks.useTimeCatalogMutation.mockReset();
   hooks.useCatalogTrashPreview.mockReturnValue({
@@ -187,6 +287,64 @@ function openActions(name: string) {
 }
 
 describe("Time catalog screen", () => {
+  it("finds closed projects by code and restores the search, expansion and row focus on return", async () => {
+    const closed = { ...project, id: "p2", number: 2, name: "Studio", status: "completed" };
+    const onShowTasks = vi.fn();
+    const { user } = show({
+      catalog: { projects: [project, closed] },
+      taskQuery: { data: taskData },
+      onShowTasks,
+    });
+    expect(screen.getByRole("heading", { name: "Projects 2" })).toBeVisible();
+    expect(screen.getByRole("button", { name: /Atlas.*PRJ-1/ })).toHaveTextContent(
+      "2 open directions · 1 open task",
+    );
+    const input = screen.getByRole("textbox", { name: "Find a project" });
+    fireEvent.change(input, { target: { value: "  PRJ-2 " } });
+    expect(screen.getByRole("heading", { name: "Projects 2" })).toBeVisible();
+    expect(screen.queryByRole("button", { name: /Atlas.*PRJ-1/ })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /Studio.*PRJ-2/ }));
+    await user.click(screen.getByRole("button", { name: "Back to projects" }));
+    expect(screen.getByRole("textbox", { name: "Find a project" })).toHaveValue("  PRJ-2 ");
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: /Studio.*PRJ-2/ })).toHaveFocus(),
+    );
+    await user.click(screen.getByRole("button", { name: "Clear search" }));
+    expect(screen.queryByRole("button", { name: /Studio.*PRJ-2/ })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /No project.*1 open task/ }));
+    expect(onShowTasks).toHaveBeenCalledExactlyOnceWith("", false);
+  });
+
+  it("temporarily expands matching branches and keeps closed tasks behind Show closed", async () => {
+    const { user } = show({ expandDirections: false, taskQuery: { data: taskData } });
+    await user.click(screen.getByRole("button", { name: /Atlas.*PRJ-1/ }));
+    const branch = screen.getByRole("button", { name: "Toggle Home" });
+    expect(branch).toHaveAttribute("aria-expanded", "false");
+    const input = screen.getByRole("textbox", { name: "Find a task or direction" });
+    fireEvent.change(input, { target: { value: " old-42 " } });
+    expect(screen.getByRole("button", { name: "Expand all" })).toBeDisabled();
+    expect(branch).toHaveAttribute("aria-expanded", "true");
+    const task = screen.getByRole("button", { name: "Gather props" });
+    await user.click(task);
+    await user.click(
+      within(screen.getByRole("dialog", { name: "Task details" })).getByRole("button", {
+        name: "Cancel",
+      }),
+    );
+    await waitFor(() => expect(task).toHaveFocus());
+    expect(screen.queryByRole("button", { name: "Send sketch" })).not.toBeInTheDocument();
+    fireEvent.change(input, { target: { value: "Home / Repairs" } });
+    await user.click(screen.getByRole("switch", { name: "Show closed" }));
+    expect(screen.getByRole("button", { name: "Send sketch" })).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Clear search" }));
+    expect(branch).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByRole("button", { name: "Send sketch" })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Expand all" }));
+    expect(screen.getByRole("button", { name: "Send sketch" })).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Collapse all" }));
+    expect(branch).toHaveAttribute("aria-expanded", "false");
+  });
+
   it("keeps loading and query failure distinct, with a retry action", async () => {
     const refetch = vi.fn();
     hooks.useTimeCatalog.mockReturnValueOnce({ isPending: true });
@@ -210,6 +368,8 @@ describe("Time catalog screen", () => {
         links: [...defaultData.links, { member_id: "m1", team_id: "t2", team_role: "member" }],
       },
     });
+    const request = Promise.withResolvers<string>();
+    mutateAsync.mockReturnValueOnce(request.promise);
     await user.click(screen.getByRole("button", { name: "New project" }));
     const dialog = within(screen.getByRole("dialog"));
     await user.type(dialog.getByLabelText("Project name"), "North star");
@@ -220,12 +380,23 @@ describe("Time catalog screen", () => {
       name: "North star",
       teamId: "t2",
     });
+    expect(screen.getByRole("dialog")).toBeVisible();
+    const query = hooks.useTimeCatalog.mock.results.at(-1)!.value;
+    hooks.useTimeCatalog.mockReturnValue({
+      ...query,
+      data: {
+        ...query.data,
+        projects: [...query.data.projects, { ...project, id: "p2", number: 2, name: "North star" }],
+      },
+    });
+    request.resolve("p2");
+    expect(await screen.findByRole("heading", { name: "North star" })).toBeVisible();
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
   it("creates a nested direction and a weekly goal for the selected week", async () => {
     const { user, mutateAsync } = show();
-    await user.click(screen.getByRole("button", { name: /AtlasPRJ-1/ }));
+    await user.click(screen.getByRole("button", { name: /Atlas.*PRJ-1/ }));
     await user.click(screen.getByRole("button", { name: "New direction" }));
     let dialog = within(screen.getByRole("dialog"));
     await user.type(dialog.getByLabelText("Direction name"), "Garden");
@@ -260,7 +431,7 @@ describe("Time catalog screen", () => {
     });
     const request = Promise.withResolvers<undefined>();
     mutateAsync.mockReturnValueOnce(request.promise);
-    await user.click(screen.getByRole("button", { name: /AtlasPRJ-1/ }));
+    await user.click(screen.getByRole("button", { name: /Atlas.*PRJ-1/ }));
     const week = screen.getByLabelText("Week starts on");
     await user.click(screen.getByRole("button", { name: "New weekly goal" }));
     const dialog = within(screen.getByRole("dialog"));
@@ -284,7 +455,7 @@ describe("Time catalog screen", () => {
     const work = { ...root, id: "d3", name: "Work", sort_order: 1 };
     const plumbing = { ...child, id: "d4", parent_id: "d2", name: "Plumbing" };
     const { user, mutateAsync } = show({ catalog: { directions: [root, child, work, plumbing] } });
-    await user.click(screen.getByRole("button", { name: /AtlasPRJ-1/ }));
+    await user.click(screen.getByRole("button", { name: /Atlas.*PRJ-1/ }));
     await user.click(screen.getByRole("button", { name: "Actions for Repairs" }));
     await user.click(screen.getByRole("menuitem", { name: "Move…" }));
     const dialog = within(screen.getByRole("dialog"));
@@ -309,9 +480,9 @@ describe("Time catalog screen", () => {
   it("shows a closed branch separately and reopens it without closing its child", async () => {
     const closedRoot = { ...root, closed_at: "2026-12-01T00:00:00Z" };
     const { user, mutateAsync } = show({ catalog: { directions: [closedRoot, child] } });
-    await user.click(screen.getByRole("button", { name: /AtlasPRJ-1/ }));
+    await user.click(screen.getByRole("button", { name: /Atlas.*PRJ-1/ }));
     const closedGroup = screen.getByText("Closed directions");
-    expect(screen.getByText("Home")).not.toBeVisible();
+    expect(screen.queryByText("Home")).not.toBeInTheDocument();
     await user.click(closedGroup);
     expect(screen.getByText("Home")).toBeVisible();
     expect(screen.getByText("Repairs")).toBeVisible();
@@ -339,7 +510,7 @@ describe("Time catalog screen", () => {
       const next = { ...root, id: "d4", name: "Next", sort_order: 2 };
       const work = { ...root, id: "d3", name: "Work", sort_order: 1 };
       const { user, mutateAsync } = show({ catalog: { directions: [root, child, work, next] } });
-      await user.click(screen.getByRole("button", { name: /AtlasPRJ-1/ }));
+      await user.click(screen.getByRole("button", { name: /Atlas.*PRJ-1/ }));
       const drop = dragTo("Home", "Work", offset);
       expect(drop()).toBe(false);
       expect(mutateAsync).toHaveBeenCalledExactlyOnceWith({
@@ -362,7 +533,7 @@ describe("Time catalog screen", () => {
       const second = { ...goal, id: "g2", title: "Review", sort_order: 1 };
       const third = { ...goal, id: "g3", title: "Publish", sort_order: 2 };
       const { mutateAsync } = show({ catalog: { goals: [goal, second, third] } });
-      fireEvent.click(screen.getByRole("button", { name: /AtlasPRJ-1/ }));
+      fireEvent.click(screen.getByRole("button", { name: /Atlas.*PRJ-1/ }));
       const drop = dragTo("Finish list", "Review", offset);
       expect(drop()).toBe(false);
       expect(drop()).toBe(true);
@@ -378,7 +549,7 @@ describe("Time catalog screen", () => {
 
   it("moves a nested direction after the last root and clears its former parent", () => {
     const { mutateAsync } = show();
-    fireEvent.click(screen.getByRole("button", { name: /AtlasPRJ-1/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Atlas.*PRJ-1/ }));
     const drop = dragTo("Repairs", "Home", 80);
     expect(drop()).toBe(false);
     expect(mutateAsync).toHaveBeenCalledExactlyOnceWith({
@@ -422,7 +593,7 @@ describe("Time catalog screen", () => {
     const work = { ...root, id: "work", name: "Work" };
     const nested = { ...child, id: "roof", parent_id: child.id, name: "Roof" };
     const { mutateAsync } = show({ catalog: { directions: [root, child, nested, work] } });
-    fireEvent.click(screen.getByRole("button", { name: /AtlasPRJ-1/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Atlas.*PRJ-1/ }));
     const handle = screen.getByText("Home").closest("li")!.querySelector('[draggable="true"]')!;
     const dataTransfer = { setData: vi.fn(), effectAllowed: "none", dropEffect: "none" };
     fireEvent.dragStart(handle, { dataTransfer });
@@ -445,7 +616,7 @@ describe("Time catalog screen", () => {
   it("ignores a project dropped on its own row", () => {
     const { mutateAsync } = show();
     const row = screen
-      .getByRole("button", { name: /AtlasPRJ-1/ })
+      .getByRole("button", { name: /Atlas.*PRJ-1/ })
       .closest("li")!
       .querySelector(":scope > div")!;
     const handle = row.querySelector('[draggable="true"]')!;
@@ -461,7 +632,7 @@ describe("Time catalog screen", () => {
 
   it("refuses a non-Monday week before sending a create request", async () => {
     const { user, mutateAsync } = show();
-    await user.click(screen.getByRole("button", { name: /AtlasPRJ-1/ }));
+    await user.click(screen.getByRole("button", { name: /Atlas.*PRJ-1/ }));
     await user.click(screen.getByRole("button", { name: "New weekly goal" }));
     const dialog = within(screen.getByRole("dialog"));
     await user.type(dialog.getByLabelText("Goal title"), "Bad week");
@@ -475,8 +646,8 @@ describe("Time catalog screen", () => {
 
   it("saves goal completion and offers project close/reopen as revisioned edits", async () => {
     const { user, mutateAsync } = show();
-    await user.click(screen.getByRole("button", { name: /AtlasPRJ-1/ }));
-    const goalCheckbox = screen.getByRole("checkbox");
+    await user.click(screen.getByRole("button", { name: /Atlas.*PRJ-1/ }));
+    const goalCheckbox = screen.getByRole("checkbox", { name: goal.title });
     expect(goalCheckbox).not.toBeChecked();
     await user.click(goalCheckbox);
     expect(mutateAsync).toHaveBeenCalledWith(
@@ -508,6 +679,7 @@ describe("Time catalog screen", () => {
         projects: [{ ...project, status: "completed" }],
       },
     });
+    await reopenUser.click(screen.getByRole("button", { name: "Closed projects" }));
     await reopenUser.click(screen.getByRole("button", { name: "Actions for Atlas" }));
     await reopenUser.click(screen.getByRole("menuitem", { name: "Reopen" }));
     expect(reopenMutation).toHaveBeenCalledWith(
@@ -519,7 +691,7 @@ describe("Time catalog screen", () => {
     const nextWeek = mondayFor(weekStart, 7);
     const nextGoal = { ...goal, id: "g2", title: "Next sprint", week_start: nextWeek };
     const { user, mutateAsync } = show({ catalog: { goals: [goal, nextGoal] } });
-    await user.click(screen.getByRole("button", { name: /AtlasPRJ-1/ }));
+    await user.click(screen.getByRole("button", { name: /Atlas.*PRJ-1/ }));
     expect(screen.getByText("Finish list")).toBeVisible();
     await user.click(screen.getByRole("button", { name: "Next week" }));
     expect(screen.getByText("Next sprint")).toBeVisible();
@@ -610,9 +782,10 @@ describe("Time catalog screen", () => {
     expect(screen.queryByRole("button", { name: "Deleted weekly goals" })).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: /^Trash$/ }));
     expect(onOpenTrash).toHaveBeenLastCalledWith(weekStart);
-    await user.click(screen.getByRole("button", { name: /AtlasPRJ-1/ }));
+    await user.click(screen.getByRole("button", { name: /Atlas.*PRJ-1/ }));
     expect(screen.getByRole("heading", { name: "Weekly goals" })).toBeVisible();
-    expect(screen.queryByRole("button", { name: /^Trash$/ })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /^Trash$/ }));
+    expect(onOpenTrash).toHaveBeenLastCalledWith(weekStart);
     await user.click(screen.getByRole("button", { name: "Deleted weekly goals" }));
     expect(onOpenTrash).toHaveBeenLastCalledWith(weekStart, "goal");
   });
@@ -623,7 +796,7 @@ describe("Time catalog screen", () => {
       goals: [{ ...goal, week_start: selectedWeek, completed_at: "2026-01-06T12:00:00Z" }],
     };
     const { user, onOpenTrash, unmount } = show({ catalog });
-    await user.click(screen.getByRole("button", { name: /AtlasPRJ-1/ }));
+    await user.click(screen.getByRole("button", { name: /Atlas.*PRJ-1/ }));
     fireEvent.change(screen.getByLabelText("Week starts on"), { target: { value: selectedWeek } });
     expect(screen.getByRole("checkbox", { name: "Finish list" })).toBeChecked();
     await user.click(screen.getByRole("button", { name: "Deleted weekly goals" }));
@@ -631,14 +804,14 @@ describe("Time catalog screen", () => {
     unmount();
 
     const returned = show({ catalog, initialWeek: onOpenTrash.mock.lastCall?.[0] });
-    await returned.user.click(screen.getByRole("button", { name: /AtlasPRJ-1/ }));
+    await returned.user.click(screen.getByRole("button", { name: /Atlas.*PRJ-1/ }));
     expect(screen.getByLabelText("Week starts on")).toHaveValue(selectedWeek);
     expect(screen.getByRole("checkbox", { name: "Finish list" })).toBeChecked();
   });
 
   it("trashes a goal without leaving its week and restores the new revision", async () => {
     const { user, mutateAsync } = show({ catalog: { goals: [{ ...goal, revision: 7 }] } });
-    await user.click(screen.getByRole("button", { name: /AtlasPRJ-1/ }));
+    await user.click(screen.getByRole("button", { name: /Atlas.*PRJ-1/ }));
     openActions("Finish list");
     await user.click(screen.getByRole("menuitem", { name: "Move to trash" }));
     const dialog = within(screen.getByRole("dialog"));
@@ -696,7 +869,7 @@ describe("Time catalog screen", () => {
   ])("keeps the unsaved goal and week on a non-conflict error ($message)", async (error) => {
     const { user, mutateAsync } = show();
     mutateAsync.mockRejectedValueOnce(error);
-    await user.click(screen.getByRole("button", { name: /AtlasPRJ-1/ }));
+    await user.click(screen.getByRole("button", { name: /Atlas.*PRJ-1/ }));
     const week = screen.getByLabelText("Week starts on");
     await user.click(screen.getByRole("button", { name: "Actions for Finish list" }));
     await user.click(screen.getByRole("menuitem", { name: "Edit" }));
@@ -726,7 +899,7 @@ describe("Time catalog screen", () => {
     const { user } = show({
       mutationState: { mutateAsync: vi.fn().mockRejectedValue(stale), error: stale, isError: true },
     });
-    await user.click(screen.getByRole("button", { name: /AtlasPRJ-1/ }));
+    await user.click(screen.getByRole("button", { name: /Atlas.*PRJ-1/ }));
     await user.click(screen.getByRole("button", { name: "Actions for Home" }));
     await user.click(screen.getByRole("menuitem", { name: "Edit" }));
     const dialog = within(screen.getByRole("dialog"));
@@ -743,7 +916,7 @@ describe("Time catalog screen", () => {
   ])("lets $kind/$role read the catalog without editing it", (me) => {
     show({ data: { me } });
 
-    expect(screen.getByRole("button", { name: /AtlasPRJ-1/ })).toBeVisible();
+    expect(screen.getByRole("button", { name: /Atlas.*PRJ-1/ })).toBeVisible();
     expect(screen.queryByRole("button", { name: "New project" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Actions for Atlas" })).not.toBeInTheDocument();
   });
@@ -770,8 +943,8 @@ describe("Time catalog screen", () => {
       },
     });
 
-    expect(screen.getByRole("button", { name: /AtlasPRJ-1/ })).toBeVisible();
-    expect(screen.getByRole("button", { name: /StudioPRJ-2/ })).toBeVisible();
+    expect(screen.getByRole("button", { name: /Atlas.*PRJ-1/ })).toBeVisible();
+    expect(screen.getByRole("button", { name: /Studio.*PRJ-2/ })).toBeVisible();
     expect(screen.queryByRole("button", { name: "New project" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Actions for Atlas" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Actions for Studio" })).not.toBeInTheDocument();
@@ -801,7 +974,7 @@ describe("Time catalog screen", () => {
     });
 
     expect(screen.queryByText("Deleted project")).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: /AtlasPRJ-1/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Atlas.*PRJ-1/ }));
 
     expect(screen.getByText("Home")).toBeVisible();
     expect(screen.queryByText("Remote direction")).not.toBeInTheDocument();
@@ -814,13 +987,12 @@ describe("Time catalog screen", () => {
   it("opens project tasks separately from creating a task without a direction", () => {
     const onShowTasks = vi.fn();
     show({ onShowTasks });
-    fireEvent.click(screen.getByRole("button", { name: /AtlasPRJ-1/ }));
-    fireEvent.click(screen.getByRole("button", { name: "Project tasks" }));
+    fireEvent.click(screen.getByRole("button", { name: /Atlas.*PRJ-1/ }));
+    openActions("Atlas");
+    fireEvent.click(screen.getByRole("menuitem", { name: "Project tasks" }));
     fireEvent.click(screen.getByRole("button", { name: "New task" }));
-    expect(onShowTasks.mock.calls).toEqual([
-      ["p1", false],
-      ["p1", true],
-    ]);
+    expect(screen.getByRole("dialog", { name: "Create task" })).toHaveTextContent("p1 / None");
+    expect(onShowTasks).toHaveBeenCalledExactlyOnceWith("p1", false);
   });
 
   it("creates tasks through open directions and removes that action for descendants of closed directions", () => {
@@ -833,10 +1005,13 @@ describe("Time catalog screen", () => {
     };
     const descendant = { ...child, id: "frozen", parent_id: closed.id, name: "Frozen repairs" };
     show({ catalog: { directions: [root, child, closed, descendant] }, onShowTasks });
-    fireEvent.click(screen.getByRole("button", { name: /AtlasPRJ-1/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Atlas.*PRJ-1/ }));
     openActions("Repairs");
     fireEvent.click(screen.getByRole("menuitem", { name: "New task" }));
-    expect(onShowTasks).toHaveBeenCalledExactlyOnceWith("p1", true, "d2");
+    const dialog = within(screen.getByRole("dialog", { name: "Create task" }));
+    expect(dialog.getByText("p1 / d2")).toBeVisible();
+    fireEvent.click(dialog.getByRole("button", { name: "Cancel" }));
+    expect(onShowTasks).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByText("Closed directions"));
     openActions("Frozen repairs");
@@ -852,7 +1027,7 @@ describe("Time catalog screen", () => {
     const light = { ...child, id: "light", name: "Lighting", sort_order: 1 };
     const paint = { ...child, id: "paint", name: "Painting", sort_order: 2 };
     const { mutateAsync } = show({ catalog: { directions: [root, child, light, paint] } });
-    fireEvent.click(screen.getByRole("button", { name: /AtlasPRJ-1/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Atlas.*PRJ-1/ }));
     openActions(name);
     if (name === "Lighting") {
       expect(screen.queryByRole("menuitem", { name: "Move to top" })).not.toBeInTheDocument();
@@ -873,7 +1048,7 @@ describe("Time catalog screen", () => {
     const middle = { ...root, id: "middle", name: "Middle", sort_order: 1 };
     const last = { ...root, id: "last", name: "Last", sort_order: 2 };
     const { mutateAsync } = show({ catalog: { directions: [root, middle, last] } });
-    fireEvent.click(screen.getByRole("button", { name: /AtlasPRJ-1/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Atlas.*PRJ-1/ }));
     openActions("Home");
     expect(screen.queryByRole("menuitem", { name: "Move up" })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("menuitem", { name: "Move down" }));
@@ -927,7 +1102,7 @@ describe("catalog destinations and weekly progress", () => {
         ],
       },
     });
-    await user.click(screen.getByRole("button", { name: /AtlasPRJ-1/ }));
+    await user.click(screen.getByRole("button", { name: /Atlas.*PRJ-1/ }));
     openActions("Repairs");
     await user.click(screen.getByRole("menuitem", { name: "Move…" }));
     const destination = screen.getByLabelText("Destination project");
@@ -959,16 +1134,18 @@ describe("catalog destinations and weekly progress", () => {
   it("replaces current progress with an empty week and returns to the current date", () => {
     const { container } = show();
     expect(screen.queryByText(messages.time.catalog.closedProjects)).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: /AtlasPRJ-1/ }));
-    expect(screen.getByText(messages.time.goals.currentWeek)).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: /Atlas.*PRJ-1/ }));
+    expect(
+      screen.queryByRole("button", { name: messages.time.goals.currentWeek }),
+    ).not.toBeInTheDocument();
     expect(container.querySelector('[aria-current="date"]')).toHaveTextContent(/\d{4}/);
     expect(screen.getByRole("progressbar", { name: "0 of 1 goals achieved" })).toHaveValue(0);
     fireEvent.click(screen.getByRole("button", { name: "Previous week" }));
     expect(screen.getByLabelText("Week starts on")).toHaveValue(mondayFor(weekStart, -7));
-    expect(screen.queryByText(messages.time.goals.currentWeek)).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: messages.time.goals.currentWeek })).toBeVisible();
     expect(container.querySelector('[aria-current="date"]')).not.toBeInTheDocument();
     expect(screen.queryByRole("progressbar")).not.toBeInTheDocument();
-    expect(screen.getByText(messages.time.catalog.emptyGoals)).toBeVisible();
+    expect(screen.getByText(messages.time.catalog.goalPrompt)).toBeVisible();
     fireEvent.click(screen.getByRole("button", { name: "Next week" }));
     expect(screen.getByLabelText("Week starts on")).toHaveValue(weekStart);
     expect(screen.getByRole("checkbox", { name: goal.title })).toBeEnabled();
@@ -979,7 +1156,7 @@ describe("catalog destinations and weekly progress", () => {
     (mode) => {
       const onShowTasks = vi.fn();
       const closed = mode === "closed";
-      show({
+      const { onOpenTrash } = show({
         onShowTasks,
         catalog: {
           projects: [closed ? { ...project, status: "completed" } : project],
@@ -988,17 +1165,23 @@ describe("catalog destinations and weekly progress", () => {
         },
       });
       if (closed) {
-        expect(screen.getByText(messages.time.catalog.emptyProjects)).toBeVisible();
-        expect(screen.getByRole("heading", { name: "Closed projects" })).toBeVisible();
+        const closedProjects = screen.getByRole("button", { name: "Closed projects" });
+        expect(closedProjects).toHaveAttribute("aria-expanded", "false");
+        expect(screen.queryByRole("button", { name: /Atlas.*PRJ-1/ })).not.toBeInTheDocument();
+        fireEvent.click(closedProjects);
       }
-      fireEvent.click(screen.getByRole("button", { name: /AtlasPRJ-1/ }));
-      expect(screen.getByText(messages.time.catalog.emptyDirections)).toBeVisible();
+      fireEvent.click(screen.getByRole("button", { name: /Atlas.*PRJ-1/ }));
+      expect(screen.getByRole("heading", { name: /No direction/ })).toHaveTextContent("0");
       expect(screen.queryByText(messages.time.catalog.closedDirections)).not.toBeInTheDocument();
       for (const name of ["New task", "New direction", "New weekly goal"]) {
         expect(screen.queryByRole("button", { name })).not.toBeInTheDocument();
       }
       if (!closed) expect(screen.getByRole("checkbox", { name: goal.title })).toBeDisabled();
-      fireEvent.click(screen.getByRole("button", { name: "Project tasks" }));
+      openActions("Atlas");
+      fireEvent.click(screen.getByRole("menuitem", { name: "Trash" }));
+      expect(onOpenTrash).toHaveBeenCalledExactlyOnceWith(weekStart);
+      openActions("Atlas");
+      fireEvent.click(screen.getByRole("menuitem", { name: "Project tasks" }));
       expect(onShowTasks).toHaveBeenCalledExactlyOnceWith("p1", false);
     },
   );
@@ -1010,7 +1193,7 @@ describe("catalog destinations and weekly progress", () => {
       initialWeek: "2023-12-25",
       catalog: { goals: [{ ...goal, week_start: "2024-01-01" }] },
     });
-    fireEvent.click(screen.getByRole("button", { name: /AtlasPRJ-1/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Atlas.*PRJ-1/ }));
     const date = screen.getByLabelText(messages.time.catalog.weekStart);
     expect(screen.queryByText(goal.title)).not.toBeInTheDocument();
     fireEvent.change(date, { target: { value: "2024-01-07" } });
@@ -1042,7 +1225,7 @@ describe("catalog destinations and weekly progress", () => {
         ],
       },
     });
-    fireEvent.click(screen.getByRole("button", { name: /AtlasPRJ-1/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Atlas.*PRJ-1/ }));
     const progress = screen.getByRole("progressbar");
     expect(progress).toHaveAccessibleName("1 of 3 goals achieved");
     expect(progress).toHaveAttribute("max", "3");
@@ -1072,7 +1255,7 @@ describe("project navigation and action boundaries", () => {
         ],
       },
     });
-    fireEvent.click(screen.getByRole("button", { name: /AtlasPRJ-1/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Atlas.*PRJ-1/ }));
     expect(screen.getByText("Dec 28 – Jan 3")).toBeVisible();
     expect(
       screen.getByText("Atlas").closest("header")!.querySelector("svg.lucide-heart"),
@@ -1084,13 +1267,13 @@ describe("project navigation and action boundaries", () => {
     expect(
       screen.getByText("Study").closest("li")!.querySelector("svg.lucide-folder"),
     ).toBeVisible();
-    fireEvent.click(screen.getByRole("button", { name: /StudyPRJ-2/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Study.*PRJ-2/ }));
     expect(screen.getByLabelText(messages.time.catalog.weekStart)).toHaveValue("2026-12-28");
   });
 
   it("falls back to a folder and opens a project with an unrecognized icon", () => {
     show({ catalog: { projects: [{ ...project, icon: "compass" }] } });
-    const button = screen.getByRole("button", { name: /AtlasPRJ-1/ });
+    const button = screen.getByRole("button", { name: /Atlas.*PRJ-1/ });
     expect(button.closest("li")!.querySelector("svg.lucide-folder")).toBeVisible();
     fireEvent.click(button);
     expect(screen.getByText("Home")).toBeVisible();
@@ -1148,7 +1331,7 @@ describe("project navigation and action boundaries", () => {
   it("disables dragging and action menus while a change is pending", () => {
     const { container, mutateAsync } = show({ mutationState: { isPending: true } });
     expect(container.querySelector("[draggable=true]")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: /AtlasPRJ-1/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Atlas.*PRJ-1/ }));
     expect(screen.getByRole("button", { name: "Actions for Home" })).toBeDisabled();
     expect(container.querySelector("[draggable=true]")).toBeNull();
     expect(mutateAsync).not.toHaveBeenCalled();
@@ -1156,7 +1339,8 @@ describe("project navigation and action boundaries", () => {
 
   it("keeps directions and goals in a completed project out of drag ordering", () => {
     const { container } = show({ catalog: { projects: [{ ...project, status: "completed" }] } });
-    fireEvent.click(screen.getByRole("button", { name: /AtlasPRJ-1/ }));
+    fireEvent.click(screen.getByRole("button", { name: "Closed projects" }));
+    fireEvent.click(screen.getByRole("button", { name: /Atlas.*PRJ-1/ }));
     expect(screen.getByText("Home")).toBeVisible();
     expect(screen.getByText("Finish list")).toBeVisible();
     expect(container.querySelector("[draggable=true]")).toBeNull();
@@ -1170,12 +1354,12 @@ describe("project navigation and action boundaries", () => {
       catalog: { directions: [root, closed, nested] },
       onShowTasks: vi.fn(),
     });
-    fireEvent.click(screen.getByRole("button", { name: /AtlasPRJ-1/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Atlas.*PRJ-1/ }));
     expect(
       within(screen.getByText("Home").closest("li")!).queryByRole("list"),
     ).not.toBeInTheDocument();
     fireEvent.click(screen.getByText("Closed directions"));
-    const branch = screen.getByText("Repairs").closest("li")!;
+    const branch = screen.getByText("Home / Repairs").closest("li")!;
     expect(within(branch).getByText("Walls")).toBeVisible();
     expect(screen.getAllByText("Walls")).toHaveLength(1);
     expect(branch.querySelector("[draggable=true]")).toBeNull();
@@ -1203,7 +1387,7 @@ it("reorders a weekly goal between its neighbors and offers no move past the end
       ],
     },
   });
-  fireEvent.click(screen.getByRole("button", { name: /AtlasPRJ-1/ }));
+  fireEvent.click(screen.getByRole("button", { name: /Atlas.*PRJ-1/ }));
   openActions("Publish notes");
   expect(screen.getByRole("menuitem", { name: "Move up" })).toBeVisible();
   expect(screen.queryByRole("menuitem", { name: "Move down" })).not.toBeInTheDocument();
@@ -1226,8 +1410,9 @@ describe("direction hierarchy", () => {
   it("shows a branch only for children and previews the destination until drag end", async () => {
     const work = { ...root, id: "work", name: "Work" };
     show({ catalog: { directions: [root, child, work] } });
-    fireEvent.click(screen.getByRole("button", { name: /AtlasPRJ-1/ }));
-    const row = (name: string) => screen.getByText(name).parentElement!;
+    fireEvent.click(screen.getByRole("button", { name: /Atlas.*PRJ-1/ }));
+    const row = (name: string) =>
+      screen.getByText(name).closest("li")!.querySelector(":scope > div")!;
     const target = row("Work");
     const handle = row("Home").querySelector('[draggable="true"]')!;
     const dataTransfer = {
@@ -1288,7 +1473,7 @@ describe("direction hierarchy", () => {
     const leaf = { ...child, id: "roof", parent_id: child.id, name: "Roof" };
     const work = { ...root, id: "work", name: "Work", sort_order: 1 };
     const { mutateAsync } = show({ catalog: { directions: [root, child, leaf, sibling, work] } });
-    fireEvent.click(screen.getByRole("button", { name: /AtlasPRJ-1/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Atlas.*PRJ-1/ }));
     function indent(name: string) {
       const row = screen.getByText(name).closest("li")!.querySelector(":scope > div")!;
       return Math.round(Number.parseFloat(getComputedStyle(row).marginInlineStart));
