@@ -135,6 +135,7 @@ export function PlanWeekGrid({
   const locale = useLocale();
   const scroller = useRef<HTMLDivElement>(null);
   const activeColumn = useRef<HTMLDivElement>(null);
+  const hourGutter = useRef<HTMLDivElement>(null);
   const oneDay = days.length === 1;
   const weekdaysOnly = days.length === 5;
   const dateFormat = new Intl.DateTimeFormat(locale, {
@@ -160,8 +161,9 @@ export function PlanWeekGrid({
   );
   const week = days[0];
   useEffect(() => {
-    const hour = scroller.current?.querySelector<HTMLElement>(`[data-hour="${firstHour}"]`);
-    if (scroller.current && hour) scroller.current.scrollTop = hour.offsetTop;
+    // The grid and its 24 hour labels are mounted before this effect runs.
+    const grid = scroller.current!;
+    grid.scrollTop = grid.querySelector<HTMLElement>(`[data-hour="${firstHour}"]`)!.offsetTop;
   }, [week, firstHour]);
 
   useEffect(() => {
@@ -170,7 +172,8 @@ export function PlanWeekGrid({
     const showSelected = () => {
       const column = activeColumn.current;
       if (!column || grid.clientWidth >= grid.scrollWidth) return;
-      const gutter = column.parentElement?.firstElementChild?.clientWidth ?? 0;
+      // A mounted day column shares its header with the hour gutter.
+      const gutter = hourGutter.current!.clientWidth;
       grid.scrollLeft = column.offsetLeft - (grid.clientWidth + gutter - column.clientWidth) / 2;
     };
     showSelected();
@@ -201,7 +204,10 @@ export function PlanWeekGrid({
       aria-label={t(oneDay ? "dayGrid" : "weekGrid")}
     >
       <div className="sticky top-0 z-20 grid border-b bg-card" style={gridStyle}>
-        <div className="sticky left-0 z-10 flex items-end justify-end bg-card p-2 text-xs text-muted-foreground">
+        <div
+          ref={hourGutter}
+          className="sticky left-0 z-10 flex items-end justify-end bg-card p-2 text-xs text-muted-foreground"
+        >
           {t("hours")}
         </div>
         {columns.map(({ date, daySlots }) => (

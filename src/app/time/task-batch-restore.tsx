@@ -4,13 +4,22 @@ import React, { useState } from "react";
 import { useTranslations } from "next-intl";
 import { Button } from "@/components/ui/button";
 import { taskBatchLimit, useTimeTaskBatch } from "@/hooks/use-time-task-batch";
-import { TaskBatchDialog, type TaskBatchIntent } from "./task-batch-dialog";
+import { TaskBatchDialog, type TaskBatchIntent, type TaskBatchOptions } from "./task-batch-dialog";
 import {
   TaskBatchFeedback,
   TaskBatchFailure,
   type TaskBatchTarget,
   useTaskBatchFeedback,
 } from "./task-batch-feedback";
+
+const restoreOptions: TaskBatchOptions = {
+  states: [],
+  teams: [],
+  projects: [],
+  directions: [],
+  people: [],
+  labels: [],
+};
 
 export function TaskBatchRestore({
   workspaceId,
@@ -27,7 +36,7 @@ export function TaskBatchRestore({
   const batch = useTimeTaskBatch(workspaceId);
   const feedback = useTaskBatchFeedback(batch);
   const [intent, setIntent] = useState<TaskBatchIntent>();
-  const busy = batch.isPending || feedback.applying;
+  const busy = feedback.applying;
   return (
     <>
       {items.length > 0 && (
@@ -47,7 +56,7 @@ export function TaskBatchRestore({
       {intent && (
         <TaskBatchDialog
           intent={intent}
-          options={{ states: [], teams: [], projects: [], directions: [], people: [], labels: [] }}
+          options={restoreOptions}
           busy={busy}
           offline={disabled}
           error={feedback.error}

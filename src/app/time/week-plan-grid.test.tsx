@@ -496,12 +496,12 @@ it("keeps the calendar at the default morning hour until an earlier appointment 
       disconnect() {}
     },
   );
-  function day(appointment?: TimePlan) {
+  function day(appointment?: TimePlan, visibleDate = date) {
     return (
       <NextIntlClientProvider locale="en" timeZone="UTC" messages={messages}>
         <PlanWeekGrid
-          days={[date]}
-          selected={date}
+          days={[visibleDate]}
+          selected={visibleDate}
           today={date}
           slots={appointment ? [{ plan: appointment, editable: false }] : []}
           canAdd={false}
@@ -534,6 +534,11 @@ it("keeps the calendar at the default morning hour until an earlier appointment 
     expect(within(grid).getByText("Courtroom")).toBeVisible();
     expect(within(grid).getByText("07:45–08:30")).toBeInTheDocument();
     expect(within(grid).queryByRole("button", { name: "Task slot" })).not.toBeInTheDocument();
+    rerender(day());
+    expect(grid.scrollTop).toBe(384);
+    grid.scrollTop = 500;
+    rerender(day(undefined, "2028-03-06"));
+    expect(grid.scrollTop).toBe(384);
   } finally {
     offset.mockRestore();
     vi.unstubAllGlobals();
