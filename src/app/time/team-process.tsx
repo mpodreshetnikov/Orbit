@@ -82,7 +82,7 @@ function TeamProcessDialog(props: ProcessProps) {
   );
 }
 
-function TeamProcessPanel({ scope, teamName, editable }: ProcessProps) {
+export function TeamProcessPanel({ scope, teamName, editable }: ProcessProps) {
   const t = useTranslations("time.process");
   const common = useTranslations("common");
   const task = useTranslations("time.task");
@@ -193,16 +193,6 @@ function TeamProcessLabels({
   const query = useTimeTaskFeatures(scope.workspaceId);
   const mutation = useTimeTaskFeatureMutation(scope.workspaceId);
 
-  async function save(action: TaskFeatureAction) {
-    if (offline) return false;
-    try {
-      await mutation.mutateAsync(action);
-      return true;
-    } catch {
-      return false;
-    }
-  }
-
   if (query.isPending || query.isError) {
     return (
       <div className="flex flex-wrap items-center gap-2">
@@ -240,7 +230,20 @@ function TeamProcessLabels({
             : null
       }
       close={close}
-      save={save}
+      save={(action) => saveTeamProcessLabel(mutation.mutateAsync, action)}
     />
   );
+}
+
+export async function saveTeamProcessLabel(
+  mutate: (action: TaskFeatureAction) => Promise<unknown>,
+  action: TaskFeatureAction,
+): Promise<boolean> {
+  if (!onlineManager.isOnline()) return false;
+  try {
+    await mutate(action);
+    return true;
+  } catch {
+    return false;
+  }
 }

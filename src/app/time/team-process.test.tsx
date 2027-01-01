@@ -3,11 +3,12 @@ import { onlineManager, QueryClient, QueryClientProvider } from "@tanstack/react
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { NextIntlClientProvider } from "next-intl";
+import { renderToString } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { TimeTeamSettings, TimeWorkflowState } from "@/hooks/use-time-process";
 import type { TimeWorkspace } from "@/hooks/use-time-workspace";
 import messages from "@/messages/en.json";
-import { TeamProcessEntry } from "./team-process";
+import { saveTeamProcessLabel, TeamProcessEntry, TeamProcessPanel } from "./team-process";
 import { TimeProcessError, type TimeProcessMutation } from "@/hooks/use-time-process";
 import { TeamProcessSettings } from "./team-process-settings";
 import { TeamProcessWorkflow } from "./team-process-workflow";
@@ -477,6 +478,86 @@ it("recovers from temporary process errors and gates label management while offl
   await waitFor(() => expect(labels).toBeEnabled());
 });
 
+it("renders cached team settings on the server without showing an offline warning", () => {
+  const cache = new QueryClient();
+  const scope = {
+    workspaceId: workspace.workspace.id,
+    teamId: team.id,
+    memberId: actor.id,
+    workspaceRole: actor.role,
+    teamRole: workspace.links[0].team_role,
+  };
+  cache.setQueryData(
+    [
+      "time-process",
+      undefined,
+      scope.workspaceId,
+      scope.teamId,
+      scope.memberId,
+      scope.workspaceRole,
+      scope.teamRole,
+    ],
+    { settings: startingSettings, states: [started, review] },
+  );
+  const connected = onlineManager.isOnline();
+  onlineManager.setOnline(false);
+  try {
+    const markup = document.createElement("div");
+    markup.innerHTML = renderToString(
+      <QueryClientProvider client={cache}>
+        <NextIntlClientProvider locale="en" messages={messages} timeZone="UTC">
+          <TeamProcessPanel scope={scope} teamName={team.name} editable />
+        </NextIntlClientProvider>
+      </QueryClientProvider>,
+    );
+    const panel = within(markup);
+    expect(panel.getByRole("button", { name: "Manage labels" })).toBeEnabled();
+    expect(panel.getByRole("button", { name: "Add state" })).toBeEnabled();
+    expect(panel.queryByText(messages.time.task.offline)).not.toBeInTheDocument();
+    expect(io.fetch).not.toHaveBeenCalled();
+  } finally {
+    onlineManager.setOnline(connected);
+  }
+});
+
+it("keeps a label draft if connectivity drops before the form's offline state updates", async () => {
+  const { requests } = server((path) =>
+    path === "rpc/time_create_label" ? Response.json("label") : undefined,
+  );
+  const { open } = show();
+  const dialog = await open();
+  fireEvent.click(await dialog.findByRole("button", { name: "Manage labels" }));
+  const labels = within(await screen.findByRole("dialog", { name: "Labels" }));
+  fireEvent.click(labels.getByRole("button", { name: "New label" }));
+  const draft = labels.getByLabelText("Label name");
+  const submit = labels.getByRole("button", { name: messages.time.task.create });
+  fireEvent.change(draft, { target: { value: "Planning" } });
+  try {
+    await act(async () => {
+      onlineManager.setOnline(false);
+      expect(submit).toBeEnabled();
+      fireEvent.submit(submit.closest("form")!);
+    });
+    expect(submit).toBeDisabled();
+    expect(draft).toHaveValue("Planning");
+    expect(requests.filter(({ path }) => path === "rpc/time_create_label")).toEqual([]);
+  } finally {
+    act(() => onlineManager.setOnline(true));
+  }
+  fireEvent.click(submit);
+  expect(await labels.findByRole("button", { name: "New label" })).toBeEnabled();
+  expect(
+    requests.filter(({ path }) => path === "rpc/time_create_label").map(({ body }) => body),
+  ).toEqual([expect.objectContaining({ p_team_id: team.id, p_name: "Planning" })]);
+});
+
+it("reports a rejected label change as unsuccessful", async () => {
+  const update = vi.fn().mockRejectedValue(new TimeProcessError({ code: "42501" }));
+  const action = { type: "archiveLabel", labelId: "label", revision: 3, archived: true } as const;
+  await expect(saveTeamProcessLabel(update, action)).resolves.toBe(false);
+  expect(update).toHaveBeenCalledExactlyOnceWith(action);
+});
+
 it("shows label retry only after failure and distinguishes stale writes from other errors", async () => {
   const read = Promise.withResolvers<Response>();
   let labelsAvailable = false;
@@ -671,6 +752,7 @@ describe("Workflow editor", () => {
   it("distinguishes existing defaults and protects changes during conflicts, saving or disconnection", async () => {
     const { text, reset, mutateAsync, button, update } = workflow();
     expect(screen.getAllByText(text.defaultState)).toHaveLength(1);
+    expect(screen.queryByText(text.duplicateState)).not.toBeInTheDocument();
     expect(screen.getByText(started.name).previousElementSibling).toHaveStyle({
       backgroundColor: "rgb(18, 52, 86)",
     });
