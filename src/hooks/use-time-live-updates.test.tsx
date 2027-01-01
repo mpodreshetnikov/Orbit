@@ -1,5 +1,5 @@
 import React from "react";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, QueryObserver } from "@tanstack/react-query";
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { useTimeLiveUpdates } from "./use-time-live-updates";
@@ -52,6 +52,7 @@ it("invalidates matching caches from an authorized signal and tears down its cha
     ["time-notifications", "other", "family", "list"],
     ["time-notifications", "alice", "other", "count"],
     ["time-tracking", "alice", "family", "timer"],
+    ["time-workspace", "alice"],
   ];
   keys.forEach((key) => cache.setQueryData(key, []));
   expect(io.on.mock.calls.map(([, filter]) => filter)).toEqual(
@@ -73,6 +74,7 @@ it("invalidates matching caches from an authorized signal and tears down its cha
     false,
     false,
     false,
+    false,
   ]);
   unmount();
   expect(io.removeChannel).toHaveBeenCalledWith(io);
@@ -83,24 +85,81 @@ it("invalidates matching caches from an authorized signal and tears down its cha
   expect(cache.getQueryState(keys[4])?.isInvalidated).toBe(false);
 });
 
-it("refreshes the last timer, Inbox and draft state on reconnect, focus and by polling", () => {
+it("refreshes the last timer, Inbox, draft and workspace state on reconnect, focus and by polling", () => {
   const { cache } = renderLiveUpdates();
   const keys = [
     ["time-tracking", "alice", "family", "timer"],
     ["time-notifications", "alice", "family", "count"],
     ["time-drafts", "alice", "family", "list"],
+    ["time-workspace", "alice"],
   ];
+  const otherAccount = ["time-workspace", "other"];
+  cache.setQueryData(otherAccount, { settings: {} });
   function checkRefresh(refresh: () => void) {
     keys.forEach((key) => cache.setQueryData(key, []));
     act(() => {
       refresh();
       vi.advanceTimersByTime(50);
     });
-    expect(keys.map((key) => cache.getQueryState(key)?.isInvalidated)).toEqual([true, true, true]);
+    expect(keys.map((key) => cache.getQueryState(key)?.isInvalidated)).toEqual([
+      true,
+      true,
+      true,
+      true,
+    ]);
+    expect(cache.getQueryState(otherAccount)?.isInvalidated).toBe(false);
   }
   checkRefresh(() => io.subscribe.mock.calls[0][0]("SUBSCRIBED"));
   checkRefresh(() => window.dispatchEvent(new Event("focus")));
   checkRefresh(() => vi.advanceTimersByTime(30_000));
+});
+
+it("refreshes settings for the signed-in workspace when another session changes preferences", async () => {
+  const { cache } = renderLiveUpdates();
+  const currentWorkspace = ["time-workspace", "alice"];
+  const otherAccount = ["time-workspace", "other"];
+  const workspaceSnapshot = ["time-workspace", "alice", "snapshot"];
+  const currentPlans = ["time-plans", "alice", "family", "preferences"];
+  const currentInbox = ["time-notifications", "alice", "family", "count"];
+  const otherWorkspacePlans = ["time-plans", "alice", "another", "preferences"];
+  const before = {
+    settings: { show_time_tracking: false, time_zone: "UTC", default_team_id: "home" },
+  };
+  const changed = {
+    settings: { show_time_tracking: true, time_zone: "America/Toronto", default_team_id: "office" },
+  };
+  for (const key of [currentWorkspace, otherAccount, workspaceSnapshot]) {
+    cache.setQueryData(key, before);
+  }
+  for (const key of [currentPlans, currentInbox, otherWorkspacePlans]) {
+    cache.setQueryData(key, {});
+  }
+  const loadWorkspace = vi.fn().mockResolvedValue(changed);
+  const observer = new QueryObserver(cache, {
+    queryKey: currentWorkspace,
+    queryFn: loadWorkspace,
+    staleTime: Infinity,
+  });
+  const unsubscribe = observer.subscribe(() => {});
+  try {
+    const receive = io.on.mock.calls[1][2];
+    act(() => {
+      receive({ new: { feature: "preferences" } });
+      receive({ new: { feature: "preferences" } });
+      vi.advanceTimersByTime(49);
+    });
+    expect(observer.getCurrentResult().data).toEqual(before);
+    await act(async () => vi.advanceTimersByTimeAsync(1));
+    expect(observer.getCurrentResult().data).toEqual(changed);
+    expect(loadWorkspace).toHaveBeenCalledOnce();
+    expect(cache.getQueryState(currentPlans)?.isInvalidated).toBe(true);
+    expect(cache.getQueryState(currentInbox)?.isInvalidated).toBe(true);
+    for (const key of [otherAccount, workspaceSnapshot, otherWorkspacePlans]) {
+      expect(cache.getQueryState(key)?.isInvalidated).toBe(false);
+    }
+  } finally {
+    unsubscribe();
+  }
 });
 
 it.each([

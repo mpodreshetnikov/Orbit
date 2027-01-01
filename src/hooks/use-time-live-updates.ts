@@ -18,6 +18,7 @@ import { timeReportsKey } from "./use-time-reports";
 import { trackingKey } from "./use-time-tracking";
 import { useTimeUserId } from "./use-time-workspace";
 
+const workspaceKey = "time-workspace";
 const featureKeys = {
   timer: [trackingKey, timeReportsKey, plansKey, goalsKey, tasksKey],
   inbox: [noticeKey],
@@ -25,7 +26,7 @@ const featureKeys = {
   plans: [plansKey, recurrenceKey, goalsKey, trashKey],
   tasks: [tasksKey, catalogKey, plansKey, goalsKey, draftsKey, noticeKey, trashKey],
   goals: [goalsKey, catalogKey, plansKey, trashKey],
-  preferences: [noticeKey, plansKey],
+  preferences: [noticeKey, plansKey, workspaceKey],
 };
 const readKeys = [...new Set(Object.values(featureKeys).flat())];
 let nextChannelId = 0;
@@ -46,6 +47,10 @@ export function useTimeLiveUpdates(workspaceId: string, memberId?: string) {
       if (timeout !== undefined) return;
       timeout = setTimeout(() => {
         timeout = undefined;
+        // useTimeWorkspace is keyed by account rather than workspace ID.
+        if (pending.delete(workspaceKey)) {
+          void cache.invalidateQueries({ queryKey: [workspaceKey, userId], exact: true });
+        }
         void cache.invalidateQueries(timeWorkspaceQueries(userId, workspaceId, ...pending));
         pending.clear();
       }, 50);
