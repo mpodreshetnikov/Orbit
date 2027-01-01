@@ -31,6 +31,10 @@ export function taskCanJoinGoal(task: TimeTask) {
   return Boolean(task.project_id && !task.archived_at && !task.completed_at && !task.canceled_at);
 }
 
+function goalActionError(failure: unknown): "stale" | "saveError" {
+  return failure instanceof TimeGoalError && failure.code === "PT409" ? "stale" : "saveError";
+}
+
 export function TaskGoalDialog({
   data,
   tasks,
@@ -51,18 +55,21 @@ export function TaskGoalDialog({
     tasks.every((task) => task.project_id === projectId && taskCanJoinGoal(task));
   const query = useTimeGoalPeriods(valid ? data.workspace.id : null, { weekStart: monday });
   const { applyGoalAction } = useTimeGoalActions(data.workspace.id);
-  const goals = (query.data ?? []).filter(
+  const goals = query.data?.filter(
     (goal) => goal.project_id === projectId && goal.week_start === monday && !goal.period_closed_at,
   );
-  const goal = goals.find((item) => item.id === goalId);
+  const goal = goals?.find((item) => item.id === goalId);
   const [error, setError] = useState<"saveError" | "stale">();
+  function closeWhenIdle() {
+    if (!applyGoalAction.isPending) onClose();
+  }
 
   return (
-    <Dialog open onOpenChange={(open) => !open && !applyGoalAction.isPending && onClose()}>
+    <Dialog open onOpenChange={closeWhenIdle}>
       <DialogContent className="w-[calc(100%-1.5rem)] rounded-xl">
         <DialogHeader>
           <DialogTitle>{t("attachGoal")}</DialogTitle>
-          <DialogDescription>{t("attachHint", { count: tasks.length })}</DialogDescription>
+          <DialogDescription>{t("attachHint")}</DialogDescription>
         </DialogHeader>
         {!valid ? (
           <p role="status" className="text-sm text-muted-foreground">
@@ -74,7 +81,7 @@ export function TaskGoalDialog({
           <p role="alert" className="text-sm text-destructive">
             {t("loadError")}
           </p>
-        ) : goals.length ? (
+        ) : goals?.length ? (
           <form
             className="grid gap-4"
             onSubmit={(event) => {
@@ -89,13 +96,7 @@ export function TaskGoalDialog({
                   taskIds: tasks.map(({ id }) => id),
                 })
                 .then(onClose)
-                .catch((failure) =>
-                  setError(
-                    failure instanceof TimeGoalError && failure.code === "PT409"
-                      ? "stale"
-                      : "saveError",
-                  ),
-                );
+                .catch((failure) => setError(goalActionError(failure)));
             }}
           >
             <TaskSelect
@@ -123,7 +124,7 @@ export function TaskGoalDialog({
               <Button
                 variant="outline"
                 type="button"
-                onClick={onClose}
+                onClick={closeWhenIdle}
                 disabled={applyGoalAction.isPending}
               >
                 {common("cancel")}
@@ -234,22 +235,19 @@ export function TaskWeekPanel({
   const plans = useTimePlans(workspaceId, { taskId: task.id, from: today });
   const goals = useTimeGoalPeriods(task.project_id ? workspaceId : null, { weekStart: monday });
   const { applyGoalAction } = useTimeGoalActions(workspaceId);
-  const current = (goals.data ?? []).filter(
-    (goal) =>
-      goal.project_id === task.project_id &&
-      (goal.taskIds.includes(task.id) ||
-        goal.taskBindings.some((entry) => entry.task_id === task.id && entry.mode === "exclude")),
-  );
+  const current = goals.data?.flatMap((goal) => {
+    if (goal.project_id !== task.project_id) return [];
+    const excluded = goal.taskBindings.some(
+      (entry) => entry.task_id === task.id && entry.mode === "exclude",
+    );
+    return excluded || goal.taskIds.includes(task.id) ? [{ goal, excluded }] : [];
+  });
 
   function change(goal: TimeGoalPeriod, action: "exclude" | "clear") {
     setError(undefined);
     void applyGoalAction
       .mutateAsync({ goalId: goal.id, revision: goal.revision, action, taskIds: [task.id] })
-      .catch((failure) =>
-        setError(
-          failure instanceof TimeGoalError && failure.code === "PT409" ? "stale" : "saveError",
-        ),
-      );
+      .catch((failure) => setError(goalActionError(failure)));
   }
 
   return (
@@ -312,31 +310,26 @@ export function TaskWeekPanel({
             <p role="alert" className="text-destructive">
               {t("loadError")}
             </p>
-          ) : current.length ? (
+          ) : current?.length ? (
             <ul className="grid gap-1.5">
-              {current.map((goal) => {
-                const excluded = goal.taskBindings.some(
-                  (entry) => entry.task_id === task.id && entry.mode === "exclude",
-                );
-                return (
-                  <li key={goal.id} className="flex flex-wrap items-center justify-between gap-1">
-                    <GoalTitle goal={goal} onOpenGoal={onOpenGoal} />
-                    {excluded && (
-                      <span className="text-xs text-muted-foreground">{t("excluded")}</span>
-                    )}
-                    {canEdit && (!excluded || !goal.period_closed_at) && (
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        disabled={applyGoalAction.isPending}
-                        onClick={() => change(goal, excluded ? "clear" : "exclude")}
-                      >
-                        {t(excluded ? "clearExclusion" : "unbind")}
-                      </Button>
-                    )}
-                  </li>
-                );
-              })}
+              {current.map(({ goal, excluded }) => (
+                <li key={goal.id} className="flex flex-wrap items-center justify-between gap-1">
+                  <GoalTitle goal={goal} onOpenGoal={onOpenGoal} />
+                  {excluded && (
+                    <span className="text-xs text-muted-foreground">{t("excluded")}</span>
+                  )}
+                  {canEdit && (!excluded || !goal.period_closed_at) && (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={applyGoalAction.isPending}
+                      onClick={() => change(goal, excluded ? "clear" : "exclude")}
+                    >
+                      {t(excluded ? "clearExclusion" : "unbind")}
+                    </Button>
+                  )}
+                </li>
+              ))}
             </ul>
           ) : (
             <p className="text-muted-foreground">{t("noCurrentGoals")}</p>

@@ -95,6 +95,19 @@ it("binds every picked task to a current goal of their project", async () => {
   expect(close).toHaveBeenCalledOnce();
 });
 
+it.each(["Escape", "Close", "Cancel"])("dismisses an idle attachment dialog with %s", (control) => {
+  hooks.goals.mockReturnValue({ data: [goal({})] });
+  const close = vi.fn();
+  renderInEnglish(<TaskGoalDialog data={data} tasks={[task]} monday={monday} onClose={close} />);
+  const dialog = screen.getByRole("dialog", { name: messages.time.taskWeek.attachGoal });
+  expect(dialog).toHaveAccessibleDescription(messages.time.taskWeek.attachHint);
+  if (control === "Escape") fireEvent.keyDown(dialog, { key: "Escape" });
+  else fireEvent.click(within(dialog).getByRole("button", { name: control }));
+
+  expect(close).toHaveBeenCalledOnce();
+  expect(hooks.mutate).not.toHaveBeenCalled();
+});
+
 it("keeps earlier goals in a collapsed history section and opens them by goal identity", async () => {
   const older = goal({ id: "past", title: "Prune fruit trees", week_start: "2028-02-21" });
   hooks.goals.mockImplementation((_workspace, scope) => ({
@@ -227,7 +240,7 @@ it("keeps goal attachment unavailable while loading, on failure, and while savin
   refresh(dialog());
   expect(screen.getByRole("alert")).toHaveTextContent(messages.time.taskWeek.loadError);
 
-  hooks.goals.mockReturnValue({ data: [] });
+  hooks.goals.mockReturnValue({});
   refresh(dialog());
   expect(screen.getByText(messages.time.taskWeek.noOpenGoals)).toBeVisible();
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
@@ -243,6 +256,7 @@ it("keeps goal attachment unavailable while loading, on failure, and while savin
   expect(screen.getByRole("button", { name: "Cancel" })).toBeDisabled();
   fireEvent.submit(select.form!);
   fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+  fireEvent.click(screen.getByRole("button", { name: "Close" }));
   expect(hooks.mutate).not.toHaveBeenCalled();
   expect(close).not.toHaveBeenCalled();
 
@@ -314,8 +328,93 @@ it("shows five upcoming slots and sorts goal history without repeating this week
   const recentGoal = history.getByText("Recent goal").closest("details")!;
   recentGoal.open = true;
   expect(within(recentGoal).getByText("Achieved · 1/1 tasks done")).toBeVisible();
-  expect(within(recentGoal).getByText("Plant three trees")).toBeVisible();
-  expect(within(recentGoal).getByText("Planted four")).toBeVisible();
+  expect(
+    within(recentGoal)
+      .getAllByRole("paragraph")
+      .map((paragraph) => paragraph.textContent),
+  ).toEqual(["Achieved · 1/1 tasks done", "Plant three trees", "Planted four"]);
+  const olderGoal = history.getByText("Older goal").closest("details")!;
+  olderGoal.open = true;
+  expect(
+    within(olderGoal)
+      .getAllByRole("paragraph")
+      .map((paragraph) => paragraph.textContent),
+  ).toEqual(["In progress · 0/1 tasks done"]);
+});
+
+it("does not show an overflow row when exactly five slots are scheduled", () => {
+  hooks.goals.mockReturnValue({});
+  const panel = <TaskWeekPanel data={data} task={task} monday={monday} today={monday} />;
+  const refresh = renderInEnglish(panel);
+  expect(screen.getByText(messages.time.taskWeek.noCurrentGoals)).toBeVisible();
+  expect(
+    screen.queryByRole("list", { name: messages.time.taskWeek.plannedSlots }),
+  ).not.toBeInTheDocument();
+  hooks.plans.mockReturnValue({
+    data: ["2028-02-28", "2028-02-29", "2028-03-01", "2028-03-02", "2028-03-03"].map((date) => ({
+      id: date,
+      plan_date: date,
+      time_mode: "date_only",
+    })),
+  });
+  refresh(<TaskWeekPanel data={data} task={task} monday={monday} today={monday} />);
+  const upcoming = within(screen.getByRole("list", { name: messages.time.taskWeek.plannedSlots }));
+  expect(upcoming.getAllByRole("listitem").map((row) => row.textContent)).toEqual([
+    "Feb 28, 2028 · No time",
+    "Feb 29, 2028 · No time",
+    "Mar 1, 2028 · No time",
+    "Mar 2, 2028 · No time",
+    "Mar 3, 2028 · No time",
+  ]);
+});
+
+it("shows the exclusion badge and clear action only for the current task's exclusion", async () => {
+  const excluded = goal({
+    id: "excluded",
+    title: "Explicitly excluded",
+    taskIds: [],
+    revision: 7,
+    taskBindings: [{ task_id: task.id, mode: "exclude" }],
+  });
+  const included = goal({
+    id: "included",
+    title: "Currently included",
+    revision: 8,
+    taskBindings: [
+      { task_id: "someone-else", mode: "exclude" },
+      { task_id: task.id, mode: "include" },
+    ],
+  });
+  const excludedElsewhere = goal({
+    id: "another",
+    title: "Someone else's exclusion",
+    taskIds: [],
+    taskBindings: [{ task_id: "someone-else", mode: "exclude" }],
+  });
+  const inactiveBinding = goal({
+    id: "inactive",
+    title: "Inactive inclusion",
+    taskIds: [],
+    taskBindings: [{ task_id: task.id, mode: "include" }],
+  });
+  hooks.goals.mockReturnValue({ data: [included, excluded, excludedElsewhere, inactiveBinding] });
+  renderInEnglish(<TaskWeekPanel data={data} task={task} monday={monday} today={monday} canEdit />);
+
+  expect(screen.queryByText(excludedElsewhere.title)).not.toBeInTheDocument();
+  expect(screen.queryByText(inactiveBinding.title)).not.toBeInTheDocument();
+  const includedRow = within(screen.getByText(included.title).closest("li")!);
+  const excludedRow = within(screen.getByText(excluded.title).closest("li")!);
+  const text = messages.time.taskWeek;
+  expect(includedRow.queryByText(text.excluded, { exact: true })).not.toBeInTheDocument();
+  expect(excludedRow.getByText(text.excluded, { exact: true })).toBeVisible();
+  await act(async () => fireEvent.click(includedRow.getByRole("button", { name: text.unbind })));
+  await act(async () =>
+    fireEvent.click(excludedRow.getByRole("button", { name: text.clearExclusion })),
+  );
+  expect(hooks.mutate.mock.calls).toEqual([
+    [{ goalId: included.id, revision: 8, action: "exclude", taskIds: [task.id] }],
+    [{ goalId: excluded.id, revision: 7, action: "clear", taskIds: [task.id] }],
+  ]);
 });
 
 it("offers only removal from a closed goal and reports a stale removal without changing the displayed goal", async () => {
@@ -352,6 +451,30 @@ it("offers only removal from a closed goal and reports a stale removal without c
   expect(screen.getByText(closed.title)).toBeVisible();
   expect(remove).toBeEnabled();
 });
+
+it.each([
+  new TimeGoalError("42501"),
+  Object.assign(new Error("Unexpected transport failure"), { code: "PT409" }),
+])(
+  "shows the generic failure when the current goal change is rejected for another reason",
+  async (failure) => {
+    const current = goal({});
+    hooks.goals.mockReturnValue({ data: [current] });
+    hooks.mutate.mockRejectedValueOnce(failure).mockResolvedValueOnce(undefined);
+    renderInEnglish(
+      <TaskWeekPanel data={data} task={task} monday={monday} today={monday} canEdit />,
+    );
+    const remove = screen.getByRole("button", { name: messages.time.taskWeek.unbind });
+
+    await act(async () => fireEvent.click(remove));
+    expect(screen.getByRole("alert").textContent).toBe(messages.time.taskWeek.saveError);
+    expect(screen.getByText(current.title)).toBeVisible();
+    expect(remove).toBeEnabled();
+    await act(async () => fireEvent.click(remove));
+    expect(hooks.mutate).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  },
+);
 
 it("loads the goal history only on expansion and distinguishes loading, error, and empty results", async () => {
   const unplaced = { ...task, project_id: null };
