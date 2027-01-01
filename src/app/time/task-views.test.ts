@@ -215,6 +215,46 @@ describe("Time task view helpers", () => {
     expect(taskIdentifier(first)).toBe("task-a");
   });
 
+  it("keeps exact search within a project handoff without changing the main list's project filter", () => {
+    const outside = task();
+    const wrongTeam = task({ id: "wrong-team", project_id: "project-b", team_id: "team-b" });
+    const inScope = task({ id: "in-scope", project_id: "project-b" });
+    const tasks = [outside, wrongTeam, inScope];
+    const options = { ...criteria, projectId: "project-b", teamId: "team-a" };
+    const scoped = { ...criteria, teamId: "team-a", scopeProjectId: "project-b" };
+    const visible = (criteria: TaskCriteria) =>
+      buildTaskSections(tasks, criteria, display).flatMap(({ tasks }) => tasks);
+
+    expect(visible({ ...options, search: "OLD-4" })).toEqual([outside]);
+    expect(visible({ ...scoped, search: "OLD-4" })).toEqual([]);
+    expect(visible({ ...scoped, search: "WRK-7", referenceId: wrongTeam.id })).toEqual([]);
+    expect(visible({ ...scoped, search: "WRK-8", referenceId: inScope.id })).toEqual([inScope]);
+  });
+
+  it("requires open tasks without a project even when an exact reference is found", () => {
+    const backlog = state("backlog", "backlog");
+    const started = state("started", "started");
+    const open = ["backlog", "todo", "started"].map((state_id, index) =>
+      task({ id: state_id, state_id, number: index + 1, project_id: null }),
+    );
+    const ineligible = ["done", "canceled", "triage", "unknown"].map((state_id) =>
+      task({ id: state_id, state_id, project_id: null }),
+    );
+    ineligible.push(task({ id: "archived", project_id: null, archived_at: "2027-01-03" }), task());
+    const options: TaskCriteria = { ...criteria, scopeProjectId: null };
+    const availableStates = new Map(states).set(backlog.id, backlog).set(started.id, started);
+    const visible = (criteria: TaskCriteria) =>
+      buildTaskSections([...open, ...ineligible], criteria, {
+        ...display,
+        states: availableStates,
+      }).flatMap(({ tasks }) => tasks);
+
+    expect(visible(options)).toEqual(open);
+    for (const reference of ineligible) {
+      expect(visible({ ...options, search: "OLD-9", referenceId: reference.id })).toEqual([]);
+    }
+  });
+
   it("keeps every current and former identifier with its own task", () => {
     const former = { task_id: "task-a", identifier: "HOME-17", is_current: false };
     const other = { task_id: "task-b", identifier: "HOME-18", is_current: true };
