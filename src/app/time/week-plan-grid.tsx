@@ -28,7 +28,7 @@ type GridProps = {
   onOpen: (target: PlanEditorTarget) => void;
   onAction: React.ComponentProps<typeof PlanSlotMenu>["onAction"];
   onRepeat?: React.ComponentProps<typeof PlanSlotMenu>["onRepeat"];
-  onDrop: (event: DragEvent, date: string) => void;
+  onDrop: (event: DragEvent, date: string, startTime?: string) => void;
   onDragStart: (event: DragEvent, slot: PlanSlot) => void;
   pending: boolean;
   zone?: string;
@@ -234,15 +234,29 @@ export function PlanWeekGrid({
     slot?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
   }, [scrollTarget, slots.length]);
 
-  function dropZone(date: string) {
+  function dropZone(date: string, timed = false) {
     return {
       onDragOver: (event: DragEvent) => {
-        if (event.dataTransfer.types.includes("application/x-orbit-plan")) {
+        if (
+          event.dataTransfer.types.includes("application/x-orbit-plan") ||
+          event.dataTransfer.types.includes("application/x-orbit-task")
+        ) {
           event.preventDefault();
           event.dataTransfer.dropEffect = "move";
         }
       },
-      onDrop: (event: DragEvent) => onDrop(event, date),
+      onDrop: (event: DragEvent) => {
+        if (!timed || !event.dataTransfer.types.includes("application/x-orbit-task")) {
+          onDrop(event, date);
+          return;
+        }
+        const bounds = event.currentTarget.getBoundingClientRect();
+        const offset = Math.min(
+          95,
+          Math.max(0, Math.floor(((event.clientY - bounds.top) / (bounds.height || 1)) * 96)),
+        );
+        onDrop(event, date, gridClock(offset * 15));
+      },
     };
   }
 
@@ -339,7 +353,7 @@ export function PlanWeekGrid({
             return (
               <div
                 key={date}
-                {...dropZone(date)}
+                {...dropZone(date, true)}
                 className={cn(
                   "relative min-w-0 border-l",
                   date === today

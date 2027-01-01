@@ -264,5 +264,25 @@ SELECT ok(NOT EXISTS (SELECT FROM public.time_plans WHERE workspace_id = pg_temp
   AND EXISTS (SELECT FROM public.time_plans WHERE workspace_id = pg_temp.s6('workspace') AND title = 'Retained meeting'
     AND visibility = 'private' AND deleted_at IS NULL),'a fresh import neither overwrites nor duplicates the retained local meeting');
 
+INSERT INTO public.time_plans (id,workspace_id,team_id,member_id,kind,title,plan_date,time_zone,
+  time_mode,sort_order,starts_at,duration_minutes)
+VALUES
+  (pg_temp.s6('across-week'),pg_temp.s6('workspace'),pg_temp.s6('team'),pg_temp.s6('member'),
+    'meeting','Across the week boundary','2030-03-30','Europe/Berlin','timed',2048,'2030-03-30 22:30:00+00',1440),
+  (pg_temp.s6('ends-at-midnight'),pg_temp.s6('workspace'),pg_temp.s6('team'),pg_temp.s6('member'),
+    'meeting','Until midnight','2030-03-31','Europe/Berlin','timed',105472,'2030-03-31 21:30:00+00',30);
+
+SET LOCAL ROLE authenticated;
+SELECT pg_temp.s6_sign_in('member');
+SELECT results_eq(format($sql$
+  SELECT slot->>'id',slot->>'plan_date',(slot->>'duration_minutes')::int
+  FROM jsonb_array_elements(public.time_calendar_range(%L,'2030-04-01','2030-04-07',%L)) slot
+  WHERE slot->>'id' IN (%L,%L)
+$sql$,pg_temp.s6('workspace'),pg_temp.s6('member'),pg_temp.s6('across-week'),pg_temp.s6('ends-at-midnight')),format($sql$
+  VALUES (%L::text,'2030-03-30'::text,1440)
+$sql$,pg_temp.s6('across-week')),
+  'an Orbit slot crossing a DST jump appears in the next week with its original ID, start date and elapsed duration');
+RESET ROLE;
+
 SELECT * FROM finish();
 ROLLBACK;

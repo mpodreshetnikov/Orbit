@@ -49,12 +49,14 @@ type EditorProps = {
   target: PlanEditorTarget;
   onClose: () => void;
   onSaved?: (date: string, planId?: string) => void;
+  onDraftChange?: () => void;
+  navigation?: { stay: () => void; discard: () => void };
   calendarEnabled?: boolean;
   onCalendarReview?: () => void;
 };
 
 export function WeekPlanEditor(props: EditorProps) {
-  const { data, target, onClose, calendarEnabled = false } = props;
+  const { data, target, onClose, onDraftChange, navigation, calendarEnabled = false } = props;
   const [recurring, setRecurring] = useState(false);
   const t = useTranslations("time.planner");
   const common = useTranslations("common");
@@ -86,8 +88,11 @@ export function WeekPlanEditor(props: EditorProps) {
       />
     );
   return (
-    <Dialog open onOpenChange={(open) => !open && onClose()}>
-      <DialogContent className="max-h-[90dvh] w-full overflow-y-auto motion-reduce:animate-none max-sm:bottom-0 max-sm:top-auto max-sm:translate-y-0 max-sm:rounded-t-2xl sm:w-[calc(100%-2rem)]">
+    <Dialog open onOpenChange={(open) => !open && (navigation?.stay ?? onClose)()}>
+      <DialogContent
+        data-planner-slot-editor={onDraftChange ? "" : undefined}
+        className="max-h-[90dvh] w-full overflow-y-auto motion-reduce:animate-none max-sm:bottom-0 max-sm:top-auto max-sm:translate-y-0 max-sm:rounded-t-2xl sm:w-[calc(100%-2rem)]"
+      >
         <DialogHeader>
           <DialogTitle>{t(name)}</DialogTitle>
           <DialogDescription>{t("editorHint")}</DialogDescription>
@@ -164,6 +169,8 @@ function PlanForm({
   target,
   onClose,
   onSaved,
+  onDraftChange,
+  navigation,
   repeatAction,
   tasks,
   catalog,
@@ -329,7 +336,9 @@ function PlanForm({
     <form
       className="grid gap-3"
       onSubmit={(event) => void submit(event)}
-      onChange={() => {
+      onChange={(event) => {
+        if (!(event.target instanceof HTMLInputElement && event.target.type === "search"))
+          onDraftChange?.();
         setConfirm(false);
         setError(undefined);
       }}
@@ -521,6 +530,7 @@ function PlanForm({
               size="sm"
               key={label}
               onClick={() => {
+                if (date !== destination) onDraftChange?.();
                 setDate(destination);
                 setConfirm(false);
                 setError(undefined);
@@ -583,6 +593,7 @@ function PlanForm({
           {t(error)}
         </p>
       )}
+      {navigation && <p role="status">{t("navigateDraft")}</p>}
       <div className="flex flex-wrap justify-end gap-2">
         {repeatAction && !moving && (
           <Button
@@ -595,8 +606,18 @@ function PlanForm({
             {repeatText(repeatAction.label)}
           </Button>
         )}
-        <Button type="button" variant="outline" onClick={onClose}>
-          {common("cancel")}
+        {navigation && (
+          <Button
+            type="button"
+            variant="outline"
+            onClick={navigation.discard}
+            disabled={mutation.isPending}
+          >
+            {t("discardDraft")}
+          </Button>
+        )}
+        <Button type="button" variant="outline" onClick={navigation?.stay ?? onClose}>
+          {navigation ? t("stayInEditor") : common("cancel")}
         </Button>
         <Button type="submit" disabled={!canSave || mutation.isPending}>
           {confirm ? t("saveAnyway") : t(moving ? "move" : "save")}

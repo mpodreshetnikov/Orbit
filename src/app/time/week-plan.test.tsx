@@ -288,6 +288,9 @@ it("uses the portrait default without changing an explicitly chosen calendar vie
   );
   show();
   const list = button(messages.time.planner.byDays);
+  expect(
+    screen.getByText(/^Mar 13.*19, 2028$/, { selector: "header [aria-live=polite]" }),
+  ).toBeVisible();
   expect(list).toHaveAttribute("aria-pressed", "true");
   act(() => {
     matches = false;
@@ -849,6 +852,29 @@ it("keeps seven days visible and highlights a slot added to a collapsed day", as
   expect(requests("time_create_plan")).toHaveLength(1);
 });
 
+it("keeps the weekly goals date range visible when collapsed", async () => {
+  backend();
+  show({ view: "list" });
+  const goals = within(await screen.findByRole("region", { name: "Weekly goals" }));
+  const goalToggle = goals.getByRole("button", { name: /Weekly goals/ });
+  expect(goalToggle).toHaveTextContent(/Mar.*13.*19/);
+  fireEvent.click(goalToggle);
+  expect(goalToggle).toHaveAttribute("aria-expanded", "false");
+  expect(goalToggle).toHaveTextContent(/Mar.*13.*19/);
+});
+
+it("finds an unscheduled task by key and prefills the slot editor", async () => {
+  backend();
+  show({ view: "list" });
+  fireEvent.click(await screen.findByRole("button", { name: "Add to plan" }));
+  const panel = within(screen.getByRole("dialog", { name: "Add to plan" }));
+  fireEvent.change(panel.getByRole("searchbox"), { target: { value: "home-42" } });
+  fireEvent.click(panel.getByRole("button", { name: "Add Budget task to the plan" }));
+  const editor = within(await screen.findByRole("dialog", { name: "Add slot" }));
+  expect(editor.getByLabelText("Date", { exact: true })).toHaveValue(today);
+  expect(editor.getByText("HOME-42 · Budget task", { exact: true })).toBeVisible();
+});
+
 it("moves slots directly on a workday and asks for confirmation when dropping past the task due date", async () => {
   const draft = plan("draft", null, { kind: "task", task_id: "draft" });
   const requests = backend({ plans: [draft] });
@@ -1060,6 +1086,81 @@ it("opens a linked slot once and uses keyboard shortcuts to switch periods after
   expect(await screen.findByRole("region", { name: "Month calendar" })).toBeVisible();
   expect(new URLSearchParams(window.location.search).get("view")).toBe("month");
   expect(localStorage.getItem("time:calendar:view:w:ana")).toBe("month");
+});
+
+it.each(["save", "discardDraft"] as const)(
+  "keeps an edited slot in its original period until choosing %s",
+  async (decision) => {
+    const text = messages.time.planner;
+    const requests = backend({ plans: [plan("review", "Architecture review")] });
+    const user = show({ view: "day" });
+    const grid = within(await screen.findByRole("region", { name: text.dayGrid }));
+    await user.click(grid.getByRole("button", { name: "Architecture review" }));
+    const editor = within(await screen.findByRole("dialog", { name: text.edit }));
+    const title = await editor.findByRole("textbox", { name: text.slotTitle });
+    await user.clear(title);
+    await user.type(title, "Revised architecture review");
+    const navigate = async () => {
+      editor.getByRole("button", { name: messages.common.cancel }).focus();
+      await user.keyboard("{ArrowRight}");
+      expect(editor.getByRole("status")).toHaveTextContent(text.navigateDraft);
+      expect(new URLSearchParams(location.search).get("date")).toBe(today);
+    };
+    await navigate();
+    await user.click(editor.getByRole("button", { name: text.stayInEditor }));
+    expect(editor.queryByText(text.navigateDraft)).not.toBeInTheDocument();
+    expect(title).toHaveValue("Revised architecture review");
+    expect(requests("time_apply_plan_action")).toEqual([]);
+    await navigate();
+    await user.click(editor.getByRole("button", { name: text[decision] }));
+    await waitFor(() => {
+      expect(new URLSearchParams(location.search).get("date")).toBe("2028-03-16");
+      expect(screen.queryByRole("dialog", { name: text.edit })).not.toBeInTheDocument();
+    });
+    expect(requests("time_apply_plan_action")).toEqual(
+      decision === "save"
+        ? [
+            expect.objectContaining({
+              p_plan_id: "review",
+              p_action: expect.objectContaining({
+                type: "update",
+                title: "Revised architecture review",
+                plan_date: today,
+              }),
+            }),
+          ]
+        : [],
+    );
+  },
+);
+
+it("renders both parts of an overnight Orbit slot and assigns planned time to its start day", async () => {
+  backend({
+    plans: [
+      plan("overnight", "Night shift", {
+        time_mode: "timed",
+        starts_at: `${today}T23:30:00Z`,
+        duration_minutes: 60,
+      }),
+    ],
+  });
+  show({ view: "week" });
+  const grid = within(await screen.findByRole("region", { name: messages.time.planner.weekGrid }));
+  const parts = grid.getAllByRole("button", { name: "Night shift" });
+  expect(parts).toHaveLength(2);
+  for (const part of parts) {
+    const segment = part.closest<HTMLElement>("[data-plan-id]")!;
+    expect(segment).toHaveAttribute("data-plan-id", "overnight");
+    expect(
+      within(segment).getByRole("img", { name: messages.time.planner.continues }),
+    ).toBeVisible();
+  }
+  const workloads = grid.getAllByRole("meter");
+  expect(workloads[2]).toHaveAttribute("aria-valuenow", "60");
+  expect(workloads[3]).toHaveAttribute("aria-valuenow", "0");
+  const summary = within(screen.getByRole("status"));
+  expect(summary.getByText("Week plan · 0/1 done", { exact: true })).toBeVisible();
+  expect(summary.getByText("1 hr", { exact: true })).toBeVisible();
 });
 
 it("reports only the current period's work while rendering adjacent month cells", async () => {

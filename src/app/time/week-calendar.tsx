@@ -30,7 +30,10 @@ type CalendarDatesProps = {
 function dropOn(onDrop: CalendarDatesProps["onDrop"], date: string) {
   return {
     onDragOver: (event: DragEvent) => {
-      if (event.dataTransfer.types.includes("application/x-orbit-plan")) {
+      if (
+        event.dataTransfer.types.includes("application/x-orbit-plan") ||
+        event.dataTransfer.types.includes("application/x-orbit-task")
+      ) {
         event.preventDefault();
         event.dataTransfer.dropEffect = "move";
       }
