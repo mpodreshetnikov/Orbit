@@ -291,7 +291,7 @@ export function TimeCatalog({
 
   useEffect(() => {
     if (projectId && currentProjectVisible) openedProject.current = projectId;
-    else if (projectId && openedProject.current === projectId && catalog.data) {
+    else if (openedProject.current === projectId && catalog.data) {
       restorePosition.current = catalogPosition.current;
       setProjectId(undefined);
       setTaskDialog(undefined);
@@ -800,6 +800,7 @@ export function TimeCatalog({
               <button
                 type="button"
                 data-catalog-focus={item.id}
+                aria-label={`${item.name} PRJ-${item.number} · ${t(`status.${item.status}`)} ${countText(item.id)}`}
                 className="flex min-h-14 min-w-0 flex-1 items-center gap-3 rounded text-left focus-visible:outline-2 focus-visible:outline-ring"
                 onClick={() => openProject(item.id)}
               >
@@ -1375,6 +1376,7 @@ export function TimeCatalog({
             <button
               type="button"
               data-catalog-focus="no-project"
+              aria-label={`${noProject} ${countText("")}`}
               className="flex min-h-16 w-full items-center gap-3 rounded-xl border bg-card p-3 text-left"
               onClick={() => {
                 restorePosition.current = rememberPosition("no-project");
@@ -1393,8 +1395,7 @@ export function TimeCatalog({
               <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden />
             </button>
           )}
-          {catalogQuery &&
-            !showNoProject &&
+          {!showNoProject &&
             !visibleOpenProjects.length &&
             !visibleClosedProjects.length &&
             noResults(() => setCatalogSearch(""))}

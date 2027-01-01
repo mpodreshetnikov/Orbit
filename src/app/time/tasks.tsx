@@ -10,6 +10,7 @@ import {
   GitBranch,
   List,
   Plus,
+  Tags,
   User,
   X,
 } from "lucide-react";
@@ -1348,7 +1349,7 @@ export function TimeTasks({
   }
 
   const listHeading = () => (
-    <div className="min-w-0">
+    <div className="col-span-2 min-w-0">
       <div className="flex items-baseline gap-2">
         <h2 className="text-xl font-semibold tracking-tight">{t("heading")}</h2>
         <span
@@ -1383,6 +1384,8 @@ export function TimeTasks({
     <>
       {labelManager && (
         <Button
+          className="col-start-1 row-start-2 max-sm:size-9"
+          title={t("manageLabels")}
           variant="outline"
           disabled={writesPaused}
           onClick={() => {
@@ -1390,13 +1393,16 @@ export function TimeTasks({
             setManagingLabels(true);
           }}
         >
-          {t("manageLabels")}
+          <Tags className="sm:hidden" aria-hidden />
+          <span className="max-sm:sr-only">{t("manageLabels")}</span>
         </Button>
       )}
       {tracking?.show && (
         <>
           <TaskListToday />
-          <TrackingAddTimeButton data={data} date={today} label={t("timeAction")} />
+          <div className="col-start-2 row-start-2">
+            <TrackingAddTimeButton data={data} date={today} label={t("timeAction")} />
+          </div>
         </>
       )}
     </>
@@ -1409,7 +1415,7 @@ export function TimeTasks({
     (!directionFilter || openDirectionIds.has(directionFilter)) && (
       <Button
         size="icon"
-        className="size-9"
+        className="col-start-4 row-start-1 size-9"
         title={t("newTask")}
         aria-label={t("newTask")}
         disabled={writesPaused}
