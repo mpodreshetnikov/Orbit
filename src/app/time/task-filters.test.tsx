@@ -4,7 +4,10 @@ import { NextIntlClientProvider } from "next-intl";
 import { expect, it, vi } from "vitest";
 import { SelectItem } from "@/components/ui/select";
 import messages from "@/messages/en.json";
-import { TaskFilterSelect, TaskFilters } from "./task-filters";
+import { TaskFilterSelect, TaskFilters, TaskListToday, TaskQuickViews } from "./task-filters";
+
+const trackingToday = vi.hoisted(() => vi.fn());
+vi.mock("./tracking-today", () => ({ useTrackingToday: trackingToday }));
 
 function Example({ count, onReset }: { count: number; onReset: () => void }) {
   const [search, setSearch] = useState("");
@@ -97,4 +100,50 @@ it("shows only the supplied options when the task filter has no reset label", ()
   expect(options).toHaveLength(2);
   expect(options[0]).toHaveAccessibleName("Project");
   expect(options[1]).toHaveAccessibleName("Team");
+});
+
+it("keeps the active view when More is selected and switches on a real view option", () => {
+  const setView = vi.fn();
+  render(
+    <NextIntlClientProvider locale="en" messages={messages} timeZone="UTC">
+      <TaskQuickViews view="backlog" setView={setView} showBlocked={false} />
+    </NextIntlClientProvider>,
+  );
+
+  const trigger = screen.getByRole("combobox", { name: "More" });
+  expect(trigger).toHaveTextContent("Backlog");
+  fireEvent.keyDown(trigger, { key: "Enter" });
+  fireEvent.keyDown(screen.getByRole("option", { name: "More" }), { key: "Enter" });
+  expect(setView).not.toHaveBeenCalled();
+  expect(trigger).toHaveTextContent("Backlog");
+
+  fireEvent.keyDown(trigger, { key: "Enter" });
+  fireEvent.keyDown(screen.getByRole("option", { name: "Overdue" }), { key: "Enter" });
+  expect(setView).toHaveBeenCalledExactlyOnceWith("overdue");
+});
+
+it("displays today's recorded work and handles pending or unavailable records", () => {
+  const date = "2027-01-15";
+  const from = Date.parse(`${date}T10:00:00Z`);
+  const now = Date.parse(`${date}T10:25:00Z`);
+  const slices = [{ record: { source: "manual" }, from, to: now }];
+  const tree = () => (
+    <NextIntlClientProvider locale="en" messages={messages} timeZone="UTC">
+      <TaskListToday workspaceId="workspace" memberId="member" date={date} />
+    </NextIntlClientProvider>
+  );
+
+  trackingToday.mockReturnValue({ query: { isPending: true }, slices: [], now });
+  const { rerender } = render(tree());
+  expect(screen.getByText(/^Today\s*Loading/)).toBeVisible();
+  expect(trackingToday).toHaveBeenLastCalledWith("workspace", "member", date);
+
+  trackingToday.mockReturnValue({ query: { isError: true }, slices, now });
+  rerender(tree());
+  expect(screen.getByText(messages.time.tracking.recordUnavailable)).toBeVisible();
+
+  trackingToday.mockReturnValue({ query: {}, slices, now });
+  rerender(tree());
+  expect(screen.getByText("25 min")).toBeVisible();
+  expect(screen.queryByText(messages.time.tracking.recordUnavailable)).not.toBeInTheDocument();
 });
