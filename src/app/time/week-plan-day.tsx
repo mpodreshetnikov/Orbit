@@ -336,6 +336,7 @@ function CompactPlanSlot({
   const t = useTranslations("time.planner");
   const tt = useTranslations("time.tracking");
   const tracking = useTrackingTimer();
+  const { onOpen } = controls;
   const { plan, task } = slot;
   const clock = usePlanSlotClock(plan);
   const effort = effortMinutes(plan);
@@ -344,7 +345,9 @@ function CompactPlanSlot({
   const timer = tracking?.query.data;
   const current =
     timer?.state &&
-    timer.sessions.some((session) => session.plan_id === plan.id && !session.finished_at);
+    timer.sessions.some((session) => session.plan_id === plan.id && !session.finished_at)
+      ? timer.state
+      : undefined;
   const canStart =
     tracking?.canUse &&
     tracking.show &&
@@ -354,7 +357,7 @@ function CompactPlanSlot({
     !plan.completed_at &&
     !plan.canceled_at &&
     !plan.deleted_at;
-  const running = current && timer?.state?.status === "running";
+  const running = current && current.status === "running";
   const TimerIcon = running ? Pause : Play;
   const StatusIcon = plan.completed_at ? CircleCheck : plan.canceled_at ? CircleX : Circle;
   const priority = plan.priority_override ?? task?.priority;
@@ -420,11 +423,11 @@ function CompactPlanSlot({
         {plan.time_mode === "date_only" ? t("onThisDay") : clock}
       </span>
       <div className="col-start-2 min-w-0 self-center sm:col-auto">
-        {(slot.editable || plan.calendar) && controls.onOpen ? (
+        {(slot.editable || plan.calendar) && onOpen ? (
           <button
             type="button"
             className={cn(titleStyle, "hover:underline")}
-            onClick={() => controls.onOpen?.({ date: plan.plan_date, plan })}
+            onClick={() => onOpen({ date: plan.plan_date, plan })}
           >
             {title}
           </button>
