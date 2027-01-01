@@ -6,6 +6,7 @@ import { CheckCircle2, Circle, CircleX, Pause, Pencil, Play } from "lucide-react
 import { Button } from "@/components/ui/button";
 import { useTimePlans, type TimePlan } from "@/hooks/use-time-plans";
 import { useTimeTaskFeatureMutation, useTimeTaskFeatures } from "@/hooks/use-time-task-features";
+import type { TrackingTimerAction } from "@/hooks/use-time-tracking";
 import {
   TimeTaskError,
   useTimeTaskMutation,
@@ -54,10 +55,10 @@ function groupByTask<T>(items: readonly T[], taskId: (item: T) => string | null)
   const groups = new Map<string, T[]>();
   for (const item of items) {
     const id = taskId(item);
-    if (!id) continue;
-    const group = groups.get(id);
-    if (group) group.push(item);
-    else groups.set(id, [item]);
+    if (id === null) continue;
+    const group = groups.get(id) ?? [];
+    group.push(item);
+    groups.set(id, group);
   }
   return groups;
 }
@@ -170,13 +171,15 @@ export function ProjectTaskRowsProvider({
       openSubtasks: taskDescendants(task.id, childrenById).filter(
         (child) => !child.archived_at && !isClosedTask(stateById.get(child.state_id)),
       ),
-      blockersFor: (item) =>
-        (blockers.get(item.id) ?? []).flatMap((relation) => {
+      blockersFor: (item) => {
+        const labels: string[] = [];
+        for (const relation of blockers.get(item.id) ?? []) {
           const blocker = taskById.get(relation.task_id);
-          return blocker && !blocker.archived_at && !isClosedTask(stateById.get(blocker.state_id))
-            ? [`${identifier(blocker)} · ${blocker.title}`]
-            : [];
-        }),
+          if (blocker && !blocker.archived_at && !isClosedTask(stateById.get(blocker.state_id)))
+            labels.push(`${identifier(blocker)} · ${blocker.title}`);
+        }
+        return labels;
+      },
     });
     if (intent.family || intent.blockers.length) setTransition(intent);
     else void apply(intent);
@@ -187,22 +190,21 @@ export function ProjectTaskRowsProvider({
     const writable =
       canWrite && !query.isError && !task.archived_at && activeTeams.has(task.team_id);
     const next =
-      !state?.is_duplicate_state &&
-      features.data &&
-      !features.isError &&
-      states.find(
-        (candidate) =>
-          candidate.team_id === task.team_id &&
-          candidate.is_type_default &&
-          candidate.type === (isClosedTask(state) ? "unstarted" : "completed"),
-      );
+      writable && !state?.is_duplicate_state && features.data && !features.isError
+        ? states.find(
+            (candidate) =>
+              candidate.team_id === task.team_id &&
+              candidate.is_type_default &&
+              candidate.type === (isClosedTask(state) ? "unstarted" : "completed"),
+          )
+        : undefined;
     return {
       identifier: identifier(task),
       state,
       writable,
       busy: busy || offline,
       today,
-      toggleStatus: next && writable ? () => requestStatus(task, next) : undefined,
+      toggleStatus: next ? () => requestStatus(task, next) : undefined,
       plans: nearestPlans(planGroups.get(task.id) ?? [], now),
       planUnavailable: plans.isError,
       planLoading: plans.isPending,
@@ -283,59 +285,63 @@ export function ProjectTaskRow({
   onOpen: () => void;
   onEdit?: () => void;
 }) {
-  const row = useContext(ProjectRowContext)?.(task);
+  const projectRow = useContext(ProjectRowContext);
+  const row: ProjectRow = projectRow
+    ? projectRow(task)
+    : {
+        identifier: taskIdentifier(task, data.teams.find((team) => team.id === task.team_id)?.key),
+        writable: false,
+        busy: false,
+        plans: [],
+        planUnavailable: false,
+        planLoading: false,
+        workUnavailable: false,
+        today: "",
+      };
   const t = useTranslations("time.task");
   const common = useTranslations("common");
   const format = useFormatter();
   const trackingText = useTranslations("time.tracking");
   const planner = useTranslations("time.planner");
   const tracking = useTrackingTimer();
-  const closed = Boolean(task.completed_at || task.canceled_at || isClosedTask(row?.state));
-  const canceled = Boolean(task.canceled_at || row?.state?.type === "canceled");
+  const canceled = Boolean(task.canceled_at || row.state?.type === "canceled");
+  const closed = canceled || Boolean(task.completed_at || isClosedTask(row.state));
   const StatusIcon = canceled ? CircleX : closed ? CheckCircle2 : Circle;
-  const statusLabel = row?.state
+  const statusLabel = row.state
     ? localizedState(row.state, (key) => t(`workflow.${key}`))
     : t("unknownStatus");
   const timer = tracking?.query.data;
-  const group =
-    timer?.sessions.filter(
-      (session) =>
-        !session.finished_at &&
-        !session.deleted_at &&
-        session.parallel_group_id === timer.state?.parallel_group_id,
-    ) ?? [];
+  const state = timer?.state;
+  const group = (timer?.sessions ?? []).filter(
+    (session) =>
+      !session.finished_at &&
+      !session.deleted_at &&
+      session.parallel_group_id === state?.parallel_group_id,
+  );
   const current = group.some((session) => session.task_id === task.id);
-  const running = current && timer?.state?.status === "running";
-  const paused = current && timer?.state?.status === "paused";
-  const timerName = running
-    ? group.length > 1
-      ? "pauseAll"
-      : "pause"
-    : paused
-      ? group.length > 1
-        ? "resumeAll"
-        : "resume"
-      : "start";
-  const todayPlans = row?.plans.filter((plan) => plan.plan_date === row.today) ?? [];
-  const [plan] = row?.plans ?? [];
-  const identifier =
-    row?.identifier ??
-    taskIdentifier(task, data.teams.find((team) => team.id === task.team_id)?.key);
+  const timerAction = current ? (state?.status === "running" ? "pause" : "resume") : "start";
+  const groupLabel = { pause: "pauseAll", resume: "resumeAll", start: "start" } as const;
+  const timerName = group.length > 1 ? groupLabel[timerAction] : timerAction;
+  const [plan] = row.plans;
 
-  function toggleTimer() {
-    if (!tracking || !timer) return;
-    if (running || paused) {
-      void tracking.run({ type: running ? "pause" : "resume" });
+  function toggleTimer(controls: NonNullable<typeof tracking>) {
+    if (timerAction !== "start") {
+      void controls.run({ type: timerAction });
       return;
     }
-    const mode = timer.state ? "switch" : "start";
-    if (timer.state?.status === "paused" || closed || todayPlans.length > 1) {
-      tracking.open({ kind: "picker", mode, target: { taskId: task.id } });
+    const mode = state ? "switch" : "start";
+    const todayPlans = row.plans.filter((slot) => slot.plan_date === row.today);
+    if (state?.status === "paused" || closed || todayPlans.length > 1) {
+      controls.open({ kind: "picker", mode, target: { taskId: task.id } });
       return;
     }
     const [slot] = todayPlans;
-    void tracking.run({ type: mode, task_id: task.id, ...(slot ? { plan_id: slot.id } : {}) });
+    const action: TrackingTimerAction = { type: mode, task_id: task.id };
+    if (slot) action.plan_id = slot.id;
+    void controls.run(action);
   }
+
+  const edit = row.writable ? onEdit : undefined;
 
   return (
     <div className="grid min-w-0 grid-cols-[auto_auto_minmax(0,1fr)_auto] items-center gap-x-1 border-b py-0.5 sm:grid-cols-[auto_auto_minmax(0,1fr)_minmax(8rem,auto)_5rem_auto] sm:gap-x-2">
@@ -346,8 +352,8 @@ export function ProjectTaskRow({
         className="size-11 sm:size-9"
         title={statusLabel}
         aria-label={t(closed ? "reopenTask" : "completeTask", { title: task.title })}
-        disabled={!row?.toggleStatus || row.busy}
-        onClick={row?.toggleStatus}
+        disabled={!row.toggleStatus || row.busy}
+        onClick={row.toggleStatus}
       >
         <StatusIcon
           aria-hidden
@@ -364,14 +370,14 @@ export function ProjectTaskRow({
           className="size-11 sm:size-9"
           aria-label={`${trackingText(timerName)} · ${task.title}`}
           disabled={
-            row?.busy ||
+            row.busy ||
             tracking.pending ||
             !timer ||
-            (!current && (!row?.writable || row.planUnavailable || row.planLoading))
+            (!current && (!row.writable || row.planUnavailable || row.planLoading))
           }
-          onClick={toggleTimer}
+          onClick={() => toggleTimer(tracking)}
         >
-          {running ? <Pause aria-hidden /> : <Play aria-hidden />}
+          {timerAction === "pause" ? <Pause aria-hidden /> : <Play aria-hidden />}
         </Button>
       ) : (
         <span aria-hidden />
@@ -379,11 +385,11 @@ export function ProjectTaskRow({
       <button
         type="button"
         data-project-task-title={task.id}
-        aria-label={`${identifier} ${task.title}`}
+        aria-label={`${row.identifier} ${task.title}`}
         onClick={onOpen}
         className="flex min-w-0 flex-wrap items-baseline gap-x-2 rounded px-1 py-2 text-left hover:bg-muted/70 focus-visible:outline-2 focus-visible:outline-ring"
       >
-        <span className="break-all font-mono text-xs text-muted-foreground">{identifier}</span>
+        <span className="break-all font-mono text-xs text-muted-foreground">{row.identifier}</span>
         <span className={cn("min-w-0 break-words text-sm font-medium", closed && "line-through")}>
           {task.title}
         </span>
@@ -395,9 +401,9 @@ export function ProjectTaskRow({
             {t("dueDate")} <TaskDate date={task.due_date} />
           </span>
         )}
-        {row?.planUnavailable ? (
+        {row.planUnavailable ? (
           <span className="text-destructive">{planner("loadError")}</span>
-        ) : row?.planLoading ? (
+        ) : row.planLoading ? (
           common("loading")
         ) : plan ? (
           <span>
@@ -408,7 +414,7 @@ export function ProjectTaskRow({
             {plan.starts_at &&
               plan.duration_minutes &&
               `–${planClock(Date.parse(plan.starts_at) + plan.duration_minutes * 60_000, plan.time_zone)}`}
-            {row && row.plans.length > 1 && (
+            {row.plans.length > 1 && (
               <button
                 className="ml-1 rounded px-1 underline"
                 type="button"
@@ -425,9 +431,9 @@ export function ProjectTaskRow({
       </div>
       {tracking?.show && (
         <div className="col-span-2 col-start-3 row-start-3 px-1 text-xs tabular-nums text-muted-foreground sm:col-span-1 sm:col-start-5 sm:row-start-1 sm:text-right">
-          {row?.workUnavailable ? (
+          {row.workUnavailable ? (
             <span className="text-destructive">{trackingText("recordUnavailable")}</span>
-          ) : row?.work === undefined ? (
+          ) : row.work === undefined ? (
             common("loading")
           ) : (
             <span title={trackingText("today")}>
@@ -441,7 +447,7 @@ export function ProjectTaskRow({
         </div>
       )}
       <div className="col-start-4 row-start-1 flex items-center sm:col-start-6">
-        {row?.writable && onEdit && (
+        {edit && (
           <Button
             type="button"
             size="icon"
@@ -449,17 +455,17 @@ export function ProjectTaskRow({
             className="size-11 sm:size-9"
             disabled={row.busy}
             aria-label={`${t("edit")} ${task.title}`}
-            onClick={onEdit}
+            onClick={edit}
           >
             <Pencil aria-hidden />
           </Button>
         )}
         <TaskRowMenu
           task={task}
-          busy={row?.busy ?? false}
+          busy={row.busy}
           actions={[
             { label: t("openTask"), run: onOpen },
-            row?.writable && onEdit ? { label: t("edit"), run: onEdit } : undefined,
+            edit ? { label: t("edit"), run: edit } : undefined,
           ]}
         />
       </div>
