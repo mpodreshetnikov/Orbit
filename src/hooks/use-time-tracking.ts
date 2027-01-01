@@ -135,9 +135,8 @@ function browserDevice() {
     const id = crypto.randomUUID();
     window.localStorage.setItem(key, id);
     return id;
-    // Stryker disable next-line BlockStatement: an empty catch also returns undefined at the end of this function.
   } catch {
-    return undefined;
+    // Device metadata is optional when storage is denied.
   }
 }
 

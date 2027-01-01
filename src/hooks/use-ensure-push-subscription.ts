@@ -90,6 +90,7 @@ export async function unregisterBrowserPush() {
     // Unsupported browsers and missing registrations both skip all cleanup.
     // Stryker disable next-line OptionalChaining: the outer catch also completes sign-out when serviceWorker is absent.
     const registration = await navigator.serviceWorker?.getRegistration();
+    // Stryker disable next-line ConditionalExpression: missing registrations otherwise enter the same no-op catch at pushManager.
     if (!registration) return;
     const subscription = await registration.pushManager.getSubscription();
     if (subscription) {

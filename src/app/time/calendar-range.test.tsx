@@ -400,6 +400,23 @@ const monthRange = { from: "2028-08-01", to: "2028-08-31" };
 const viewerDate = { today: "2028-05-03", zone: "UTC" };
 const rangeKey = ["time-google-calendar-range", "user", "w", monthRange, viewerDate, ["c"]];
 
+it("does not start a second request when focus returns before the first range response", async () => {
+  const first = Promise.withResolvers<Response>();
+  const calls = respond({ range: () => first.promise });
+  const { result, cache } = renderCalendarHook(() =>
+    useTimeCalendarRange("w", monthRange, viewerDate, ["c"]),
+  );
+  await waitFor(() => expect(calls).toHaveLength(1));
+  expect(cache.getQueryState(rangeKey)?.data).toBeUndefined();
+  const query = cache.getQueryCache().find({ queryKey: rangeKey, exact: true });
+  if (!query) throw new Error("Missing range query");
+  act(() => query.onFocus());
+  expect(calls).toHaveLength(1);
+  await act(async () => first.resolve(Response.json({ status: "ready", clipped: false })));
+  await waitFor(() => expect(result.current.status).toBe("ready"));
+  expect(calls).toEqual([{ p_workspace_id: "w", p_from: monthRange.from, p_to: monthRange.to }]);
+});
+
 it("keeps settings pending until the roster and attention have both been fetched", async () => {
   const pendingAttention = Promise.withResolvers<Response>();
   respond({ attention: () => pendingAttention.promise });
