@@ -118,8 +118,7 @@ export function CalendarSettingsDialog({
   const mutation = useTimeCalendarMutation(workspaceId);
   const connect = useTimeCalendarConnect(workspaceId);
   const [accessMode, setAccessMode] = useState<CalendarAccess>("read_only");
-  const [confirm, setConfirm] = useState<Confirm>();
-  const [keep, setKeep] = useState(false);
+  const [confirm, setConfirm] = useState<{ action: Confirm; keep: boolean }>();
   const [queued, setQueued] = useState(false);
   const [connecting, setConnecting] = useState(false);
   const confirmation = useRef<HTMLElement>(null);
@@ -131,7 +130,7 @@ export function CalendarSettingsDialog({
   );
   useEffect(() => {
     confirmation.current?.focus();
-  }, [confirm]);
+  }, [confirm?.action]);
 
   function run(action: CalendarAction) {
     setQueued(false);
@@ -148,9 +147,8 @@ export function CalendarSettingsDialog({
     connect.mutate({ accessMode, accountId });
   }
   function ask(action: Confirm) {
-    setKeep(false);
     mutation.reset();
-    setConfirm(action);
+    setConfirm({ action, keep: false });
   }
 
   return (
@@ -254,12 +252,18 @@ export function CalendarSettingsDialog({
                   className="grid gap-2 rounded-xl border border-amber-500/60 bg-amber-50 p-3 dark:bg-amber-950/30"
                 >
                   <h3 className="break-words font-medium">
-                    {t(confirm.type === "disconnect" ? "confirmDisconnect" : "confirmStopReading", {
-                      name: confirm.label,
-                    })}
+                    {t(
+                      confirm.action.type === "disconnect"
+                        ? "confirmDisconnect"
+                        : "confirmStopReading",
+                      { name: confirm.action.label },
+                    )}
                   </h3>
                   <p className="text-sm">{t("disconnectHint")}</p>
-                  <Check checked={keep} onChange={setKeep}>
+                  <Check
+                    checked={confirm.keep}
+                    onChange={(keep) => setConfirm({ ...confirm, keep })}
+                  >
                     {t("keepImported")}
                   </Check>
                   <div className="flex flex-wrap gap-2">
@@ -277,17 +281,17 @@ export function CalendarSettingsDialog({
                       variant="destructive"
                       onClick={() =>
                         run(
-                          confirm.type === "disconnect"
-                            ? { type: "disconnect", id: confirm.id, keep }
+                          confirm.action.type === "disconnect"
+                            ? { type: "disconnect", id: confirm.action.id, keep: confirm.keep }
                             : {
                                 type: "calendar",
-                                id: confirm.id,
-                                patch: { read_enabled: false, keep_imported: keep },
+                                id: confirm.action.id,
+                                patch: { read_enabled: false, keep_imported: confirm.keep },
                               },
                         )
                       }
                     >
-                      {t(confirm.type === "disconnect" ? "disconnect" : "stopReading")}
+                      {t(confirm.action.type === "disconnect" ? "disconnect" : "stopReading")}
                     </Button>
                   </div>
                 </section>

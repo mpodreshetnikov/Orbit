@@ -53,20 +53,22 @@ export function CalendarSlotControls({
   const [selected, setSelected] = useState("");
   const [confirm, setConfirm] = useState<{ action: "detach" | "delete"; linkId: string }>();
   const link = plan.calendar;
-  const linkedCalendar = settings.data?.calendars.find(({ id }) => id === link?.calendar_id);
-  const allowed =
-    settings.data?.calendars.filter(
-      (calendar) =>
-        calendar.state === "active" &&
-        calendar.read_enabled &&
-        ["owner", "writer"].includes(calendar.access_role) &&
-        settings.data?.accounts.some(
-          (account) =>
-            account.id === calendar.account_id &&
-            account.access_mode === "read_write" &&
-            ["active", "delayed", "error", "paused"].includes(account.status),
-        ),
-    ) ?? [];
+  const roster = settings.data;
+  const linkedCalendar = roster?.calendars.find(({ id }) => id === link?.calendar_id);
+  const allowed = roster
+    ? roster.calendars.filter(
+        (calendar) =>
+          calendar.state === "active" &&
+          calendar.read_enabled &&
+          ["owner", "writer"].includes(calendar.access_role) &&
+          roster.accounts.some(
+            (account) =>
+              account.id === calendar.account_id &&
+              account.access_mode === "read_write" &&
+              ["active", "delayed", "error", "paused"].includes(account.status),
+          ),
+      )
+    : [];
   const choice =
     allowed.find(({ id }) => id === selected) ??
     allowed.find((calendar) => calendar.is_destination) ??

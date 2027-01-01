@@ -56,7 +56,6 @@ export function WeekCalendarDate({
           className="p-2"
           locale={locale.startsWith("ru") ? ru : enUS}
           onSelect={(day) => {
-            if (!day) return;
             choose(format(day, "yyyy-MM-dd"));
             setOpen(false);
           }}

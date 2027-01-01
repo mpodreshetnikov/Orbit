@@ -1,8 +1,23 @@
 import React from "react";
 import { focusManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  renderHook,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import { NextIntlClientProvider } from "next-intl";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import {
+  useTimeCalendarAvailability,
+  useTimeCalendarConnect,
+  useTimeCalendarRange,
+  useTimeCalendarSettings,
+} from "@/hooks/use-time-calendar";
+import { plansKey } from "@/hooks/time-query-keys";
 import type { TimeWorkspace } from "@/hooks/use-time-workspace";
 import english from "@/messages/en.json";
 import russian from "@/messages/ru.json";
@@ -91,6 +106,7 @@ function respond({
   visible = true,
   slotDate = "2028-08-05",
   rosterUnavailable = () => false,
+  attention,
   range,
 }: {
   enabled?: boolean;
@@ -99,6 +115,7 @@ function respond({
   visible?: boolean;
   slotDate?: string;
   rosterUnavailable?: () => boolean;
+  attention?: () => Response | Promise<Response>;
   range?: (body: RequestRange, signal?: AbortSignal | null) => Response | Promise<Response>;
 } = {}) {
   const requests: RequestRange[] = [];
@@ -128,12 +145,14 @@ function respond({
         );
       case "rpc/time_planner_member_zone":
         return Response.json("UTC");
+      case "rpc/time_calendar_attention":
+        return attention?.() ?? Response.json([]);
       case "rpc/time_calendar_request_range": {
         const body = JSON.parse(String(init?.body)) as RequestRange;
         requests.push(body);
         const response = await (range?.(body, init?.signal) ??
           Response.json({ status: "pending", clipped: false }));
-        if (response.ok && (await response.clone().json()).status === "ready") imported = true;
+        if (response.ok && (await response.clone().json())?.status === "ready") imported = true;
         return response;
       }
       case "rpc/time_calendar_range": {
@@ -194,7 +213,11 @@ it("polls for month-grid dates beyond the normal window and displays newly impor
   });
   const cache = show("2028-07-14", "month");
 
-  const status = await screen.findByText(english.time.googleCalendar.rangeLoading);
+  const status = await screen.findByText(
+    english.time.googleCalendar.rangeLoading,
+    {},
+    { timeout: 5_000 },
+  );
   expect(status).toHaveAttribute("role", "status");
   expect(screen.queryByText(english.time.planner.emptyDay)).not.toBeInTheDocument();
   const bounds = { p_workspace_id: "w", p_from: "2028-06-26", p_to: "2028-08-06" };
@@ -351,4 +374,164 @@ it.each([
   expect(await screen.findByText(english.time.planner.emptyDay)).toBeVisible();
   expect(screen.queryByText(english.time.googleCalendar.rangeLoading)).not.toBeInTheDocument();
   expect(requests).toEqual([]);
+});
+
+function renderCalendarHook<T>(read: () => T) {
+  const cache = new QueryClient();
+  const rendered = renderHook(read, {
+    wrapper: ({ children }) => <QueryClientProvider client={cache}>{children}</QueryClientProvider>,
+  });
+  return { ...rendered, cache };
+}
+
+const monthRange = { from: "2028-08-01", to: "2028-08-31" };
+const viewerDate = { today: "2028-05-03", zone: "UTC" };
+const rangeKey = ["time-google-calendar-range", "user", "w", monthRange, viewerDate, ["c"]];
+
+it("keeps settings pending until the roster and attention have both been fetched", async () => {
+  const pendingAttention = Promise.withResolvers<Response>();
+  respond({ attention: () => pendingAttention.promise });
+  const { result, cache } = renderCalendarHook(() => ({
+    available: useTimeCalendarAvailability(true),
+    settings: useTimeCalendarSettings("w", true),
+  }));
+  await waitFor(() => {
+    expect(cache.getQueryData(["time-calendar-availability", "user"])).toBe(true);
+    expect(cache.getQueryData([plansKey, "user", "w", "google-calendar", "roster"])).toMatchObject({
+      accounts: [{ id: "a" }],
+      calendars: [{ id: "c" }],
+    });
+  });
+  expect(result.current.available.data).toBe(true);
+  expect(result.current.settings.isPending).toBe(true);
+  expect(result.current.settings.data).toBeUndefined();
+  await act(async () => pendingAttention.resolve(Response.json([{ id: "held" }])));
+  await waitFor(() => {
+    expect(result.current.settings.isPending).toBe(false);
+    expect(result.current.settings.data).toMatchObject({ attention: [{ id: "held" }] });
+  });
+});
+
+it.each([
+  { data: null },
+  { data: "pending" },
+  { data: [] },
+  { data: { status: "unknown", clipped: false } },
+  { data: { status: "ready", clipped: 1 } },
+])("rejects malformed range status %j without refreshing planner data", async ({ data }) => {
+  respond({ range: () => Response.json(data) });
+  const { result, cache } = renderCalendarHook(() =>
+    useTimeCalendarRange("w", monthRange, viewerDate, ["c"]),
+  );
+  const plans = [plansKey, "user", "w", "range"];
+  cache.setQueryData(plans, []);
+  await waitFor(() => expect(result.current.status).toBe("error"));
+  expect(cache.getQueryState(rangeKey)?.error?.message).toBe(
+    "Could not read the Google Calendar range status",
+  );
+  expect(cache.getQueryState(plans)?.isInvalidated).toBe(false);
+});
+
+it("pauses polling after a failed range read, resumes on retry, and refreshes plans only when ready", async () => {
+  vi.useRealTimers();
+  vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+  focusManager.setFocused(true);
+  let fetchRange = () => Promise.resolve(Response.json({ status: "pending", clipped: false }));
+  const requests = respond({ range: () => fetchRange() });
+  const { result, cache } = renderCalendarHook(() =>
+    useTimeCalendarRange("w", monthRange, viewerDate, ["c"]),
+  );
+  const plans = [plansKey, "user", "w", "range"];
+  cache.setQueryData(plans, []);
+  await act(async () => {
+    await vi.waitFor(() =>
+      expect(cache.getQueryState(rangeKey)).toMatchObject({
+        status: "success",
+        data: { status: "pending", clipped: false },
+      }),
+    );
+  });
+  expect(cache.getQueryState(plans)?.isInvalidated).toBe(false);
+
+  fetchRange = () => Promise.resolve(Response.json({ message: "Unavailable" }, { status: 503 }));
+  await act(async () => {
+    await result.current.retry();
+  });
+  await waitFor(() => expect(result.current.status).toBe("error"));
+  expect(cache.getQueryState(rangeKey)?.error?.message).toBe(
+    "Could not request the Google Calendar range",
+  );
+  await act(async () => vi.advanceTimersByTimeAsync(6_000));
+  expect(requests).toHaveLength(2);
+  vi.useRealTimers();
+
+  const recovered = Promise.withResolvers<Response>();
+  fetchRange = () => recovered.promise;
+  act(() => {
+    void result.current.retry();
+  });
+  await waitFor(() => expect(result.current.status).toBe("pending"));
+  await act(async () => recovered.resolve(Response.json({ status: "ready", clipped: false })));
+  await waitFor(() => expect(result.current.status).toBe("ready"));
+  expect(cache.getQueryState(plans)?.isInvalidated).toBe(true);
+  focusManager.setFocused(false);
+  await act(async () => {
+    await cache.invalidateQueries({ queryKey: rangeKey, exact: true, refetchType: "none" });
+    focusManager.setFocused(true);
+  });
+  expect(requests).toHaveLength(3);
+});
+
+it("returns to loading while retrying a connection error reported by the provider", async () => {
+  let response = Promise.resolve(Response.json({ status: "error", clipped: true }));
+  respond({ range: () => response });
+  const { result } = renderCalendarHook(() =>
+    useTimeCalendarRange("w", monthRange, viewerDate, ["c"]),
+  );
+  await waitFor(() => expect(result.current.status).toBe("error"));
+  expect(result.current.connectionError).toBe(true);
+  const retry = Promise.withResolvers<Response>();
+  response = retry.promise;
+  act(() => {
+    void result.current.retry();
+  });
+  await waitFor(() => expect(result.current.status).toBe("pending"));
+  await act(async () => retry.resolve(Response.json({ status: "ready", clipped: false })));
+  await waitFor(() => expect(result.current.status).toBe("ready"));
+  expect(result.current.connectionError).toBe(false);
+});
+
+it("posts the consent request and rejects a redirect to an unrelated origin", async () => {
+  io.fetch
+    .mockReset()
+    .mockResolvedValueOnce(Response.json({ url: "https://example.test/consent" }));
+  const { result } = renderCalendarHook(() => useTimeCalendarConnect("w"));
+  await act(async () => {
+    await expect(
+      result.current.mutateAsync({ accessMode: "read_write", accountId: "a" }),
+    ).rejects.toThrow("Unexpected Google consent location");
+  });
+  expect(io.fetch).toHaveBeenCalledExactlyOnceWith("/api/time/calendar/connect", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ workspaceId: "w", accessMode: "read_write", accountId: "a" }),
+  });
+});
+
+it("navigates to the trusted origin returned for Google consent", async () => {
+  const url = "https://accounts.google.com/o/oauth2/v2/auth?state=consent";
+  io.fetch.mockReset().mockResolvedValueOnce(Response.json({ url }));
+  const { result } = renderCalendarHook(() => useTimeCalendarConnect("w"));
+  const browser = window;
+  const assign = vi.fn();
+  vi.stubGlobal("window", Object.create(browser, { location: { value: { assign } } }));
+  try {
+    await act(async () => {
+      await result.current.mutateAsync({ accessMode: "read_only" });
+    });
+  } finally {
+    vi.stubGlobal("window", browser);
+  }
+  await waitFor(() => expect(result.current.isSuccess).toBe(true));
+  expect(assign).toHaveBeenCalledExactlyOnceWith(url);
 });

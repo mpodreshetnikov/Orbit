@@ -1,6 +1,7 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { z } from "zod";
 import { createClient } from "@/lib/supabase";
 import type { Json } from "@/types/database";
 import { plansKey } from "./time-query-keys";
@@ -143,15 +144,16 @@ export function useTimeCalendarSettings(workspaceId: string, enabled: boolean) {
 
 export type CalendarRange = { from: string; to: string };
 
-const rangeStatuses = ["idle", "ready", "pending", "error", "outside"] as const;
-type CalendarRangeStatus = (typeof rangeStatuses)[number];
+const calendarRangeStatus = z.object({
+  status: z.enum(["idle", "ready", "pending", "error", "outside"]),
+  clipped: z.boolean(),
+});
+type CalendarRangeStatus = z.infer<typeof calendarRangeStatus>["status"];
 
 function parseCalendarRange(data: Json) {
-  if (data && typeof data === "object" && !Array.isArray(data)) {
-    const status = rangeStatuses.find((status) => status === data.status);
-    if (status && typeof data.clipped === "boolean") return { status, clipped: data.clipped };
-  }
-  throw new Error("Could not read the Google Calendar range status");
+  const result = calendarRangeStatus.safeParse(data);
+  if (!result.success) throw new Error("Could not read the Google Calendar range status");
+  return result.data;
 }
 
 export function useTimeCalendarRange(
@@ -172,7 +174,7 @@ export function useTimeCalendarRange(
     gcTime: 0,
     refetchOnWindowFocus: ({ state }) => (state.data?.status === "pending" ? "always" : false),
     refetchInterval: ({ state }) =>
-      state.status === "success" && state.data?.status === "pending" ? 3_000 : false,
+      state.data?.status === "pending" && state.status === "success" ? 3_000 : undefined,
     queryFn: async ({ signal }) => {
       const db = createClient();
       const auth = await authorization(db, userId);

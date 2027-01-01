@@ -1,8 +1,9 @@
 import React from "react";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { NextIntlClientProvider } from "next-intl";
 import { beforeEach, expect, it, vi } from "vitest";
+import type { CalendarAccount, GoogleCalendar } from "@/hooks/use-time-calendar";
 import type { TimeWorkspace } from "@/hooks/use-time-workspace";
 import messages from "@/messages/en.json";
 import russian from "@/messages/ru.json";
@@ -29,11 +30,12 @@ const data = {
   links: [{ team_id: "team", member_id: "member" }],
 } as TimeWorkspace;
 
-const account = {
+const account: CalendarAccount = {
   id: "account",
   label: "calendar@example.test",
   access_mode: "read_write",
   status: "active",
+  last_success_at: null,
   settings: {
     export_default: "meetings",
     export_title_mode: "generic",
@@ -43,11 +45,12 @@ const account = {
     import_declined: false,
   },
 };
-const calendar = {
+const calendar: GoogleCalendar = {
   id: "calendar",
   account_id: "account",
   summary: "Personal calendar",
   team_id: "team",
+  color_index: 0,
   state: "active",
   access_role: "owner",
   is_primary: true,
@@ -138,6 +141,41 @@ it("keeps calendar accounts and their rosters isolated and limits consent to thr
   expect(io.mutate.mock.lastCall?.[0]).toEqual({ type: "resume", id: paused.id });
 });
 
+it("keeps consent and sync actions available only for eligible accounts", () => {
+  const writable = { ...account, last_success_at: "2027-01-03T17:05:00Z" };
+  const suspended = {
+    ...account,
+    id: "suspended",
+    label: "suspended@example.test",
+    access_mode: "read_only",
+    status: "suspended",
+  };
+  io.settings.mockReturnValue({
+    data: { accounts: [writable, suspended], calendars: [], attention: [] },
+  });
+  show();
+  const current = within(screen.getByRole("region", { name: writable.label }));
+  expect(current.getByRole("button", { name: labels.syncNow })).toBeEnabled();
+  expect(current.queryByRole("button", { name: labels.upgrade })).toBeNull();
+  expect(current.getByText("Last synced Jan 3, 2027, 5:05 PM")).toBeVisible();
+  const inactive = within(screen.getByRole("region", { name: suspended.label }));
+  expect(inactive.getByText(labels.accountStatus.suspended)).toBeVisible();
+  expect(inactive.queryByRole("button", { name: labels.syncNow })).toBeNull();
+  expect(inactive.queryByRole("button", { name: labels.upgrade })).toBeNull();
+  expect(inactive.queryByText(/^Last synced/)).toBeNull();
+});
+
+it("reports queued sync when resuming a paused account succeeds", () => {
+  io.settings.mockReturnValue({
+    data: { accounts: [{ ...account, status: "paused" }], calendars: [], attention: [] },
+  });
+  io.mutate.mockImplementation((_action, { onSuccess }) => onSuccess());
+  show();
+  fireEvent.click(screen.getByRole("button", { name: labels.resume }));
+  expect(io.mutate.mock.lastCall?.[0]).toEqual({ type: "resume", id: account.id });
+  expect(screen.getByRole("status")).toHaveTextContent(labels.syncQueued);
+});
+
 it.each(["needs_reauth", "insufficient_scope", "blocked_by_admin"] as const)(
   "offers a reconnect without changing access for an account in %s",
   (status) => {
@@ -172,7 +210,7 @@ it("offers only active imported writer calendars and can clear the destination",
     { ...calendar, id: "writer", summary: "Work", access_role: "writer" },
     { ...calendar, id: "reader", summary: "Reader", access_role: "reader" },
     { ...calendar, id: "off", summary: "Disabled", read_enabled: false },
-    { ...calendar, id: "lost", summary: "Lost", state: "missing" },
+    { ...calendar, id: "lost", summary: "Lost", state: "unavailable" },
   ];
   io.settings.mockReturnValue({
     data: {
@@ -219,13 +257,26 @@ function changePreference(label: string, value: string) {
   fireEvent.change(screen.getByRole("combobox", { name: label }), { target: { value } });
 }
 
+function preferenceOptions(label: string) {
+  return within(screen.getByRole("combobox", { name: label }))
+    .getAllByRole<HTMLOptionElement>("option")
+    .map(({ value, textContent }) => [value, textContent]);
+}
+
 it("sends agent access, history, and declined-event preferences independently", () => {
   showPreferences();
-  expect(
-    within(screen.getByRole("combobox", { name: labels.importHistory }))
-      .getAllByRole<HTMLOptionElement>("option")
-      .map(({ value }) => value),
-  ).toEqual(["0", "30", "45", "90", "365"]);
+  expect(preferenceOptions(labels.agentAccess)).toEqual([
+    ["off", labels.agentMode.off],
+    ["busy", labels.agentMode.busy],
+    ["details", labels.agentMode.details],
+  ]);
+  expect(preferenceOptions(labels.importHistory)).toEqual([
+    ["0", "None"],
+    ["30", "30 days"],
+    ["45", "45 days"],
+    ["90", "90 days"],
+    ["365", "365 days"],
+  ]);
   changePreference(labels.agentAccess, "details");
   changePreference(labels.importHistory, "90");
   fireEvent.click(screen.getByRole("checkbox", { name: labels.importDeclined }));
@@ -238,11 +289,22 @@ it("sends agent access, history, and declined-event preferences independently", 
 
 it("sends the export mode, titles, and horizon preferences independently", () => {
   showPreferences();
-  expect(
-    within(screen.getByRole("combobox", { name: labels.exportHorizon }))
-      .getAllByRole<HTMLOptionElement>("option")
-      .map(({ value }) => value),
-  ).toEqual(["7", "14", "30", "60", "90"]);
+  expect(preferenceOptions(labels.automaticExport)).toEqual([
+    ["none", labels.exportMode.none],
+    ["meetings", labels.exportMode.meetings],
+    ["all_timed", labels.exportMode.all_timed],
+  ]);
+  expect(preferenceOptions(labels.exportTitles)).toEqual([
+    ["generic", labels.titleMode.generic],
+    ["full", labels.titleMode.full],
+  ]);
+  expect(preferenceOptions(labels.exportHorizon)).toEqual([
+    ["7", "7 days"],
+    ["14", "14 days"],
+    ["30", "30 days"],
+    ["60", "60 days"],
+    ["90", "90 days"],
+  ]);
   changePreference(labels.automaticExport, "all_timed");
   changePreference(labels.exportTitles, "full");
   changePreference(labels.exportHorizon, "90");
@@ -288,19 +350,86 @@ it("limits import destinations to active teams the member actually joined", () =
   });
 });
 
+it.each([
+  [
+    { is_primary: true, is_reference: true, is_destination: true },
+    "Primary · Reference calendar · Export destination · Import on",
+    labels.roles.owner,
+    true,
+  ],
+  [{ is_primary: false, read_enabled: false }, "Import off", labels.roles.owner, true],
+  [
+    { access_role: "free_busy_reader", is_primary: false },
+    "Import off",
+    labels.roles.free_busy_reader,
+    false,
+  ],
+  [{ state: "unavailable", is_primary: false }, "Import off", labels.calendarUnavailable, false],
+] as const)(
+  "shows the roster status and editability for %j",
+  (overrides, badges, role, editable) => {
+    io.settings.mockReturnValue({
+      data: { accounts: [account], calendars: [{ ...calendar, ...overrides }], attention: [] },
+    });
+    show();
+    expect(screen.getByText(badges)).toBeVisible();
+    fireEvent.click(screen.getByText(calendar.summary, { selector: "summary > span" }));
+    expect(screen.getByText(role)).toBeVisible();
+    const importEvents = screen.getByRole("checkbox", { name: labels.readEvents });
+    expect(importEvents.matches(":disabled")).toBe(!editable);
+  },
+);
+
+it("keeps an unavailable team selected while calendar privacy and planner settings change", () => {
+  io.settings.mockReturnValue({
+    data: {
+      accounts: [account],
+      calendars: [{ ...calendar, team_id: "old-team" }],
+      attention: [],
+    },
+  });
+  show();
+  fireEvent.click(screen.getByText(calendar.summary, { selector: "summary > span" }));
+  expect(screen.getByRole("combobox", { name: labels.importTeam })).toHaveValue("old-team");
+  expect(preferenceOptions(labels.importTeam)).toEqual([
+    ["old-team", labels.unavailableTeam],
+    ["team", "Home"],
+  ]);
+  expect(preferenceOptions(labels.privacy)).toEqual([
+    ["private", labels.sharing.private],
+    ["busy", labels.sharing.busy],
+    ["details", labels.sharing.details],
+  ]);
+  changePreference(labels.privacy, "busy");
+  fireEvent.click(screen.getByRole("checkbox", { name: labels.visibleInPlanner }));
+  fireEvent.click(screen.getByRole("checkbox", { name: labels.remindImported }));
+  expect(io.mutate.mock.calls.map(([action]) => action)).toEqual([
+    { type: "calendar", id: calendar.id, patch: { share_mode: "busy" } },
+    { type: "calendar", id: calendar.id, patch: { visible_in_view: false } },
+    { type: "calendar", id: calendar.id, patch: { remind_for_imported: false } },
+  ]);
+});
+
 it("focuses confirmation, clears canceled choices, and reports only queued sync actions", () => {
-  io.mutate.mockImplementation((_action, { onSuccess }) => onSuccess());
   const onClose = vi.fn();
   show(true, "en", { onClose, feedback: "connected" });
   expect(screen.getByRole("status")).toHaveTextContent(labels.feedback.connected);
+  expect(screen.queryByRole("alert")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: labels.syncNow }));
+  expect(screen.queryByText(labels.syncQueued)).toBeNull();
+  act(() => io.mutate.mock.lastCall?.[1].onSuccess());
   expect(screen.getByText(labels.syncQueued)).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: labels.pause }));
+  expect(screen.queryByText(labels.syncQueued)).toBeNull();
+  act(() => io.mutate.mock.lastCall?.[1].onSuccess());
   expect(screen.queryByText(labels.syncQueued)).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: labels.disconnect }));
   const review = screen.getByRole("region", { name: labels.confirmation });
   expect(review).toHaveFocus();
-  expect(review).toHaveTextContent(account.label);
+  expect(review).toHaveAttribute("tabindex", "-1");
+  expect(
+    within(review).getByRole("heading", { name: `Disconnect ${account.label}?` }),
+  ).toBeVisible();
   fireEvent.click(within(review).getByRole("checkbox", { name: labels.keepImported }));
   fireEvent.click(within(review).getByRole("button", { name: messages.common.cancel }));
   expect(screen.queryByRole("region", { name: labels.confirmation })).toBeNull();
@@ -308,6 +437,7 @@ it("focuses confirmation, clears canceled choices, and reports only queued sync 
   const next = within(screen.getByRole("region", { name: labels.confirmation }));
   expect(next.getByRole("checkbox", { name: labels.keepImported })).not.toBeChecked();
   fireEvent.click(next.getByRole("button", { name: labels.disconnect }));
+  act(() => io.mutate.mock.lastCall?.[1].onSuccess());
   expect(io.mutate.mock.calls.map(([action]) => action)).toEqual([
     { type: "sync", id: account.id },
     { type: "pause", id: account.id },
@@ -340,8 +470,16 @@ it("gates Google consent when sync is unavailable", () => {
 });
 
 it("opens Google consent in the explicitly chosen mode", async () => {
-  io.settings.mockReturnValue({ data: { accounts: [], calendars: [], attention: [] } });
+  io.settings.mockReturnValue({
+    data: {
+      accounts: [],
+      calendars: [],
+      attention: [{ id: calendar.id, calendar_id: calendar.id, state: "held", held_count: 7 }],
+    },
+  });
   const user = show();
+  expect(screen.queryByRole("heading", { name: labels.attention })).toBeNull();
+  expect(screen.queryByRole("button", { name: labels.applyDeletions })).toBeNull();
   const access = screen.getByRole("combobox", { name: "Google access" });
   expect(access).toHaveValue("read_only");
   await user.selectOptions(access, "read_write");
@@ -355,6 +493,8 @@ it("requires an explicit destination and confirms whether to keep imports before
   await user.click(screen.getByText("Import and export settings"));
   const destination = screen.getByRole("combobox", { name: "Export destination" });
   expect(destination).toHaveValue("");
+  fireEvent.change(destination, { target: { value: "" } });
+  expect(io.mutate).not.toHaveBeenCalled();
   await user.selectOptions(destination, "calendar");
   expect(io.mutate.mock.calls[0][0]).toEqual({
     type: "calendar",
@@ -365,6 +505,7 @@ it("requires an explicit destination and confirms whether to keep imports before
   await user.click(screen.getByRole("checkbox", { name: "Import events" }));
   expect(io.mutate).toHaveBeenCalledOnce();
   const review = within(screen.getByRole("region", { name: "Review calendar change" }));
+  expect(review.getByRole("heading", { name: "Stop importing Personal calendar?" })).toBeVisible();
   await user.click(
     review.getByRole("checkbox", { name: "Keep imported events as local meetings" }),
   );

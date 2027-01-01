@@ -47,7 +47,7 @@ beforeEach(() => {
   });
 });
 
-function controls(slot: TimePlan, providerEnabled: boolean, onReview = vi.fn()) {
+function controls(slot: TimePlan, providerEnabled: boolean, onReview?: () => void) {
   return (
     <NextIntlClientProvider locale="en" messages={messages} timeZone="UTC">
       <CalendarSlotControls plan={slot} providerEnabled={providerEnabled} onReview={onReview} />
@@ -73,6 +73,7 @@ it("exports only allowed calendars, prefers the destination, and disables export
   });
   rerender(controls(plan, false));
   expect(screen.queryByRole("button", { name: text.exportSlot })).toBeNull();
+  expect(screen.queryByRole("group", { name: text.title })).toBeNull();
 });
 
 it.each([{ time_mode: "date_only" }, { deleted_at: "2028-03-01" }, { canceled_at: "2028-03-01" }])(
@@ -80,8 +81,19 @@ it.each([{ time_mode: "date_only" }, { deleted_at: "2028-03-01" }, { canceled_at
   (patch) => {
     render(controls({ ...plan, ...patch }, true));
     expect(screen.queryByRole("button", { name: text.exportSlot })).toBeNull();
+    expect(screen.queryByRole("group", { name: text.title })).toBeNull();
   },
 );
+
+it("keeps imported slots local without exporting or deleting even with write consent", () => {
+  const imported = { ...plan, source: "calendar" } as TimePlan;
+  const { rerender } = render(controls(imported, true));
+  expect(screen.getByRole("group", { name: text.title })).toHaveTextContent(text.onlyOrbit);
+  expect(screen.queryByRole("button", { name: text.exportSlot })).toBeNull();
+  rerender(controls({ ...imported, calendar: link }, true));
+  expect(screen.queryByRole("button", { name: text.deleteGoogle })).toBeNull();
+  expect(screen.getByRole("button", { name: text.detach })).toBeEnabled();
+});
 
 it("withdraws a destructive confirmation when permissions or availability change", () => {
   const { rerender } = render(controls({ ...plan, calendar: link }, true));
@@ -93,10 +105,16 @@ it("withdraws a destructive confirmation when permissions or availability change
   expect(screen.queryByRole("button", { name: text.deleteGoogle })).toBeNull();
   rerender(controls({ ...plan, calendar: link }, true));
   expect(screen.queryByRole("status")).toBeNull();
+  rerender(controls({ ...plan, calendar: { ...link, can_write: false } }, true));
   fireEvent.click(screen.getByRole("button", { name: text.detach }));
   expect(screen.getByRole("status")).toHaveTextContent(text.confirmDetach);
   rerender(controls({ ...plan, calendar: { ...link, can_write: false } }, false));
   expect(screen.queryByRole("status")).toBeNull();
+  rerender(controls({ ...plan, calendar: link }, true));
+  expect(screen.queryByRole("status")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: text.deleteGoogle }));
+  rerender(controls(plan, true));
+  expect(screen.getByRole("button", { name: text.exportSlot })).toBeVisible();
   rerender(controls({ ...plan, calendar: link }, true));
   expect(screen.queryByRole("status")).toBeNull();
   expect(hooks.mutate).not.toHaveBeenCalled();
@@ -117,7 +135,9 @@ it.each([
     expect(hooks.mutate).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: label }));
     const review = screen.getByRole("status").parentElement!;
-    fireEvent.click(within(review).getByRole("button", { name: label }));
+    const confirmation = within(review).getByRole("button", { name: label });
+    expect(confirmation).toHaveClass(action === "delete" ? "bg-destructive" : "bg-secondary");
+    fireEvent.click(confirmation);
     expect(hooks.mutate.mock.lastCall?.[0]).toEqual({ type: action, id: "replacement-link" });
   },
 );
@@ -129,6 +149,11 @@ it("reviews a conflict and recreates only a writable external event from its nat
   );
   fireEvent.click(screen.getByRole("button", { name: text.reviewConflict }));
   expect(onReview).toHaveBeenCalledOnce();
+  expect(screen.queryByRole("button", { name: text.recreate })).toBeNull();
+  rerender(controls({ ...plan, calendar: { ...link, state: "conflict" } }, true));
+  expect(screen.queryByRole("button", { name: text.reviewConflict })).toBeNull();
+  rerender(controls({ ...plan, calendar: { ...link, state: "remote_deleted" } }, true, onReview));
+  expect(screen.queryByRole("button", { name: text.reviewConflict })).toBeNull();
   rerender(controls({ ...plan, calendar: { ...link, state: "remote_deleted" } }, true));
   expect(screen.queryByRole("button", { name: text.deleteGoogle })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: text.recreate }));
@@ -137,13 +162,19 @@ it("reviews a conflict and recreates only a writable external event from its nat
     controls({ ...plan, source: "calendar", calendar: { ...link, state: "remote_deleted" } }, true),
   );
   expect(screen.queryByRole("button", { name: text.recreate })).toBeNull();
+  rerender(
+    controls({ ...plan, calendar: { ...link, state: "remote_deleted", can_write: false } }, true),
+  );
+  expect(screen.queryByRole("button", { name: text.recreate })).toBeNull();
 });
 
 it("keeps calendar labels without a duplicate icon and warns only about problematic states", () => {
-  function display(slot: TimePlan) {
+  function display(slot: TimePlan, hideIcon = true) {
     return (
       <NextIntlClientProvider locale="en" messages={messages} timeZone="UTC">
-        <CalendarSlotBadge plan={slot} hideIcon />
+        <div data-testid="badge">
+          <CalendarSlotBadge plan={slot} hideIcon={hideIcon} />
+        </div>
         <div data-testid="warning">
           <CalendarSlotWarning plan={slot} />
         </div>
@@ -152,9 +183,12 @@ it("keeps calendar labels without a duplicate icon and warns only about problema
   }
   const { rerender } = render(display(plan));
   expect(screen.queryByText(text.title)).toBeNull();
+  expect(screen.getByTestId("badge")).toBeEmptyDOMElement();
   expect(screen.getByTestId("warning")).toBeEmptyDOMElement();
   rerender(display({ ...plan, source: "calendar" }));
   expect(screen.getByText(text.title).querySelector("svg")).toBeNull();
+  rerender(display({ ...plan, source: "calendar" }, false));
+  expect(screen.getByText(text.title).querySelector("svg")).toHaveAttribute("aria-hidden", "true");
   for (const state of ["conflict", "error", "remote_deleted"]) {
     rerender(display({ ...plan, calendar: { ...link, state } }));
     expect(screen.getByTestId("warning").querySelector("svg")).toHaveAttribute(

@@ -8,7 +8,7 @@ import { WeekCalendarDate } from "./week-calendar-date";
 
 it.each([
   ["en", messages, "Feb 28", /February 2028/i, /February 29th, 2028/i],
-  ["ru", russian, "28 февр.", /февраль 2028/i, /29 февраля 2028/i],
+  ["ru-RU", russian, "28 февр.", /февраль 2028/i, /29 февраля 2028/i],
 ] as const)(
   "shows the localized civil day and closes the %s picker after selection",
   (locale, translations, text, month, day) => {
