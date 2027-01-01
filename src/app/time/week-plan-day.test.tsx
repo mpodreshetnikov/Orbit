@@ -5,23 +5,33 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { TimePlan } from "@/hooks/use-time-plans";
 import type { TimeTask } from "@/hooks/use-time-tasks";
 import messages from "@/messages/en.json";
+import type { TrackingEntryTarget } from "./tracking-entry";
 import { PlanDayList, PlanDayLoad, PlanSlotMenu } from "./week-plan-day";
 import type { PlanSlot } from "./week-plan-model";
 
-const hooks = vi.hoisted(() => ({ tracking: vi.fn(), start: vi.fn() }));
+const hooks = vi.hoisted(() => ({ tracking: vi.fn(), start: vi.fn(), record: vi.fn() }));
 vi.mock("./tracking-timer", () => ({ useTrackingTimer: hooks.tracking }));
 vi.mock("./tracking-entry", () => ({
   TrackingEntryDialog: ({
     target,
     onClose,
   }: {
-    target: { title: string; date: string; durationMinutes: number };
+    target: TrackingEntryTarget;
     onClose: () => void;
-  }) => (
-    <button onClick={onClose}>
-      Record {target.title} on {target.date} for {target.durationMinutes} minutes
-    </button>
-  ),
+  }) => {
+    if (target.kind !== "create") return null;
+    return (
+      <button
+        onClick={() => {
+          hooks.record(target);
+          onClose();
+        }}
+      >
+        Record {target.title} on {target.date}
+        {target.durationMinutes ? ` for ${target.durationMinutes} minutes` : ""}
+      </button>
+    );
+  },
 }));
 
 const text = messages.time.planner;
@@ -64,7 +74,12 @@ function showMenu(
   const onAction = vi.fn();
   const onCompleteTask = vi.fn();
   const onReorder = vi.fn();
-  const slot = { plan: { ...plan, ...patch }, title: "Budget task", editable: true, task };
+  const slot = options.slot ?? {
+    plan: { ...plan, ...patch },
+    title: "Budget task",
+    editable: true,
+    task,
+  };
   render(
     frame(
       <PlanSlotMenu
@@ -79,9 +94,12 @@ function showMenu(
     ),
   );
   const open = () =>
-    fireEvent.keyDown(screen.getByRole("button", { name: "Actions for Budget task" }), {
-      key: "Enter",
-    });
+    fireEvent.keyDown(
+      screen.getByRole("button", { name: `Actions for ${slot.title ?? text.taskSlot}` }),
+      {
+        key: "Enter",
+      },
+    );
   return { onOpen, onRepeat, onAction, onCompleteTask, onReorder, open, slot };
 }
 
@@ -92,6 +110,7 @@ beforeEach(() => {
     .mockReset()
     .mockReturnValue({ canUse: true, show: true, memberId: "member", openStart: hooks.start });
   hooks.start.mockClear();
+  hooks.record.mockClear();
 });
 afterEach(() => vi.useRealTimers());
 
@@ -158,7 +177,44 @@ it("records a past slot with its original duration and starts tracking only for 
   });
   expect(record).toBeVisible();
   fireEvent.click(record);
+  expect(hooks.record).toHaveBeenCalledExactlyOnceWith({
+    kind: "create",
+    title: "Budget task",
+    date,
+    planId: plan.id,
+    taskId: task.id,
+    startAt: "2028-03-01T10:00:00Z",
+    durationMinutes: 45,
+  });
   expect(screen.queryByRole("button", { name: /Record Budget task/ })).toBeNull();
+});
+
+it("links an unscheduled time entry to its past meeting", () => {
+  const past = "2028-02-29";
+  const meeting: TimePlan = {
+    ...plan,
+    kind: "meeting",
+    plan_date: past,
+    time_mode: "date_only",
+    starts_at: null,
+    task_id: null,
+    duration_minutes: null,
+    estimate_minutes: null,
+  };
+  const { open } = showMenu({}, { slot: { title: "Board review", plan: meeting, editable: true } });
+  open();
+  fireEvent.click(screen.getByRole("menuitem", { name: tracking.recordAsTime }));
+  fireEvent.click(screen.getByRole("button", { name: `Record Board review on ${past}` }));
+  expect(hooks.record).toHaveBeenCalledExactlyOnceWith({
+    kind: "create",
+    title: "Board review",
+    date: past,
+    planId: meeting.id,
+    taskId: undefined,
+    startAt: undefined,
+    durationMinutes: undefined,
+  });
+  expect(screen.queryByRole("button", { name: /^Record Board review/ })).not.toBeInTheDocument();
 });
 
 it.each([
@@ -233,6 +289,18 @@ it.each([
   ],
   ["active task", {}, task, [repeats.repeat, text.completeTask, text.cancelSlot]],
   ["unavailable task", {}, undefined, [repeats.repeat, text.cancelSlot]],
+  [
+    "active slot for a completed task",
+    {},
+    { ...task, completed_at: date },
+    [repeats.repeat, text.cancelSlot],
+  ],
+  [
+    "active slot for a canceled task",
+    {},
+    { ...task, canceled_at: date },
+    [repeats.repeat, text.cancelSlot],
+  ],
   ["completed task", { completed_at: date }, task, []],
   ["canceled task", { canceled_at: date }, task, [text.reopenSlot]],
   ["completed underlying task", { canceled_at: date }, { ...task, completed_at: date }, []],
@@ -320,6 +388,33 @@ it("suppresses a menu without actions and disables its trigger while saving", ()
   ]);
 });
 
+it.each([
+  ["onOpen", [text.edit, text.move, text.nextWeek]],
+  ["onRepeat", [repeats.repeat]],
+  ["onAction", [text.cancelSlot, text.removeSlot]],
+  ["onCompleteTask", [text.completeTask]],
+] as const)("shows the menu when %s is the only available slot control", (control, actions) => {
+  hooks.tracking.mockReturnValue(undefined);
+  const slot = { plan, title: "Budget task", editable: true, task };
+  render(frame(<PlanSlotMenu slot={slot} {...{ [control]: vi.fn() }} />));
+  fireEvent.keyDown(screen.getByRole("button", { name: "Actions for Budget task" }), {
+    key: "Enter",
+  });
+  expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual(actions);
+});
+
+it.each([
+  ["a later appointment", { starts_at: "2028-03-01T13:00:00Z" }, tracking.start],
+  ["a completed appointment", { completed_at: date }, tracking.recordAsTime],
+] as const)("offers a tracking-only menu for %s", (_label, patch, action) => {
+  const slot = { plan: { ...plan, ...patch }, title: "Budget task", editable: true };
+  render(frame(<PlanSlotMenu slot={slot} />));
+  fireEvent.keyDown(screen.getByRole("button", { name: "Actions for Budget task" }), {
+    key: "Enter",
+  });
+  expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual([action]);
+});
+
 it("keeps day-list details readable and routes only accessible rows to the editor", () => {
   hooks.tracking.mockReturnValue(undefined);
   const onOpen = vi.fn();
@@ -402,6 +497,59 @@ it("keeps day-list details readable and routes only accessible rows to the edito
   rerender(frame(<PlanDayList slots={slots} showNotes />));
   expect(nativeRow).toHaveAttribute("draggable", "false");
   expect(nativeDetails.queryByRole("button")).not.toBeInTheDocument();
+  expect(nativeDetails.getByText("Budget review")).not.toHaveClass("line-through");
   expect(nativeDetails.getByText("Bring the latest figures")).toBeVisible();
   expect(calendarDetails.queryByRole("button")).not.toBeInTheDocument();
+});
+
+it("hides agenda calendar icons while retaining meeting and completion marks", () => {
+  hooks.tracking.mockReturnValue(undefined);
+  const untimed = { starts_at: null, duration_minutes: null, time_mode: "date_only" } as const;
+  const slots: PlanSlot[] = [
+    { title: "Timed task", editable: false, plan },
+    {
+      title: "Unscheduled calendar task",
+      editable: false,
+      plan: { ...plan, ...untimed, id: "calendar-task", source: "calendar" },
+    },
+    {
+      title: "Meeting",
+      editable: false,
+      plan: { ...plan, ...untimed, id: "meeting", kind: "meeting", task_id: null },
+    },
+    {
+      title: "Completed meeting",
+      editable: false,
+      plan: {
+        ...plan,
+        ...untimed,
+        id: "completed",
+        kind: "meeting",
+        task_id: null,
+        completed_at: date,
+      },
+    },
+  ];
+  const { rerender } = render(frame(<PlanDayList slots={slots} />));
+  const row = (title: string) => screen.getByText(title, { exact: true }).closest("li")!;
+  expect(row("Timed task").querySelector("svg.lucide-calendar-clock")).toHaveAttribute(
+    "aria-hidden",
+    "true",
+  );
+  expect(
+    row("Unscheduled calendar task").querySelector("svg.lucide-calendar-days"),
+  ).toHaveAttribute("aria-hidden", "true");
+  rerender(frame(<PlanDayList slots={slots} hideCalendarIcons />));
+  expect(row("Timed task").querySelector("svg")).toBeNull();
+  expect(row("Unscheduled calendar task").querySelector("svg")).toBeNull();
+  expect(within(row("Unscheduled calendar task")).getByText("Google Calendar")).toBeVisible();
+  expect(row("Meeting").querySelector("svg.lucide-users-round")).toHaveAttribute(
+    "aria-hidden",
+    "true",
+  );
+  expect(row("Completed meeting").querySelector("svg.lucide-circle-check")).toHaveAttribute(
+    "aria-hidden",
+    "true",
+  );
+  expect(within(row("Completed meeting")).getByText("Done")).toBeVisible();
 });
