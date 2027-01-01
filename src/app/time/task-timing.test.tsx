@@ -127,4 +127,31 @@ describe("Shared task timing", () => {
     expect(screen.getByText("30 min")).toBeVisible();
     expect(screen.getByText("40 min")).toBeVisible();
   });
+
+  it("displays today's recorded work and handles pending or unavailable records", () => {
+    const now = 25 * 60_000;
+    const slices = [work(null, 0, now)];
+    const tree = () => (
+      <NextIntlClientProvider locale="en" messages={messages} timeZone="UTC">
+        <TaskTimingProvider data={data}>
+          <TaskListToday />
+        </TaskTimingProvider>
+      </NextIntlClientProvider>
+    );
+    hooks.plans.mockReturnValue({ data: [] });
+    hooks.timer.mockReturnValue({ show: true, query: {} });
+    hooks.work.mockReturnValue({ query: { isPending: true }, slices: [], now });
+    const { rerender } = render(tree());
+    expect(screen.getByText(/^Today\s*Loading/)).toBeVisible();
+    expect(hooks.work).toHaveBeenLastCalledWith(data.workspace.id, data.me.id, day, 30_000);
+
+    hooks.work.mockReturnValue({ query: { isError: true }, slices, now });
+    rerender(tree());
+    expect(screen.getByText(messages.time.tracking.recordUnavailable)).toBeVisible();
+
+    hooks.work.mockReturnValue({ query: { isSuccess: true }, slices, now });
+    rerender(tree());
+    expect(screen.getByText("25 min")).toBeVisible();
+    expect(screen.queryByText(messages.time.tracking.recordUnavailable)).not.toBeInTheDocument();
+  });
 });

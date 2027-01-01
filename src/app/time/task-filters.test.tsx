@@ -4,7 +4,7 @@ import { NextIntlClientProvider } from "next-intl";
 import { expect, it, vi } from "vitest";
 import { SelectItem } from "@/components/ui/select";
 import messages from "@/messages/en.json";
-import { TaskFilterSelect, TaskFilters } from "./task-filters";
+import { TaskFilterSelect, TaskFilters, TaskQuickViews } from "./task-filters";
 
 function Example({ count, onReset }: { count: number; onReset: () => void }) {
   const [search, setSearch] = useState("");
@@ -97,4 +97,24 @@ it("shows only the supplied options when the task filter has no reset label", ()
   expect(options).toHaveLength(2);
   expect(options[0]).toHaveAccessibleName("Project");
   expect(options[1]).toHaveAccessibleName("Team");
+});
+
+it("keeps the active view when More is selected and switches on a real view option", () => {
+  const setView = vi.fn();
+  render(
+    <NextIntlClientProvider locale="en" messages={messages} timeZone="UTC">
+      <TaskQuickViews view="backlog" setView={setView} showBlocked={false} />
+    </NextIntlClientProvider>,
+  );
+
+  const trigger = screen.getByRole("combobox", { name: "More" });
+  expect(trigger).toHaveTextContent("Backlog");
+  fireEvent.keyDown(trigger, { key: "Enter" });
+  fireEvent.keyDown(screen.getByRole("option", { name: "More" }), { key: "Enter" });
+  expect(setView).not.toHaveBeenCalled();
+  expect(trigger).toHaveTextContent("Backlog");
+
+  fireEvent.keyDown(trigger, { key: "Enter" });
+  fireEvent.keyDown(screen.getByRole("option", { name: "Overdue" }), { key: "Enter" });
+  expect(setView).toHaveBeenCalledExactlyOnceWith("overdue");
 });

@@ -61,7 +61,7 @@ type Project = Extract<CatalogItem, { kind: "project" }>;
 type Goal = Extract<CatalogItem, { kind: "goal" }>;
 type MenuAction = { label: string; run: () => void; mobileOnly?: boolean };
 type DropZone = "before" | "after" | "inside";
-type Position = { ids: string[]; scrollTop: number; reveal?: string };
+type Position = { ids?: string[]; scrollTop: number; reveal?: string };
 type TaskDialog = { projectId: string; directionId?: string; taskId?: string };
 const closedSection = "closed-directions";
 
@@ -172,6 +172,7 @@ export function TimeCatalog({
   const [taskDialog, setTaskDialog] = useState<TaskDialog>();
   const [createdTask, setCreatedTask] = useState<string>();
   const surface = useRef<HTMLElement>(null);
+  const searchInput = useRef<HTMLInputElement>(null);
   const catalogPosition = useRef<Position>(null);
   const restorePosition = useRef<Position>(null);
   const openedProject = useRef<string>(null);
@@ -189,29 +190,43 @@ export function TimeCatalog({
   const projectQuery = projectSearch.trim();
   const noProject = t("noProject");
   const noDirection = t("noDirection");
-  const directions = useMemo<Direction[]>(
-    () =>
-      (catalog.data?.directions ?? []).map((direction) => ({
-        ...direction,
-        kind: "direction",
-        projectId: direction.project_id,
-        parentId: direction.parent_id,
-        closed: Boolean(direction.closed_at),
-        color: direction.color_index,
-        deletedAt: direction.deleted_at,
-      })),
-    [catalog.data?.directions],
-  );
+  const catalogData = useMemo(() => {
+    if (!catalog.data) return undefined;
+    return {
+      ...catalog.data,
+      directions: catalog.data.directions.map(
+        (direction): Direction => ({
+          ...direction,
+          kind: "direction",
+          projectId: direction.project_id,
+          parentId: direction.parent_id,
+          closed: Boolean(direction.closed_at),
+          color: direction.color_index,
+          deletedAt: direction.deleted_at,
+        }),
+      ),
+    };
+  }, [catalog.data]);
   const counts = useMemo(
-    () => (tasks.data && !tasks.isError ? projectCounts(directions, tasks.data) : undefined),
-    [directions, tasks.data, tasks.isError],
+    () =>
+      catalogData && tasks.data && !tasks.isError
+        ? projectCounts(catalogData.directions, tasks.data)
+        : undefined,
+    [catalogData, tasks.data, tasks.isError],
   );
   const tree = useMemo(
     () =>
-      projectId && tasks.data && !tasks.isError
-        ? projectTree(directions, tasks.data, projectId, projectQuery, showClosed, noDirection)
+      catalogData && projectId && tasks.data && !tasks.isError
+        ? projectTree(
+            catalogData.directions,
+            tasks.data,
+            projectId,
+            projectQuery,
+            showClosed,
+            noDirection,
+          )
         : undefined,
-    [directions, tasks.data, tasks.isError, projectId, projectQuery, showClosed, noDirection],
+    [catalogData, tasks.data, tasks.isError, projectId, projectQuery, showClosed, noDirection],
   );
   const branchStorage = (id: string) => `time:projects:${workspace.id}:${me.id}:${id}:branches`;
   const currentProjectVisible = catalog.data?.projects.some(
@@ -219,12 +234,12 @@ export function TimeCatalog({
   );
 
   useEffect(() => {
-    if (!active || !projectPath || openedPath.current === projectPath || !catalog.data) return;
-    openedPath.current = projectPath;
+    if (!active || !projectPath || openedPath.current === projectPath || !catalogData) return;
     const { projectId: id, directionId } = projectPath;
-    if (!catalog.data.projects.some((project) => project.id === id && !project.deleted_at)) return;
+    if (!catalogData.projects.some((project) => project.id === id && !project.deleted_at)) return;
+    openedPath.current = projectPath;
     const path = new Map(
-      directions
+      catalogData.directions
         .filter((direction) => direction.projectId === id && !direction.deletedAt)
         .map((direction) => [direction.id, direction]),
     );
@@ -250,7 +265,7 @@ export function TimeCatalog({
     };
     if (taskGuard.current) taskGuard.current(navigate);
     else navigate();
-  }, [active, catalog.data, directions, me.id, projectPath, taskGuard, workspace.id]);
+  }, [active, catalogData, me.id, projectPath, taskGuard, workspace.id]);
 
   function rememberPosition(id: string): Position {
     const nodes = [
@@ -262,14 +277,12 @@ export function TimeCatalog({
     const ids = (scope ? nodes.filter((node) => scope.contains(node)) : nodes).map(
       (node) => node.dataset.catalogFocus!,
     );
-    const index = ids.indexOf(id);
+    const following = ids.splice(ids.indexOf(id) + 1);
+    ids.pop();
+    const candidates = [id, ...following, ...ids.reverse()];
+    if (scope?.dataset.catalogRestoreScope) candidates.push(scope.dataset.catalogRestoreScope);
     return {
-      ids: [
-        id,
-        ...ids.slice(index + 1),
-        ...ids.slice(0, Math.max(0, index)).reverse(),
-        ...(scope?.dataset.catalogRestoreScope ? [scope.dataset.catalogRestoreScope] : []),
-      ],
+      ids: candidates,
       scrollTop: document.scrollingElement?.scrollTop ?? 0,
     };
   }
@@ -279,24 +292,36 @@ export function TimeCatalog({
     if (projectId && !currentProjectVisible) return;
     const position = restorePosition.current;
     const frame = requestAnimationFrame(() => {
+      const section = surface.current;
+      if (!section) return;
       restorePosition.current = null;
       const nodes = new Map(
-        [...(surface.current?.querySelectorAll<HTMLElement>("[data-catalog-focus]") ?? [])].map(
-          (node) => [node.dataset.catalogFocus, node],
-        ),
+        [...section.querySelectorAll<HTMLElement>("[data-catalog-focus]")].map((node) => [
+          node.dataset.catalogFocus,
+          node,
+        ]),
       );
-      const row = nodes.get(position.ids.find((id) => nodes.has(id)));
+      const row = nodes.get(position.ids?.find((id) => nodes.has(id)));
       const target =
         row?.querySelector<HTMLElement>("[data-project-task-title]") ??
         row ??
-        surface.current?.querySelector<HTMLElement>("[data-catalog-heading]");
-      target?.focus({ preventScroll: true });
+        section.querySelector<HTMLElement>("[data-catalog-heading]")!;
+      target.focus({ preventScroll: true });
       if (document.scrollingElement) document.scrollingElement.scrollTop = position.scrollTop;
       if (row?.dataset.catalogFocus === position.reveal)
         row?.scrollIntoView?.({ block: "nearest" });
     });
     return () => cancelAnimationFrame(frame);
-  }, [active, projectId, currentProjectVisible, dialog, taskDialog, createdTask]);
+  }, [
+    active,
+    projectId,
+    currentProjectVisible,
+    dialog,
+    taskDialog,
+    createdTask,
+    catalog.isError,
+    catalog.isPending,
+  ]);
 
   useEffect(() => {
     if (projectId && currentProjectVisible) openedProject.current = projectId;
@@ -308,8 +333,12 @@ export function TimeCatalog({
     }
   }, [projectId, currentProjectVisible, catalog.data]);
 
-  function openProject(id: string, origin = id, revealDirectionId?: string) {
-    catalogPosition.current = rememberPosition(origin);
+  function openProject(
+    id: string,
+    position: Position | null = rememberPosition(id),
+    revealDirectionId?: string,
+  ) {
+    catalogPosition.current = position;
     setProjectId(id);
     setProjectSearch("");
     setShowClosed(false);
@@ -317,7 +346,7 @@ export function TimeCatalog({
     const saved = storedBranches(branchStorage(id));
     if (revealDirectionId) changeExpansion(expandThrough(revealDirectionId, saved), id);
     else setExpanded(saved);
-    restorePosition.current = { ids: [], scrollTop: 0 };
+    restorePosition.current = { scrollTop: 0 };
   }
 
   function changeExpansion(next: Set<string>, id = projectId) {
@@ -375,7 +404,7 @@ export function TimeCatalog({
     try {
       const createdId = await mutation.mutateAsync(action);
       if (action.type === "createProject" && typeof createdId === "string")
-        openProject(createdId, "createProject");
+        openProject(createdId, restorePosition.current);
       if (action.type === "trash")
         setUndo({
           kind: action.kind,
@@ -407,7 +436,7 @@ export function TimeCatalog({
         {common("loading")}
       </p>
     );
-  if (catalog.isError || !catalog.data)
+  if (catalog.isError || !catalogData)
     return (
       <div className="space-y-3 rounded-xl border p-5">
         <p role="alert">{t("loadError")}</p>
@@ -417,6 +446,7 @@ export function TimeCatalog({
       </div>
     );
 
+  const { directions } = catalogData;
   const member = me.kind === "human" && ["member", "admin", "owner"].includes(me.role);
   const myTeamIds = new Set(
     data.links.filter((link) => link.member_id === me.id).map((link) => link.team_id),
@@ -424,15 +454,15 @@ export function TimeCatalog({
   const joined = data.teams.filter((team) => myTeamIds.has(team.id) && !team.archived_at);
   const openTeams = new Set(joined.map((team) => team.id));
   const editableProjects = new Set(
-    catalog.data.teams.filter((team) => openTeams.has(team.team_id)).map((team) => team.project_id),
+    catalogData.teams.filter((team) => openTeams.has(team.team_id)).map((team) => team.project_id),
   );
-  const projects: Project[] = catalog.data.projects.map((p) => ({
+  const projects: Project[] = catalogData.projects.map((p) => ({
     ...p,
     kind: "project",
     color: p.color_index,
     deletedAt: p.deleted_at,
   }));
-  const goals: Goal[] = catalog.data.goals.map((g) => ({
+  const goals: Goal[] = catalogData.goals.map((g) => ({
     ...g,
     kind: "goal",
     projectId: g.project_id,
@@ -546,7 +576,7 @@ export function TimeCatalog({
       if (onOpenTrash)
         actions.push({
           label: t("trash"),
-          run: () => openTrash(undefined, "project-menu"),
+          run: () => openTrash("project-menu", () => onOpenTrash(week)),
           mobileOnly: true,
         });
     }
@@ -849,6 +879,7 @@ export function TimeCatalog({
           className="pointer-events-none absolute start-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
         />
         <Input
+          ref={searchInput}
           value={value}
           placeholder={label}
           aria-label={label}
@@ -861,8 +892,8 @@ export function TimeCatalog({
             size="icon"
             className="absolute end-0 top-0 size-11 sm:size-9"
             aria-label={t("clearSearch")}
-            onClick={(event) => {
-              event.currentTarget.parentElement?.querySelector("input")?.focus();
+            onClick={() => {
+              searchInput.current!.focus();
               setValue("");
             }}
           >
@@ -939,23 +970,24 @@ export function TimeCatalog({
       targets.has(item.projectId) && !hasClosedAncestor(item, true) && !blockedParents.has(item.id),
   );
 
-  function openTrash(kind?: "goal", focusId = kind === "goal" ? "goal-trash" : "trash") {
+  function openTrash(focusId: "trash" | "goal-trash" | "project-menu", navigate: () => void) {
     beforeLeavingTask(() => {
       restorePosition.current = rememberPosition(focusId);
-      if (kind) onOpenTrash?.(week, kind);
-      else onOpenTrash?.(week);
+      navigate();
     });
   }
 
   function taskCreated(id: string, destination: string, directionId?: string, reveal = true) {
-    if (!current) openProject(destination, destination, directionId);
+    if (!current) openProject(destination, restorePosition.current, directionId);
     else if (directionId && !projectQuery) changeExpansion(expandThrough(directionId, expanded));
     setCreatedTask(id);
     if (!reveal) return;
     const position = restorePosition.current ?? rememberPosition(id);
-    position.ids.unshift(id, "created-task");
-    position.reveal = id;
-    restorePosition.current = position;
+    restorePosition.current = {
+      ids: [id, "created-task", ...(position.ids ?? [])],
+      scrollTop: position.scrollTop,
+      reveal: id,
+    };
   }
 
   return (
@@ -1023,7 +1055,7 @@ export function TimeCatalog({
               size="icon"
               className={cn("size-11 sm:size-9", current && "hidden sm:inline-flex")}
               data-catalog-focus="trash"
-              onClick={() => openTrash()}
+              onClick={() => openTrash("trash", () => onOpenTrash(week))}
             >
               <Trash2 aria-hidden />
             </Button>
@@ -1195,7 +1227,7 @@ export function TimeCatalog({
                     aria-label={trash("deletedGoals")}
                     title={trash("deletedGoals")}
                     data-catalog-focus="goal-trash"
-                    onClick={() => openTrash("goal")}
+                    onClick={() => openTrash("goal-trash", () => onOpenTrash(week, "goal"))}
                   >
                     <Trash2 aria-hidden />
                   </Button>
