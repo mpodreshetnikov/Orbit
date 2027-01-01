@@ -222,18 +222,12 @@ test("Time tasks support editing, subtasks, status, filters, reload, and a 390px
   const dialog = page.getByRole("dialog");
   const search = page.getByRole("searchbox", { name: "Search tasks and projects" });
   const button = (name: string) => page.getByRole("button", { name, exact: true });
-  async function selectMobileView(label: string) {
-    const controls = page.getByRole("group", { name: "View" });
-    const quick = controls.getByRole("button", { name: label, exact: true });
-    if (await quick.count()) {
-      await quick.click();
-      if (label !== "Deleted") await expect(quick).toHaveAttribute("aria-pressed", "true");
-      return;
-    }
-    const more = controls.getByRole("combobox", { name: "More", exact: true });
-    await more.click();
-    await page.getByRole("option", { name: label, exact: true }).click();
-    await expect(more).toHaveText(label);
+  async function selectMobileView(label: "All tasks" | "Deleted") {
+    const quick = page
+      .getByRole("group", { name: "View", exact: true })
+      .getByRole("button", { name: label, exact: true });
+    await quick.click();
+    if (label !== "Deleted") await expect(quick).toHaveAttribute("aria-pressed", "true");
   }
   const taskIds: string[] = [];
   let taskWorkspaceId = "";

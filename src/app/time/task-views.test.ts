@@ -21,6 +21,7 @@ import {
   taskChildren,
   taskDepth,
   taskDescendants,
+  taskDirectionPath,
   taskEstimates,
   taskFieldPatch,
   taskIdentifier,
@@ -145,6 +146,7 @@ describe("Time task view helpers", () => {
       [active, todo, "active", true],
       [active, state("started", "started"), "active", true],
       [active, undefined, "active", false],
+      [active, undefined, "done", false],
       [active, undefined, "backlog", false],
       [active, undefined, "canceled", false],
       [active, todo, "mine", false],
@@ -256,6 +258,58 @@ describe("Time task view helpers", () => {
       results("  publishing  ", { mode: "range", from: "2027-01-03", to: "2027-01-05" }),
     ).toEqual([first, second]);
     expect(results("workshop", { mode: "none" })).toEqual([noDate]);
+  });
+
+  it("keeps due-date presets and one-sided ranges independent of missing dates", () => {
+    const yesterday = task({ id: "yesterday", number: 1, due_date: "2027-01-14" });
+    const today = task({ id: "today", number: 2, due_date: criteria.today });
+    const tomorrow = task({ id: "tomorrow", number: 3, due_date: "2027-01-16" });
+    const undated = task({ id: "undated", number: 4 });
+    const tasks = [yesterday, today, tomorrow, undated];
+    const results = (due: TaskCriteria["due"]) =>
+      buildTaskSections(tasks, { ...criteria, due }, display).flatMap(({ tasks }) => tasks);
+
+    expect(results({ mode: "today" })).toEqual([today]);
+    expect(results({ mode: "overdue" })).toEqual([yesterday]);
+    expect(results({ mode: "range" })).toEqual(tasks);
+    expect(results({ mode: "range", from: criteria.today })).toEqual([today, tomorrow]);
+    expect(results({ mode: "range", to: criteria.today })).toEqual([yesterday, today]);
+  });
+
+  it("groups by full direction paths and adds a project prefix only for a project direction", () => {
+    const directions = new Map([
+      ["root", direction("root", null, "Production")],
+      ["nested", direction("nested", "root", "Publishing")],
+      ["legacy", direction("legacy", "unknown", "Old jobs")],
+    ]);
+    const directionPath = (id: string | null) => taskDirectionPath(id, directions);
+    const grouped = buildTaskSections(
+      [
+        task({ id: "placed", direction_id: "nested" }),
+        task({ id: "project-only", direction_id: null }),
+        task({ id: "legacy-task", project_id: null, direction_id: "legacy" }),
+      ],
+      { ...criteria, group: "direction" },
+      { ...display, projectName: () => "Workshop", directionPath },
+    );
+
+    expect(grouped.map(({ id, heading }) => [id, heading])).toEqual([
+      ["legacy", "Old jobs"],
+      ["nested", "Workshop / Production / Publishing"],
+      ["", "No direction"],
+    ]);
+    expect(directionPath("missing")).toBe("");
+  });
+
+  it("finds a case-insensitive partial current identifier without an alias", () => {
+    const found = task({ id: "unaliased", number: 123 });
+    const other = task({ id: "other-unaliased", number: 321 });
+    const visible = buildTaskSections(
+      [found, other],
+      { ...criteria, search: "  NeW-12 " },
+      display,
+    );
+    expect(visible.flatMap(({ tasks }) => tasks)).toEqual([found]);
   });
 
   it("requires open tasks without a project even when an exact reference is found", () => {
