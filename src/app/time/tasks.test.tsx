@@ -7,6 +7,8 @@ import messages from "@/messages/en.json";
 import { TimeCatalogError } from "@/hooks/use-time-catalog";
 import { TimeTaskError, type TimeTask, type TimeTaskDetail } from "@/hooks/use-time-tasks";
 import { TimeTasks } from "./tasks";
+import * as dialogs from "./task-dialog";
+import * as relations from "./task-relations";
 import type { useTimeTaskBatch } from "@/hooks/use-time-task-batch";
 import type { TaskFeatureData, TaskFeatures } from "@/hooks/use-time-task-features";
 import type { TimeWorkspace } from "@/hooks/use-time-workspace";
@@ -4629,6 +4631,1119 @@ describe("Task panel boundaries", () => {
     } finally {
       vi.unstubAllEnvs();
       cache.clear();
+    }
+  });
+});
+
+describe("Task source boundaries", () => {
+  const taskText = messages.time.task;
+  const emptyFeatureData = { labels: [], assignments: [], relations: [] };
+  const unplaced = {
+    ...task,
+    id: "unplaced",
+    number: 2,
+    title: "Check on the seedlings",
+    project_id: null,
+    direction_id: null,
+  };
+  const label = {
+    id: "spring",
+    name: "Spring work",
+    team_id: null,
+    parent_label_id: null,
+    color: "#224466",
+    is_group: false,
+    archived_at: null,
+    revision: 1,
+  };
+
+  it("renders task creation enabled before a browser connectivity snapshot is available", async () => {
+    const { renderToString } = await import("react-dom/server");
+    const network = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    taskSnapshot([task]);
+    hooks.useTimeCatalog.mockReturnValue({
+      data: { projects: [], directions: [], teams: [], goals: [] },
+    });
+    hooks.useTimeTaskMutation.mockReturnValue({ isPending: false });
+    hooks.useTimeTaskDetail.mockReturnValue({ data: undefined });
+    hooks.useTimeTaskReference.mockReturnValue({ data: null, isFetching: false });
+    try {
+      const markup = document.createElement("div");
+      markup.innerHTML = renderToString(
+        <NextIntlClientProvider locale="en" messages={messages} timeZone="UTC">
+          <TimeTasks data={workspace} />
+        </NextIntlClientProvider>,
+      );
+      expect(within(markup).getByRole("button", { name: taskText.newTask })).toBeEnabled();
+      expect(within(markup).queryByText(taskText.offline)).not.toBeInTheDocument();
+      expect(network).not.toHaveBeenCalled();
+    } finally {
+      network.mockRestore();
+    }
+  });
+
+  it("applies the linked direction independently from its project filter", () => {
+    const otherDirection = {
+      ...task,
+      id: "other",
+      number: 2,
+      title: "Refill pond",
+      direction_id: null,
+    };
+    show(undefined, [task, otherDirection], {
+      projectContext: { id: task.project_id!, directionId: task.direction_id!, create: false },
+    });
+    expect(screen.getByText(task.title, { exact: true })).toBeVisible();
+    expect(screen.queryByText(otherDirection.title, { exact: true })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /More filters/ }));
+    expect(screen.getByLabelText(taskText.directionFilter)).toHaveDisplayValue("Garden");
+    fireEvent.change(screen.getByLabelText(taskText.directionFilter), { target: { value: "" } });
+    expect(screen.getByText(otherDirection.title, { exact: true })).toBeVisible();
+    expect(screen.getByLabelText(taskText.projectFilter)).toHaveDisplayValue("Orchard");
+  });
+
+  it("uses the saved team for a new unplaced task when the team is active", () => {
+    const work = { ...workspace.teams[0], id: "work", key: "WORK", name: "Work" };
+    show(undefined, [task], {
+      initialWorkspace: {
+        ...workspace,
+        teams: [...workspace.teams, work],
+        links: [...workspace.links, { ...workspace.links[0], team_id: work.id }],
+        settings: { ...workspace.settings, default_team_id: work.id },
+      },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "New task" }));
+    const form = within(screen.getByRole("dialog", { name: "New task" }));
+    expect(form.getByLabelText("Team")).toHaveDisplayValue("Work");
+    expect(form.getByLabelText("Project")).toHaveDisplayValue("No project");
+  });
+
+  it("keeps a task readable when its project is linked only to an archived team", () => {
+    const archived = {
+      ...workspace.teams[0],
+      id: "retired",
+      key: "OLD",
+      name: "Retired team",
+      archived_at: "2027-01-03",
+    };
+    const old = {
+      ...task,
+      id: "old",
+      number: 3,
+      title: "Old greenhouse plans",
+      project_id: "legacy",
+      direction_id: null,
+    };
+    const features = { query: featureQuery(emptyFeatureData), mutation: featureMutation() };
+    const { refresh } = show(undefined, [unplaced, old], {
+      initialWorkspace: {
+        ...workspace,
+        teams: [...workspace.teams, archived],
+        links: [...workspace.links, { ...workspace.links[0], team_id: archived.id }],
+      },
+      features,
+    });
+    const catalog = hooks.useTimeCatalog();
+    hooks.useTimeCatalog.mockReturnValue({
+      ...catalog,
+      data: {
+        ...catalog.data,
+        projects: [
+          ...catalog.data.projects,
+          { ...catalog.data.projects[0], id: old.project_id, name: "Legacy greenhouse" },
+        ],
+        teams: [...catalog.data.teams, { project_id: old.project_id, team_id: archived.id }],
+      },
+    });
+    hooks.useTimeTaskDetail.mockImplementation((_workspace, id) => ({
+      data:
+        id === old.id
+          ? { ...detail, id: old.id, title: old.title }
+          : { ...detail, id: unplaced.id, title: unplaced.title },
+    }));
+    refresh();
+    fireEvent.click(screen.getByText(old.title, { exact: true }));
+    const oldCard = within(screen.getByRole("dialog", { name: old.title }));
+    expect(oldCard.getByText("Home · Legacy greenhouse", { exact: true })).toBeVisible();
+    expect(oldCard.queryByRole("button", { name: "New subtask" })).not.toBeInTheDocument();
+    fireEvent.click(oldCard.getByRole("button", { name: "Close" }));
+
+    fireEvent.click(screen.getByText(unplaced.title, { exact: true }));
+    const unplacedCard = within(screen.getByRole("dialog", { name: unplaced.title }));
+    expect(unplacedCard.getByRole("button", { name: "New subtask" })).toBeEnabled();
+    fireEvent.click(unplacedCard.getByRole("button", { name: "Close" }));
+
+    fireEvent.click(screen.getByRole("button", { name: "New task" }));
+    const form = within(screen.getByRole("dialog", { name: "New task" }));
+    expect(
+      within(form.getByLabelText("Project"))
+        .getAllByRole("option")
+        .map((option) => option.textContent),
+    ).toEqual(["No project", "Orchard"]);
+  });
+
+  it("keeps undo available after labeling another task and blocks it when the connection drops", async () => {
+    const mutate = vi
+      .fn<TaskFeatures["mutation"]["mutateAsync"]>()
+      .mockResolvedValueOnce("completion")
+      .mockResolvedValue(null);
+    const { refresh } = show(undefined, [task, unplaced], {
+      features: {
+        query: featureQuery({ ...emptyFeatureData, labels: [label] }),
+        mutation: featureMutation(mutate),
+      },
+    });
+    hooks.useTimeTaskDetail.mockImplementation((_workspace, id) => ({
+      data: id === unplaced.id ? { ...detail, id, title: unplaced.title } : detail,
+    }));
+    refresh();
+    await act(async () =>
+      fireEvent.click(screen.getByRole("button", { name: "Complete Plan garden" })),
+    );
+    fireEvent.click(screen.getByText(unplaced.title, { exact: true }));
+    const card = within(screen.getByRole("dialog", { name: unplaced.title }));
+    await act(async () =>
+      fireEvent.change(card.getByLabelText("Assign label"), {
+        target: { value: label.id },
+      }),
+    );
+    expect(mutate).toHaveBeenNthCalledWith(2, {
+      type: "setLabel",
+      taskId: unplaced.id,
+      revision: unplaced.revision,
+      labelId: label.id,
+      assigned: true,
+    });
+    const undo = card.getByRole("button", { name: "Undo" });
+    expect(undo).toBeEnabled();
+    const network = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    try {
+      // The offline event has not yet reached the mounted card.
+      await act(async () => fireEvent.click(undo));
+      expect(mutate).toHaveBeenCalledTimes(2);
+      expect(undo).toBeVisible();
+    } finally {
+      network.mockRestore();
+    }
+    await act(async () => fireEvent.click(undo));
+    expect(mutate).toHaveBeenNthCalledWith(3, {
+      type: "undoCompletion",
+      completionId: "completion",
+    });
+    expect(card.queryByRole("button", { name: "Undo" })).not.toBeInTheDocument();
+  });
+
+  it("returns to the current card after creating an unparented sibling", async () => {
+    const { mutateAsync } = show();
+    fireEvent.click(screen.getByText(task.title, { exact: true }));
+    const card = within(screen.getByRole("dialog", { name: task.title }));
+    fireEvent.click(card.getByRole("button", { name: taskText.edit }));
+    const currentTitle = card.getByLabelText(taskText.title);
+    await act(async () => fireEvent.keyDown(currentTitle, { key: "Enter" }));
+    const create = within(screen.getByRole("dialog", { name: "New task" }));
+    fireEvent.change(create.getByLabelText(taskText.title), {
+      target: { value: "Prepare seedlings" },
+    });
+    await act(async () => fireEvent.click(create.getByRole("button", { name: taskText.create })));
+    expect(mutateAsync).toHaveBeenCalledExactlyOnceWith({
+      type: "create",
+      teamId: task.team_id,
+      title: "Prepare seedlings",
+      requestId: expect.any(String),
+      fields: { project_id: task.project_id, direction_id: task.direction_id },
+    });
+    expect(screen.getByRole("dialog", { name: task.title })).toBeVisible();
+  });
+
+  it("keeps a closure notice after saving an unrelated title edit", async () => {
+    const { refresh, mutateAsync } = show(undefined, [task, unplaced]);
+    hooks.useTimeTaskDetail.mockImplementation((_workspace, id) => ({
+      data: id === unplaced.id ? { ...detail, id, title: unplaced.title } : detail,
+    }));
+    refresh();
+    await act(async () =>
+      fireEvent.click(screen.getByRole("button", { name: "Complete Plan garden" })),
+    );
+    expect(screen.getByText(taskText.closedNotice, { exact: true })).toBeVisible();
+
+    fireEvent.click(screen.getByText(unplaced.title, { exact: true }));
+    const card = within(screen.getByRole("dialog", { name: unplaced.title }));
+    fireEvent.click(card.getByRole("button", { name: taskText.edit }));
+    fireEvent.change(card.getByLabelText(taskText.title), { target: { value: "Count seedlings" } });
+    await act(async () =>
+      fireEvent.click(card.getByRole("button", { name: messages.common.save })),
+    );
+    expect(mutateAsync).toHaveBeenLastCalledWith({
+      type: "update",
+      id: unplaced.id,
+      revision: unplaced.revision,
+      patch: { title: "Count seedlings" },
+    });
+    fireEvent.click(card.getByRole("button", { name: "Close" }));
+    expect(screen.getByText(taskText.closedNotice, { exact: true })).toBeVisible();
+  });
+
+  it("keeps other task and create failures out of the selected card", () => {
+    const { refresh } = show();
+    fireEvent.click(screen.getByText(task.title, { exact: true }));
+    const card = within(screen.getByRole("dialog", { name: task.title }));
+    const mutation = hooks.useTimeTaskMutation();
+    const failed = { ...mutation, isError: true, error: new TimeTaskError("22023") };
+    for (const variables of [
+      { type: "update", id: unplaced.id, revision: 1, patch: { title: "Different task" } },
+      { type: "create", teamId: task.team_id, title: "Unsaved task", requestId: "new-request" },
+    ]) {
+      hooks.useTimeTaskMutation.mockReturnValue({ ...failed, variables });
+      refresh();
+      expect(card.queryByRole("alert")).not.toBeInTheDocument();
+      expect(card.getByRole("button", { name: taskText.edit })).toBeEnabled();
+    }
+    hooks.useTimeTaskMutation.mockReturnValue({
+      ...failed,
+      variables: { type: "update", id: task.id, revision: 1, patch: { title: "Edited task" } },
+    });
+    refresh();
+    expect(card.getByRole("alert")).toHaveTextContent(taskText.saveError);
+  });
+
+  it("keeps a retained team label and uses plain placement context for an unplaced task", () => {
+    const previousTeam = "previous-team";
+    const old = {
+      ...unplaced,
+      id: "older-task",
+      number: 3,
+      team_id: previousTeam,
+      title: "Old greenhouse review",
+    };
+    const { refresh } = show(undefined, [task, unplaced, old], {
+      features: {
+        query: featureQuery({
+          ...emptyFeatureData,
+          labels: [{ ...label, team_id: previousTeam }],
+          assignments: [{ task_id: task.id, label_id: label.id }],
+          relations: [
+            { id: "old-link", task_id: task.id, related_task_id: old.id, type: "related" },
+          ],
+        }),
+        mutation: featureMutation(),
+      },
+    });
+    taskSnapshot([task, unplaced, old]);
+    refresh();
+    fireEvent.click(screen.getByText(task.title, { exact: true }));
+    const card = within(screen.getByRole("dialog", { name: task.title }));
+    expect(card.getByText(label.name, { exact: true })).toBeVisible();
+    expect(card.getByText("· Team", { exact: true })).toBeVisible();
+    expect(card.getByRole("button", { name: /Older-task.*Old greenhouse review/i })).toBeVisible();
+    fireEvent.click(card.getByRole("button", { name: "Add relation" }));
+    const picker = within(screen.getByRole("dialog", { name: "Add relation" }));
+    fireEvent.change(picker.getByRole("searchbox", { name: "Find a task" }), {
+      target: { value: "seedlings" },
+    });
+    expect(picker.getByRole("button", { name: /HOME-2.*Check on the seedlings/ })).toBeVisible();
+    expect(picker.getByText("Home · No project", { exact: true })).toBeVisible();
+  });
+
+  it("omits unconfigured triage and can complete a task whose previous status is unavailable", async () => {
+    const mutate = vi.fn<TaskFeatures["mutation"]["mutateAsync"]>().mockResolvedValue("completion");
+    const row = { ...task, state_id: "removed-state" };
+    const { refresh, mutateAsync } = show(undefined, [row], {
+      features: { query: featureQuery(emptyFeatureData), mutation: featureMutation(mutate) },
+    });
+    const query = taskSnapshot([row], {
+      states: [todo, done, { ...todo, id: "triage", name: "Triage", type: "triage" }],
+    });
+    hooks.useTimeTasks.mockReturnValue({ ...query, data: { ...query.data, teams: [] } });
+    hooks.useTimeTaskDetail.mockReturnValue({ data: { ...detail, state_id: row.state_id } });
+    refresh();
+    fireEvent.change(screen.getByLabelText("View"), { target: { value: "all" } });
+    fireEvent.change(screen.getByLabelText("Group by"), { target: { value: "none" } });
+    fireEvent.click(screen.getByText(row.title, { exact: true }));
+    const card = within(screen.getByRole("dialog", { name: row.title }));
+    const status = card.getByLabelText(taskText.status);
+    expect(
+      within(status)
+        .getAllByRole("option")
+        .map((option) => option.textContent),
+    ).toEqual(["Todo", "Done"]);
+    await act(async () => fireEvent.change(status, { target: { value: done.id } }));
+    expect(mutate).toHaveBeenCalledExactlyOnceWith({
+      type: "complete",
+      taskId: task.id,
+      revision: task.revision,
+      stateId: done.id,
+      mode: undefined,
+    });
+    expect(mutateAsync).not.toHaveBeenCalled();
+    expect(card.getByRole("button", { name: "Undo" })).toBeVisible();
+  });
+});
+
+describe("Task move and transition boundaries", () => {
+  const noFeatures = { labels: [], assignments: [], relations: [] } satisfies TaskFeatureData;
+  const openActions = (title: string) =>
+    fireEvent.keyDown(screen.getByRole("button", { name: `Actions for ${title}` }), {
+      key: "Enter",
+    });
+  const top = { ...task, id: "parent", title: "Parent project", number: 2 };
+  const child = { ...task, id: "child", title: "Child task", number: 3, parent_task_id: task.id };
+  const blocker = { ...task, id: "blocker", title: "Obtain permits", number: 4 };
+  const work = { ...workspace.teams[0], id: "work", key: "WORK", name: "Work" };
+  const bothTeams = {
+    ...workspace,
+    teams: [...workspace.teams, work],
+    links: [...workspace.links, { ...workspace.links[0], team_id: work.id }],
+  };
+
+  it("rejects stale status selections when a state is gone, related data fails, or a write is pending", async () => {
+    const complete = vi.fn<TaskFeatures["mutation"]["mutateAsync"]>().mockResolvedValue(null);
+    const features = { query: featureQuery(noFeatures), mutation: featureMutation(complete) };
+    const { refresh, mutateAsync } = show(undefined, [task], { features });
+    fireEvent.click(screen.getByText(task.title, { exact: true }));
+    const card = within(screen.getByRole("dialog"));
+    const status = card.getByLabelText("Status");
+    expect(status).toBeEnabled();
+    fireEvent.change(status, { target: { value: "removed" } });
+    expect(complete).not.toHaveBeenCalled();
+
+    features.query = featureQuery(noFeatures, true);
+    refresh();
+    expect(status).toBeDisabled();
+    fireEvent.change(status, { target: { value: done.id } });
+    expect(complete).not.toHaveBeenCalled();
+
+    features.query = featureQuery(noFeatures);
+    features.mutation = {
+      ...featureMutation(complete),
+      isPending: true,
+    } as TaskFeatures["mutation"];
+    refresh();
+    expect(status).toBeDisabled();
+    fireEvent.change(status, { target: { value: done.id } });
+    expect(complete).not.toHaveBeenCalled();
+    expect(mutateAsync).not.toHaveBeenCalled();
+
+    features.mutation = featureMutation(complete);
+    refresh();
+    expect(status).toBeEnabled();
+    await act(async () => fireEvent.change(status, { target: { value: done.id } }));
+    expect(complete).toHaveBeenCalledExactlyOnceWith({
+      type: "complete",
+      taskId: task.id,
+      revision: task.revision,
+      stateId: done.id,
+      mode: undefined,
+    });
+  });
+
+  it("does not write a status selected just before the UI receives a disconnect event", async () => {
+    const complete = vi.fn<TaskFeatures["mutation"]["mutateAsync"]>().mockResolvedValue(null);
+    const { mutateAsync } = show(undefined, [task], {
+      features: { query: featureQuery(noFeatures), mutation: featureMutation(complete) },
+    });
+    const status = screen.getByRole("button", { name: `Complete ${task.title}` });
+    expect(status).toBeEnabled();
+    const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    try {
+      await act(async () => fireEvent.click(status));
+      expect(status).toBeEnabled();
+      expect(complete).not.toHaveBeenCalled();
+      expect(mutateAsync).not.toHaveBeenCalled();
+    } finally {
+      online.mockRestore();
+    }
+    await act(async () => fireEvent.click(status));
+    expect(complete).toHaveBeenCalledExactlyOnceWith({
+      type: "complete",
+      taskId: task.id,
+      revision: task.revision,
+      stateId: done.id,
+      mode: undefined,
+    });
+  });
+
+  it("asks about the family when both the previous state and team rule are missing", async () => {
+    const unknown = { ...task, state_id: "old-workflow-id" };
+    const complete = vi.fn<TaskFeatures["mutation"]["mutateAsync"]>().mockResolvedValue(null);
+    const { refresh } = show(undefined, [unknown, child, blocker], {
+      features: {
+        query: featureQuery({
+          ...noFeatures,
+          relations: [
+            { id: "blocked-child", task_id: blocker.id, related_task_id: child.id, type: "blocks" },
+          ],
+        }),
+        mutation: featureMutation(complete),
+      },
+    });
+    const snapshot = hooks.useTimeTasks();
+    hooks.useTimeTasks.mockReturnValue({ ...snapshot, data: { ...snapshot.data, teams: [] } });
+    refresh();
+    fireEvent.change(screen.getByLabelText("View"), { target: { value: "all" } });
+    fireEvent.click(screen.getByRole("button", { name: `Complete ${unknown.title}` }));
+    const dialog = within(screen.getByRole("dialog", { name: "Complete parent task" }));
+    expect(dialog.getByText("This task has 1 open subtask.")).toBeVisible();
+    expect(dialog.getByRole("listitem")).toHaveTextContent("HOME-4 · Obtain permits");
+    expect(complete).not.toHaveBeenCalled();
+    await act(async () => fireEvent.click(dialog.getByRole("button", { name: "Complete all" })));
+    expect(complete).toHaveBeenCalledExactlyOnceWith({
+      type: "complete",
+      taskId: task.id,
+      revision: task.revision,
+      stateId: done.id,
+      mode: "all",
+    });
+  });
+
+  it("starts a cascade-policy parent without treating a child's blocker as the parent's blocker", async () => {
+    const started = { ...todo, id: "started", name: "Working", type: "started" };
+    const complete = vi.fn<TaskFeatures["mutation"]["mutateAsync"]>();
+    const { mutateAsync, refresh } = show(undefined, [task, child, blocker], {
+      features: {
+        query: featureQuery({
+          ...noFeatures,
+          relations: [
+            { id: "blocked-child", task_id: blocker.id, related_task_id: child.id, type: "blocks" },
+          ],
+        }),
+        mutation: featureMutation(complete),
+      },
+    });
+    const snapshot = hooks.useTimeTasks();
+    hooks.useTimeTasks.mockReturnValue({
+      ...snapshot,
+      data: {
+        ...snapshot.data,
+        states: [todo, done, started],
+        teams: [{ ...snapshot.data.teams[0], subtask_close_policy: "cascade" }],
+      },
+    });
+    refresh();
+    fireEvent.click(screen.getByText(task.title, { exact: true }));
+    const card = within(screen.getByRole("dialog"));
+    await act(async () =>
+      fireEvent.change(card.getByLabelText("Status"), { target: { value: started.id } }),
+    );
+    expect(mutateAsync).toHaveBeenCalledExactlyOnceWith({
+      type: "update",
+      id: task.id,
+      revision: task.revision,
+      patch: { state_id: started.id },
+    });
+    expect(screen.queryByRole("dialog", { name: "Task is blocked" })).not.toBeInTheDocument();
+    await act(async () =>
+      fireEvent.change(card.getByLabelText("Status"), { target: { value: done.id } }),
+    );
+    const warning = within(screen.getByRole("dialog", { name: "Task is blocked" }));
+    expect(warning.getByRole("listitem")).toHaveTextContent("HOME-4 · Obtain permits");
+    expect(complete).not.toHaveBeenCalled();
+  });
+
+  it("keeps a row batch confirmation open if connectivity drops before the UI updates", async () => {
+    const batch = vi.fn().mockResolvedValue({ results: [{ index: 0, status: "applied" }] });
+    show({ mutateAsync: batch, isPending: false } as never);
+    openActions(task.title);
+    fireEvent.click(screen.getByRole("menuitem", { name: "Move to Trash" }));
+    const dialog = within(screen.getByRole("dialog", { name: "Move to Trash" }));
+    const submit = dialog.getByRole("button", { name: "Move to Trash" });
+    const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+    try {
+      expect(submit).toBeEnabled();
+      await act(async () => fireEvent.submit(submit.closest("form")!));
+      expect(dialog.getByText(task.title)).toBeVisible();
+      expect(batch).not.toHaveBeenCalled();
+    } finally {
+      online.mockRestore();
+    }
+    await act(async () => fireEvent.click(submit));
+    expect(batch).toHaveBeenCalledExactlyOnceWith({
+      items: [{ task_id: task.id, revision: task.revision }],
+      action: { type: "trash", keep_children: false },
+    });
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("does not offer descendants as parents even when the workflow depth permits it", () => {
+    const descendant = {
+      ...child,
+      id: "grandchild",
+      title: "Grandchild task",
+      parent_task_id: child.id,
+    };
+    const { refresh } = show(undefined, [task, child, descendant, top], {
+      features: { query: featureQuery(noFeatures), mutation: featureMutation() },
+    });
+    const snapshot = hooks.useTimeTasks();
+    hooks.useTimeTasks.mockReturnValue({
+      ...snapshot,
+      data: { ...snapshot.data, teams: [{ ...snapshot.data.teams[0], subtask_max_depth: 8 }] },
+    });
+    refresh();
+    openActions(task.title);
+    fireEvent.click(screen.getByRole("menuitem", { name: "Make a subtask…" }));
+    const picker = within(screen.getByRole("dialog", { name: "Make a subtask…" }));
+    expect(picker.getAllByRole("listitem")).toHaveLength(1);
+    expect(picker.getByRole("button", { name: /Parent project/ })).toBeVisible();
+    expect(
+      picker.queryByRole("button", { name: /Child task|Grandchild task/ }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("opens a saved top-level sibling with its project, direction and team intact", async () => {
+    const { mutateAsync } = show();
+    fireEvent.click(screen.getByText(task.title, { exact: true }));
+    const card = within(screen.getByRole("dialog"));
+    fireEvent.click(card.getByRole("button", { name: "Edit" }));
+    const title = card.getByLabelText("Task title");
+    fireEvent.change(title, { target: { value: "Updated garden" } });
+    await act(async () => fireEvent.keyDown(title, { key: "Enter" }));
+    const form = within(screen.getByRole("dialog", { name: "New task" }));
+    expect(form.getByLabelText("Project")).toHaveValue(task.project_id);
+    expect(form.getByLabelText("Direction")).toHaveValue(task.direction_id);
+    expect(form.getByLabelText("Team")).toHaveValue(task.team_id);
+    fireEvent.change(form.getByLabelText("Task title"), {
+      target: { value: "Follow-up garden task" },
+    });
+    await act(async () => fireEvent.click(form.getByRole("button", { name: "Create" })));
+    expect(mutateAsync).toHaveBeenLastCalledWith({
+      type: "create",
+      teamId: task.team_id,
+      title: "Follow-up garden task",
+      requestId: expect.any(String),
+      fields: { project_id: task.project_id, direction_id: task.direction_id },
+    });
+  });
+
+  it("uses only the selected project's teams and tolerates membership removal with the form open", () => {
+    const { refresh, mutateAsync } = show(undefined, [task], {
+      initialWorkspace: bothTeams,
+      projectContext: { id: task.project_id!, create: false },
+    });
+    const catalog = hooks.useTimeCatalog();
+    hooks.useTimeCatalog.mockReturnValue({
+      ...catalog,
+      data: {
+        ...catalog.data,
+        projects: [
+          ...catalog.data.projects,
+          { ...catalog.data.projects[0], id: "berries", name: "Berries" },
+        ],
+        teams: [
+          { project_id: task.project_id, team_id: work.id },
+          { project_id: "berries", team_id: task.team_id },
+        ],
+      },
+    });
+    refresh();
+    fireEvent.click(screen.getByRole("button", { name: "New task" }));
+    const form = within(screen.getByRole("dialog", { name: "New task" }));
+    expect(form.getByLabelText("Team")).toHaveValue(work.id);
+    expect(form.getByLabelText("Project")).toHaveValue(task.project_id);
+    refresh({ ...bothTeams, links: [] });
+    expect(within(form.getByLabelText("Team")).queryByRole("option")).not.toBeInTheDocument();
+    expect(form.getByRole("button", { name: "Create" })).toBeDisabled();
+    expect(mutateAsync).not.toHaveBeenCalled();
+  });
+
+  it("prefers the parent's team when multiple teams can create tasks in the project", async () => {
+    const parent = { ...task, team_id: work.id, state_id: "work-todo" };
+    const { refresh, mutateAsync } = show(undefined, [parent], {
+      initialWorkspace: bothTeams,
+      features: { query: featureQuery(noFeatures), mutation: featureMutation() },
+    });
+    taskSnapshot([parent], { states: [{ ...todo, id: "work-todo", team_id: work.id }] });
+    const catalog = hooks.useTimeCatalog();
+    hooks.useTimeCatalog.mockReturnValue({
+      ...catalog,
+      data: {
+        ...catalog.data,
+        teams: [...catalog.data.teams, { project_id: task.project_id, team_id: work.id }],
+      },
+    });
+    refresh();
+    openActions(parent.title);
+    fireEvent.click(screen.getByRole("menuitem", { name: "New subtask" }));
+    const form = within(screen.getByRole("dialog", { name: "New subtask" }));
+    expect(form.getByLabelText("Team")).toHaveValue(work.id);
+    expect(form.getByLabelText("Team")).toBeDisabled();
+    fireEvent.change(form.getByLabelText("Task title"), { target: { value: "Work follow-up" } });
+    await act(async () => fireEvent.click(form.getByRole("button", { name: "Create" })));
+    expect(mutateAsync).toHaveBeenCalledExactlyOnceWith({
+      type: "create",
+      teamId: work.id,
+      title: "Work follow-up",
+      requestId: expect.any(String),
+      fields: { parent_task_id: parent.id },
+    });
+  });
+
+  it("rejects drops across writable teams and inside the source's own descendant", async () => {
+    const remote = {
+      ...task,
+      id: "work-task",
+      title: "Work destination",
+      team_id: work.id,
+      state_id: "work-todo",
+      project_id: null,
+      direction_id: null,
+    };
+    const batch = vi.fn();
+    const rows = [task, child, top, remote];
+    const { refresh, mutateAsync } = show({ mutateAsync: batch, isPending: false } as never, rows, {
+      initialWorkspace: bothTeams,
+      features: { query: featureQuery(noFeatures), mutation: featureMutation() },
+    });
+    const snapshot = taskSnapshot(rows, {
+      states: [todo, done, { ...todo, id: "work-todo", team_id: work.id }],
+    });
+    hooks.useTimeTasks.mockReturnValue({
+      ...snapshot,
+      data: {
+        ...snapshot.data,
+        teams: [{ ...snapshot.data.teams[0], subtask_max_depth: 3 }],
+      },
+    });
+    refresh();
+    for (const destination of [remote, child]) {
+      expect(
+        screen.getByRole("button", { name: `Drag to move ${destination.title}` }),
+      ).toBeVisible();
+      const row = screen.getByText(destination.title, { exact: true }).closest("li")!;
+      await pointerDrop(task.title, destination.title, 20, () => {
+        expect(row).not.toHaveClass("ring-primary");
+        expect(row.style.boxShadow).toBe("");
+      });
+    }
+    expect(batch).not.toHaveBeenCalled();
+    expect(mutateAsync).not.toHaveBeenCalled();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it.each(["source placement", "destination placement", "manual ordering"] as const)(
+    "clears a drag preview when %s becomes unavailable mid-drag",
+    async (permission) => {
+      const target = { ...top, direction_id: "paths" };
+      const batch = vi.fn();
+      const { refresh, mutateAsync } = show(
+        { mutateAsync: batch, isPending: false } as never,
+        [task, target],
+        {
+          features: { query: featureQuery(noFeatures), mutation: featureMutation() },
+        },
+      );
+      const catalog = hooks.useTimeCatalog();
+      const originalDirection = catalog.data.directions[0];
+      const paths = { ...originalDirection, id: target.direction_id, name: "Paths" };
+      const directions = [originalDirection, paths];
+      const setDirections = (entries: typeof directions) => {
+        hooks.useTimeCatalog.mockReturnValue({
+          ...catalog,
+          data: { ...catalog.data, directions: entries },
+        });
+        refresh();
+      };
+      setDirections(directions);
+      const row = screen.getByText(target.title, { exact: true }).closest("li")!;
+      let nextFrame: FrameRequestCallback | undefined;
+      const frame = vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => {
+        nextFrame = callback;
+        return 1;
+      });
+      try {
+        await pointerDrop(task.title, target.title, 36, () => {
+          expect(row).toHaveClass("ring-primary");
+          if (permission === "manual ordering") {
+            fireEvent.change(screen.getByLabelText("Sort by"), { target: { value: "due" } });
+          } else {
+            const closedId =
+              permission === "source placement" ? task.direction_id : target.direction_id;
+            setDirections(
+              directions.map((direction) =>
+                direction.id === closedId
+                  ? { ...direction, closed_at: "2027-01-03T00:00:00Z" }
+                  : direction,
+              ),
+            );
+          }
+          expect(nextFrame).toBeDefined();
+          act(() => nextFrame?.(0));
+          expect(row).not.toHaveClass("ring-primary");
+          expect(row.style.boxShadow).toBe("");
+        });
+        expect(batch).not.toHaveBeenCalled();
+        expect(mutateAsync).not.toHaveBeenCalled();
+        expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+      } finally {
+        fireEvent.keyDown(window, { key: "Escape" });
+        frame.mockRestore();
+      }
+    },
+  );
+
+  it("drops no write when connectivity is lost after the reorder preview", async () => {
+    const sibling = { ...top, sort_order: 2 };
+    const batch = vi.fn();
+    show({ mutateAsync: batch, isPending: false } as never, [task, sibling]);
+    const row = screen.getByText(sibling.title, { exact: true }).closest("li")!;
+    const online = vi.spyOn(navigator, "onLine", "get");
+    try {
+      await pointerDrop(task.title, sibling.title, 36, () => {
+        expect(row.style.boxShadow).toBe("inset 0 -2px hsl(var(--primary))");
+        online.mockReturnValue(false);
+      });
+      expect(batch).not.toHaveBeenCalled();
+      expect(row.style.boxShadow).toBe("");
+    } finally {
+      online.mockRestore();
+    }
+  });
+});
+
+describe("Task display boundaries", () => {
+  const office = { ...workspace.teams[0], id: "office", name: "Office", key: "OFF" };
+  const bothTeams = {
+    ...workspace,
+    teams: [...workspace.teams, office],
+    links: [...workspace.links, { ...workspace.links[0], team_id: office.id }],
+  };
+  const options = (field: HTMLElement) =>
+    within(field)
+      .getAllByRole("option")
+      .map((option) => option.textContent);
+  const openTask = (title = task.title) =>
+    fireEvent.click(screen.getByText(title, { exact: true }));
+  const rowAction = (title: string, action: string) => {
+    fireEvent.keyDown(screen.getByRole("button", { name: `Actions for ${title}` }), {
+      key: "Enter",
+    });
+    fireEvent.click(screen.getByRole("menuitem", { name: action }));
+  };
+  const blankFeatures = (): TaskFeatures => ({
+    query: featureQuery({ labels: [], assignments: [], relations: [] }),
+    mutation: featureMutation(),
+  });
+
+  it("adds exactly the task from the row menu to a matching weekly goal", async () => {
+    vi.setSystemTime(new Date("2027-01-04T12:00:00Z"));
+    const goal: TimeGoalPeriod = {
+      id: "goal",
+      project_id: "project-1",
+      title: "Ready the garden",
+      week_start: "2027-01-04",
+      success_criterion: null,
+      outcome_note: null,
+      completed_at: null,
+      period_closed_at: null,
+      continued_from_goal_id: null,
+      revision: 6,
+      sort_order: 0,
+      status: "in_progress",
+      taskIds: [],
+      completedTaskIds: [],
+      workSeconds: 0,
+      taskBindings: [],
+      directionBindings: [],
+    };
+    const apply = vi.fn().mockResolvedValue(undefined);
+    hooks.useTimeGoalPeriods.mockReturnValue({ data: [goal] });
+    hooks.useTimeGoalActions.mockReturnValue({ applyGoalAction: { mutateAsync: apply } });
+    show(undefined, [task, { ...task, id: "other", title: "Prepare spare tools" }], {
+      planning: true,
+    });
+    rowAction(task.title, "Add to goal");
+    const dialog = within(screen.getByRole("dialog", { name: "Add to goal" }));
+    const picker = dialog.getByLabelText("Weekly goal");
+    expect(options(picker)).toEqual(["Choose a weekly goal", goal.title]);
+    fireEvent.change(picker, { target: { value: goal.id } });
+    await act(async () => fireEvent.click(dialog.getByRole("button", { name: "Add to goal" })));
+    expect(apply).toHaveBeenCalledExactlyOnceWith({
+      goalId: goal.id,
+      revision: goal.revision,
+      action: "include",
+      taskIds: [task.id],
+    });
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("reports a failed row reorder on the list and keeps both records in the original order", async () => {
+    const neighbor = {
+      ...task,
+      id: "neighbor",
+      title: "Plant the seedlings",
+      revision: 4,
+      sort_order: 2,
+    };
+    const batch = vi.fn().mockRejectedValue(new TimeTaskError("PT409"));
+    show({ mutateAsync: batch, isPending: false } as never, [task, neighbor]);
+    fireEvent.keyDown(screen.getByRole("button", { name: `Actions for ${task.title}` }), {
+      key: "Enter",
+    });
+    await act(async () => fireEvent.click(screen.getByRole("menuitem", { name: "Move down" })));
+    expect(screen.getByRole("alert")).toHaveTextContent(messages.time.batch.errors.stale);
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(
+      screen
+        .getAllByRole("listitem")
+        .map((item) => within(item).getByText(/^(Plan garden|Plant the seedlings)$/).textContent),
+    ).toEqual([task.title, neighbor.title]);
+    expect(batch).toHaveBeenCalledExactlyOnceWith({
+      items: [
+        { task_id: neighbor.id, revision: neighbor.revision },
+        { task_id: task.id, revision: task.revision },
+      ],
+      action: {
+        type: "reorder",
+        team_id: task.team_id,
+        parent_task_id: null,
+        project_id: task.project_id,
+        direction_id: task.direction_id,
+      },
+    });
+  });
+
+  it("keeps bulk selection for an unavailable placement without reordering or family options", () => {
+    const detached = { ...task, direction_id: "removed-direction" };
+    show({ mutateAsync: vi.fn(), isPending: false } as never, [detached]);
+    fireEvent.click(screen.getByRole("button", { name: "More filters" }));
+    expect(options(screen.getByLabelText("Filter by status"))).toEqual(["Any", "Todo", "Done"]);
+    expect(screen.getByRole("button", { name: "Select tasks" })).toBeEnabled();
+    expect(screen.queryByRole("button", { name: "Reorder tasks" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("checkbox", { name: `Select ${task.title}` }));
+    fireEvent.click(screen.getByRole("button", { name: "Bulk edit" }));
+    const dialog = within(screen.getByRole("dialog", { name: "Bulk edit" }));
+    fireEvent.change(dialog.getByLabelText("Action"), { target: { value: "trash" } });
+    expect(dialog.queryByLabelText("Subtasks")).not.toBeInTheDocument();
+    expect(dialog.getByRole("button", { name: "Move to Trash" })).toBeEnabled();
+  });
+
+  it("keeps triage out of bulk choices without settings and tolerates a stale team roster", () => {
+    const officeTask = {
+      ...task,
+      id: "office-task",
+      title: "Send invoice",
+      team_id: office.id,
+      state_id: "office-todo",
+    };
+    const officeOpen = { ...todo, id: "office-todo", name: "Review", team_id: office.id };
+    const homeTriage = { ...todo, id: "home-queue", name: "Home intake", type: "triage" };
+    const officeTriage = {
+      ...homeTriage,
+      id: "office-queue",
+      name: "Office intake",
+      team_id: office.id,
+    };
+    const { refresh } = show(
+      { mutateAsync: vi.fn(), isPending: false } as never,
+      [task, officeTask],
+      { initialWorkspace: bothTeams },
+    );
+    const cached = taskSnapshot([task, officeTask], {
+      states: [todo, done, homeTriage, officeOpen, officeTriage],
+    });
+    hooks.useTimeTasks.mockReturnValue({
+      ...cached,
+      data: {
+        ...cached.data,
+        teams: [{ id: office.id, estimate_unit: "minutes", triage_enabled: true }],
+      },
+    });
+    refresh();
+    fireEvent.click(screen.getByRole("checkbox", { name: `Select ${task.title}` }));
+    fireEvent.click(screen.getByRole("checkbox", { name: `Select ${officeTask.title}` }));
+    fireEvent.click(screen.getByRole("button", { name: "Bulk edit" }));
+    const dialog = within(screen.getByRole("dialog", { name: "Bulk edit" }));
+    fireEvent.change(dialog.getByLabelText("Action"), { target: { value: "state" } });
+    const state = dialog.getByLabelText("Status");
+    expect(options(state)).toEqual([
+      "Choose a value",
+      "HOME · Todo",
+      "HOME · Done",
+      "OFF · Review",
+      "OFF · Office intake",
+    ]);
+    refresh(workspace);
+    expect(options(state)).toEqual([
+      "Choose a value",
+      "HOME · Todo",
+      "HOME · Done",
+      "Review",
+      "Office intake",
+    ]);
+    expect(dialog.getByRole("button", { name: "Apply" })).toBeDisabled();
+  });
+
+  it("uses the destination team's members, agents, and estimate unit when moving a task", async () => {
+    const colleague = { ...member, id: "colleague", display_name: "Avery" };
+    const agent = { ...member, id: "assistant", display_name: "Office assistant", kind: "agent" };
+    const { refresh, mutateAsync } = show(undefined, [task], {
+      initialWorkspace: {
+        ...bothTeams,
+        members: [...bothTeams.members, colleague, agent],
+        links: [
+          ...bothTeams.links,
+          { ...workspace.links[0], team_id: office.id, member_id: colleague.id },
+          { ...workspace.links[0], team_id: office.id, member_id: agent.id },
+        ],
+      },
+    });
+    const saved = hooks.useTimeTasks();
+    hooks.useTimeTasks.mockReturnValue({
+      ...saved,
+      data: {
+        ...saved.data,
+        teams: [
+          ...saved.data.teams,
+          { id: office.id, estimate_unit: "minutes", triage_enabled: false },
+        ],
+      },
+    });
+    refresh();
+    openTask();
+    const card = within(screen.getByRole("dialog"));
+    fireEvent.click(card.getByRole("button", { name: "Edit" }));
+    expect(card.getByRole("combobox", { name: "Estimate" })).toHaveValue("3");
+    expect(options(card.getByLabelText("Assignee"))).toEqual(["Unassigned", "Ana"]);
+    fireEvent.change(card.getByLabelText("Team"), { target: { value: office.id } });
+    const estimate = card.getByRole("spinbutton", { name: "Estimate" });
+    expect(estimate).toHaveValue(null);
+    const assignee = card.getByLabelText("Assignee");
+    const delegate = card.getByLabelText("Agent delegate");
+    expect(options(assignee)).toEqual(["Unassigned", "Ana", colleague.display_name]);
+    expect(options(delegate)).toEqual(["None", agent.display_name]);
+    fireEvent.change(assignee, { target: { value: colleague.id } });
+    fireEvent.change(delegate, { target: { value: agent.id } });
+    fireEvent.change(estimate, { target: { value: "75" } });
+    await act(async () => fireEvent.click(card.getByRole("button", { name: "Save" })));
+    expect(mutateAsync).toHaveBeenCalledExactlyOnceWith({
+      type: "update",
+      id: task.id,
+      revision: task.revision,
+      patch: {
+        team_id: office.id,
+        assignee_member_id: colleague.id,
+        delegate_member_id: agent.id,
+        estimate: 75,
+      },
+    });
+  });
+
+  it("keeps an unconfigured team's task readable with minutes and a tracking panel", async () => {
+    const { QueryClient, QueryClientProvider } = await import("@tanstack/react-query");
+    const { TrackingTimerProvider } = await import("./tracking-timer");
+    const cache = new QueryClient();
+    const imported = { ...task, team_id: "unknown-team", project_id: null, direction_id: null };
+    const query = taskSnapshot([imported]);
+    hooks.useTimeTasks.mockReturnValue({ ...query, data: { ...query.data, teams: [] } });
+    hooks.useTimeTaskDetail.mockReturnValue({ data: detail, isError: false });
+    hooks.useTimeTaskReference.mockReturnValue({ data: null, isFetching: false });
+    hooks.useTimeTaskMutation.mockReturnValue({ reset: vi.fn(), isPending: false });
+    hooks.useTimeCatalog.mockReturnValue({
+      data: { projects: [], directions: [], teams: [], goals: [] },
+    });
+    vi.stubEnv("NEXT_PUBLIC_SUPABASE_URL", "http://127.0.0.1:54321");
+    vi.stubEnv("NEXT_PUBLIC_SUPABASE_ANON_KEY", "test-anon");
+    try {
+      const { unmount } = render(
+        <QueryClientProvider client={cache}>
+          <NextIntlClientProvider locale="en" messages={messages} timeZone="UTC">
+            <TrackingTimerProvider data={workspace}>
+              <TimeTasks data={workspace} />
+            </TrackingTimerProvider>
+          </NextIntlClientProvider>
+        </QueryClientProvider>,
+      );
+      openTask();
+      const card = within(screen.getByRole("dialog"));
+      expect(card.getByText("No project", { exact: true })).toBeVisible();
+      expect(card.getByText("3 min", { exact: true })).toBeVisible();
+      expect(card.getByRole("heading", { name: messages.time.tracking.actual })).toBeVisible();
+      expect(card.queryByRole("button", { name: "Edit" })).not.toBeInTheDocument();
+      unmount();
+    } finally {
+      vi.unstubAllEnvs();
+      cache.clear();
+    }
+  });
+
+  it("cancels a family transition without mutating it and allows opening a fresh confirmation", async () => {
+    const features = blankFeatures();
+    const { user, mutateAsync } = show(
+      undefined,
+      [task, { ...task, id: "child", title: "Make row markers", parent_task_id: task.id }],
+      { features },
+    );
+    const complete = screen.getByRole("button", { name: `Complete ${task.title}` });
+    fireEvent.click(complete);
+    const first = screen.getByRole("dialog", { name: "Complete parent task" });
+    expect(within(first).getByText("This task has 1 open subtask.")).toBeVisible();
+    fireEvent.click(within(first).getByRole("button", { name: "Cancel" }));
+    expect(first).not.toBeInTheDocument();
+    fireEvent.click(complete);
+    expect(screen.getByRole("dialog", { name: "Complete parent task" })).toBeVisible();
+    await user.keyboard("{Escape}");
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(features.mutation.mutateAsync).not.toHaveBeenCalled();
+    expect(mutateAsync).not.toHaveBeenCalled();
+  });
+});
+
+describe("Task dialog save contracts", () => {
+  it("reports failed and successful minimal creates without requiring optional fields", async () => {
+    const dialog = vi.spyOn(dialogs, "TaskCreateDialog");
+    try {
+      const { mutateAsync } = show();
+      fireEvent.click(screen.getByRole("button", { name: "New task" }));
+      const { save } = dialog.mock.calls.at(-1)![0];
+      const create = {
+        type: "create",
+        teamId: task.team_id,
+        title: "Check soil",
+        requestId: "soil",
+      } as const;
+      mutateAsync.mockRejectedValueOnce(new TimeTaskError("PT409"));
+      await act(async () => {
+        await expect(save(create)).resolves.toBe(false);
+      });
+      expect(screen.queryByText("Task created.")).not.toBeInTheDocument();
+      await act(async () => {
+        await expect(save(create)).resolves.toBe(true);
+      });
+      expect(mutateAsync).toHaveBeenLastCalledWith(create);
+    } finally {
+      dialog.mockRestore();
+    }
+  });
+
+  it("supplies only real aliases and reports a rejected relation without closing the task", async () => {
+    const panel = vi.spyOn(relations, "TaskRelations");
+    try {
+      const other = { ...task, id: "other", title: "Collect seeds", number: 2, direction_id: null };
+      const mutation = featureMutation();
+      show(undefined, [task, other], {
+        features: { query: featureQuery({ assignments: [], labels: [], relations: [] }), mutation },
+      });
+      fireEvent.click(screen.getByText(task.title, { exact: true }));
+      const { choices, save } = panel.mock.calls.at(-1)![0];
+      expect(choices.find((choice) => choice.task.id === other.id)).toMatchObject({
+        aliases: [],
+        identifier: "HOME-2",
+        context: "Home · Orchard",
+      });
+      vi.mocked(mutation.mutateAsync).mockRejectedValueOnce(new TimeTaskError("PT409"));
+      await act(async () => {
+        await expect(
+          save({
+            type: "addRelation",
+            taskId: task.id,
+            revision: task.revision,
+            relatedId: other.id,
+            relation: "related",
+          }),
+        ).resolves.toBe(false);
+      });
+      expect(screen.getByRole("dialog")).toBeVisible();
+    } finally {
+      panel.mockRestore();
     }
   });
 });

@@ -132,7 +132,7 @@ export function TimeTasks({
   const [assigneeFilter, setAssigneeFilter] = useState("");
   const [priorityFilter, setPriorityFilter] = useState("");
   const [labelFilter, setLabelFilter] = useState("");
-  const [lastTeam, setLastTeam] = useState(data.settings.default_team_id ?? "");
+  const [lastTeam, setLastTeam] = useState(data.settings.default_team_id);
   const [selectedId, setSelectedId] = useState<string>();
   const [planTarget, setPlanTarget] = useState<PlanEditorTarget>();
   const [repeatTarget, setRepeatTarget] = useState<RepeatTarget>();
@@ -159,7 +159,7 @@ export function TimeTasks({
   const canWrite = data.me.kind === "human" && ["member", "admin", "owner"].includes(data.me.role);
 
   async function saveFeature(action: TaskFeatureAction) {
-    if (!features || offline) return false;
+    if (!features || !navigator.onLine) return false;
     try {
       await features.mutation.mutateAsync(action);
       if (action.type === "undoCompletion") {
@@ -184,8 +184,7 @@ export function TimeTasks({
       if (action.type === "create") {
         setLastTeam(action.teamId);
         setNotice(id || undefined);
-        const parentId = action.fields?.parent_task_id;
-        if (parentId) setSelectedId(parentId);
+        setSelectedId((selected) => action.fields?.parent_task_id || selected);
       } else if (action.patch.state_id) {
         setClosedNotice(isClosedTask(stateById.get(action.patch.state_id)));
       }
@@ -252,14 +251,19 @@ export function TimeTasks({
   const aliases = aliasesByTask(identifiers);
   const taskById = new Map(tasks.map((task) => [task.id, task]));
   const childrenById = taskChildren(tasks);
-  const featureData = features?.query.isError ? undefined : features?.query.data;
+  const readyFeatures =
+    features && !features.query.isError && features.query.data
+      ? { data: features.query.data, mutation: features.mutation }
+      : undefined;
+  const featureData = readyFeatures?.data;
   const featureReady = !features || Boolean(featureData);
-  const labels = featureData?.labels ?? [];
   const inactiveGroups = new Set(
-    labels.filter((label) => label.is_group && label.archived_at).map((label) => label.id),
+    featureData?.labels
+      .filter((label) => label.is_group && label.archived_at)
+      .map((label) => label.id),
   );
   const labelsById = new Map(
-    labels
+    featureData?.labels
       .filter(
         (label) =>
           !label.archived_at && !label.is_group && !inactiveGroups.has(label.parent_label_id ?? ""),
@@ -268,14 +272,13 @@ export function TimeTasks({
   );
   const activeLabelFilter = labelsById.has(labelFilter) ? labelFilter : "";
   const labelsByTask = new Map<string, Set<string>>();
-  for (const binding of featureData?.assignments ?? []) {
-    if (!labelsById.has(binding.label_id)) continue;
+  featureData?.assignments.forEach((binding) => {
     const assigned = labelsByTask.get(binding.task_id) ?? new Set<string>();
     assigned.add(binding.label_id);
     labelsByTask.set(binding.task_id, assigned);
-  }
+  });
   const blockersByTask = new Map<string, TimeTask[]>();
-  for (const relation of featureData?.relations ?? []) {
+  featureData?.relations.forEach((relation) => {
     const blocker = taskById.get(relation.task_id);
     if (
       relation.type !== "blocks" ||
@@ -283,11 +286,11 @@ export function TimeTasks({
       blocker.archived_at ||
       isClosedTask(stateById.get(blocker.state_id))
     )
-      continue;
+      return;
     const blockers = blockersByTask.get(relation.related_task_id) ?? [];
     blockers.push(blocker);
     blockersByTask.set(relation.related_task_id, blockers);
-  }
+  });
   const shownId = (task: TimeTask) =>
     taskIdentifier(
       task,
@@ -377,7 +380,10 @@ export function TimeTasks({
     : [];
 
   function taskLabels(taskId: string) {
-    return [...(labelsByTask.get(taskId) ?? [])].flatMap((id) => labelsById.get(id) ?? []);
+    const assigned = labelsByTask.get(taskId);
+    return assigned
+      ? Array.from(assigned, (id) => labelsById.get(id)).filter((label) => label !== undefined)
+      : [];
   }
 
   function labelScope(label: TaskLabel) {
@@ -420,7 +426,7 @@ export function TimeTasks({
 
   function requestTransition(task: TimeTask, stateId: string) {
     const state = stateById.get(stateId);
-    if (!state || !featureReady || busy || offline) return;
+    if (!state || !featureReady || busy || !navigator.onLine) return;
     if (!features) {
       void save({
         type: "update",
@@ -435,10 +441,8 @@ export function TimeTasks({
     const policy = settingsById.get(task.team_id)?.subtask_close_policy ?? "ask";
     const stateTypeChanged = stateById.get(task.state_id)?.type !== state.type;
     const family = stateTypeChanged && isClosedTask(state) && open.length > 0 && policy === "ask";
-    const blockingTasks = [
-      task,
-      ...(state.type === "completed" && (family || policy === "cascade") ? open : []),
-    ];
+    const blockingTasks = [task];
+    if (state.type === "completed" && (family || policy === "cascade")) blockingTasks.push(...open);
     const blockers =
       stateTypeChanged && ["started", "completed"].includes(state.type)
         ? [
@@ -505,7 +509,8 @@ export function TimeTasks({
       task.direction_id,
       task.parent_task_id,
     ]);
-  const laneById = new Map<string, TimeTask[]>();
+  type SortableTask = { task: TimeTask; lane: TimeTask[] };
+  const laneById = new Map<string, SortableTask>();
   for (const section of sections) {
     for (const task of section.tasks) {
       if (!writablePlacement(task)) continue;
@@ -513,7 +518,7 @@ export function TimeTasks({
       const lane = sortLanes.get(key) ?? [];
       lane.push(task);
       sortLanes.set(key, lane);
-      laneById.set(task.id, lane);
+      laneById.set(task.id, { task, lane });
     }
   }
   const visibleIndex = new Map(visible.map((row, index) => [row.id, index]));
@@ -560,65 +565,86 @@ export function TimeTasks({
     );
   }
 
+  function withDragRows<Result>(
+    sourceId: string,
+    targetId: string,
+    applyToRows: (source: SortableTask, target: SortableTask) => Result,
+  ) {
+    if (!sortable || !navigator.onLine || sourceId === targetId) return;
+    const source = laneById.get(sourceId);
+    const target = laneById.get(targetId);
+    if (!source || !target || source.task.team_id !== target.task.team_id) return;
+    return applyToRows(source, target);
+  }
+
   function resolveDrop(sourceId: string, targetId: string, y: number, rect: DOMRect) {
-    const source = taskById.get(sourceId);
-    const target = taskById.get(targetId);
-    const sourceLane = laneById.get(sourceId);
-    const targetLane = laneById.get(targetId);
-    if (!sortable || !source || !target || !sourceLane || !targetLane || source === target) return;
-    if (source.team_id !== target.team_id) return;
-    const canNest = parentChoices(source).some((item) => item.task.id === targetId);
-    const zone = taskDropZone(y, rect.top, rect.height, canNest);
-    if (zone === "inside") return { id: targetId, markerId: targetId, zone };
-    if (sourceLane === targetLane) {
-      let markerId = targetId;
-      if (zone === "after") {
-        const descendants = new Set(taskDescendants(targetId, childrenById).map((task) => task.id));
-        for (let index = visibleIndex.get(targetId)! + 1; index < visible.length; index++) {
-          if (!descendants.has(visible[index].id)) break;
-          markerId = visible[index].id;
+    return withDragRows(
+      sourceId,
+      targetId,
+      ({ task: source, lane: sourceLane }, { task: target, lane: targetLane }) => {
+        const canNest = parentChoices(source).some((item) => item.task.id === targetId);
+        const zone = taskDropZone(y, rect.top, rect.height, canNest);
+        if (zone === "inside") return { id: targetId, markerId: targetId, zone };
+        if (sourceLane === targetLane) {
+          let markerId = targetId;
+          if (zone === "after") {
+            const descendants = new Set(
+              taskDescendants(targetId, childrenById).map((task) => task.id),
+            );
+            for (let index = visibleIndex.get(targetId)! + 1; index < visible.length; index++) {
+              if (!descendants.has(visible[index].id)) break;
+              markerId = visible[index].id;
+            }
+          }
+          return { id: targetId, markerId, zone };
         }
-      }
-      return { id: targetId, markerId, zone };
-    }
-    if (source.project_id === target.project_id && source.direction_id === target.direction_id) {
-      if (source.parent_task_id && !target.parent_task_id)
-        return { id: targetId, markerId: targetId, zone: "topLevel" as const };
-      return;
-    }
-    if (!source.parent_task_id) return { id: targetId, markerId: targetId, zone: "move" as const };
+        if (
+          source.project_id === target.project_id &&
+          source.direction_id === target.direction_id
+        ) {
+          if (source.parent_task_id && !target.parent_task_id)
+            return { id: targetId, markerId: targetId, zone: "topLevel" as const };
+          return;
+        }
+        if (!source.parent_task_id)
+          return { id: targetId, markerId: targetId, zone: "move" as const };
+      },
+    );
   }
 
   function commitDrop(
     sourceId: string,
     { id, zone }: { id: string; zone: ReturnType<typeof taskDropZone> },
   ) {
-    const source = taskById.get(sourceId);
-    const target = taskById.get(id);
-    if (!sortable || !source || !target) return;
-    if (zone === "inside" || zone === "topLevel") {
-      void save({
-        type: "update",
-        id: source.id,
-        revision: source.revision,
-        patch: { parent_task_id: zone === "inside" ? target.id : null },
-      });
-    } else if (zone === "move") {
-      beginEdit({
-        targets: [batchTarget(source)],
-        action: { type: "move", project_id: target.project_id, direction_id: target.direction_id },
-        destination: target.direction_id
-          ? directionName(target.direction_id)
-          : projectName(target.project_id),
-      });
-    } else {
-      void reposition(source, target, zone);
-    }
+    withDragRows(sourceId, id, ({ task: source }, { task: target }) => {
+      if (zone === "inside" || zone === "topLevel") {
+        void save({
+          type: "update",
+          id: source.id,
+          revision: source.revision,
+          patch: { parent_task_id: zone === "inside" ? target.id : null },
+        });
+      } else if (zone === "move") {
+        beginEdit({
+          targets: [batchTarget(source)],
+          action: {
+            type: "move",
+            project_id: target.project_id,
+            direction_id: target.direction_id,
+          },
+          destination: target.direction_id
+            ? directionName(target.direction_id)
+            : projectName(target.project_id),
+        });
+      } else {
+        void reposition(source, target, zone);
+      }
+    });
   }
 
-  async function submitBatch(action: TaskBatchAction) {
-    if (!batchIntent || offline) return;
-    if (await batchFeedback.apply(batchIntent.targets, action)) {
+  async function submitBatch(intent: TaskBatchIntent, action: TaskBatchAction) {
+    if (!navigator.onLine) return;
+    if (await batchFeedback.apply(intent.targets, action)) {
       setBatchIntent(undefined);
       selection.clear();
     }
@@ -637,8 +663,6 @@ export function TimeTasks({
   function createNear(task: TimeTask, parent?: TimeTask, placement?: TaskCreateContext) {
     openCreate({
       teamId: task.team_id,
-      projectId: task.project_id ?? undefined,
-      directionId: task.direction_id ?? undefined,
       ...placement,
       parent,
     });
@@ -717,12 +741,17 @@ export function TimeTasks({
     const StatusIcon = closed ? CheckCircle2 : Circle;
     const family = features ? familyStatus(task.id) : undefined;
     const depth = features ? Math.min(taskDepth(task, taskById), 3) : 0;
-    const assigned = features ? taskLabels(task.id) : [];
+    const assigned = taskLabels(task.id);
     const selectedForBatch = selection.picked.has(task.id);
-    const lane = laneById.get(task.id);
-    const index = lane?.indexOf(task) ?? -1;
-    const previous = lane?.[index - 1];
-    const nextSibling = index >= 0 ? lane?.[index + 1] : undefined;
+    const lane = laneById.get(task.id)?.lane;
+    let previous: TimeTask | undefined;
+    let nextSibling: TimeTask | undefined;
+    if (lane) {
+      // The lane contains the same row objects passed to renderTask.
+      const index = lane.indexOf(task);
+      previous = lane[index - 1];
+      nextSibling = lane[index + 1];
+    }
     const drop = drag.preview?.drop?.markerId === task.id ? drag.preview.drop.zone : undefined;
     return (
       <li
@@ -774,9 +803,7 @@ export function TimeTasks({
             !next || !memberAllowed || busy || offline || !featureReady || state?.is_duplicate_state
           }
           aria-label={t(closed ? "reopenTask" : "completeTask", { title: task.title })}
-          onClick={() => {
-            if (next) requestTransition(task, next.id);
-          }}
+          onClick={next ? () => requestTransition(task, next.id) : undefined}
         >
           <StatusIcon
             aria-hidden
@@ -817,13 +844,13 @@ export function TimeTasks({
               <span className="break-words">{assigneeName(task.assignee_member_id)}</span>
             )}
           </span>
-          {assigned.length > 0 && (
+          {assigned.length ? (
             <span className="flex min-w-0 flex-wrap gap-1.5 pt-1">
               {assigned.map((label) => (
                 <TaskLabelChip key={label.id} label={label} scope={labelScope(label)} />
               ))}
             </span>
-          )}
+          ) : null}
         </button>
         <TaskRowMenu
           task={task}
@@ -905,8 +932,10 @@ export function TimeTasks({
   const writesPaused = busy || offline;
   const listFeedback = !selected && !create;
   const relatedError = transition ? undefined : featureError;
-  const labelManager = canWrite && scopes.length > 0 && featureData ? features : undefined;
+  const listBatchError = batchIntent ? undefined : batchFeedback.error;
+  const labelManager = canWrite && scopes.length > 0 ? readyFeatures : undefined;
   const detailWritable = selected && writableTask(selected) && !detail.isError;
+  const detailEstimateUnit = selected && settingsById.get(selected.team_id)?.estimate_unit;
   const canPlanSelected = selected && canSchedule(selected) && !detail.isError && !writesPaused;
   const activeFilters = [
     view !== "active",
@@ -1056,7 +1085,7 @@ export function TimeTasks({
       {batch && (
         <>
           <TaskBatchFeedback feedback={batchFeedback} busy={writesPaused} />
-          {!batchIntent && <TaskBatchFailure error={batchFeedback.error} />}
+          <TaskBatchFailure error={listBatchError} />
           {selectable.length > 0 && (
             <TaskBatchBar
               count={targets.length}
@@ -1065,7 +1094,7 @@ export function TimeTasks({
               sorting={phoneSorting}
               canSort={laneById.size > 0}
               toggleSelecting={() => {
-                if (phoneSorting) setPhoneSorting(false);
+                setPhoneSorting(false);
                 selection.togglePhone();
               }}
               toggleSorting={() => {
@@ -1288,12 +1317,11 @@ export function TimeTasks({
                 (state) =>
                   state.type !== "triage" || settingsById.get(state.team_id)?.triage_enabled,
               )
-              .map((state) => ({
-                ...state,
-                name: [teamById.get(state.team_id)?.key, stateName(state)]
-                  .filter(Boolean)
-                  .join(" · "),
-              })),
+              .map((state) => {
+                const key = teamById.get(state.team_id)?.key;
+                const name = stateName(state);
+                return { ...state, name: key ? `${key} · ${name}` : name };
+              }),
             teams: activeTeams,
             people: data.members
               .filter((person) => person.kind === "human" && person.status === "active")
@@ -1347,7 +1375,7 @@ export function TimeTasks({
             batchFeedback.setError(undefined);
             setBatchIntent(undefined);
           }}
-          apply={(action) => void submitBatch(action)}
+          apply={(action) => void submitBatch(batchIntent, action)}
         />
       )}
       {create && canWrite && (
@@ -1365,7 +1393,7 @@ export function TimeTasks({
       )}
       {managingLabels && labelManager && (
         <TaskLabelManager
-          labels={labels}
+          labels={labelManager.data.labels}
           scopes={scopes}
           busy={busy}
           offline={offline}
@@ -1402,7 +1430,7 @@ export function TimeTasks({
             team={teamById.get(selected.team_id)?.name ?? ""}
             project={projectName(selected.project_id)}
             direction={selected.direction_id ? directionName(selected.direction_id) : undefined}
-            unit={settingsById.get(selected.team_id)?.estimate_unit ?? "minutes"}
+            unit={detailEstimateUnit ?? "minutes"}
             states={teamStates(selected.team_id, detail.data.state_id)}
             people={eligiblePeople(selected.team_id, "human")}
             subtasks={tasks
@@ -1487,11 +1515,7 @@ export function TimeTasks({
             }
             trackingPanel={
               tracking?.show && (
-                <TrackingTaskPanel
-                  data={data}
-                  task={selected}
-                  estimateUnit={settingsById.get(selected.team_id)?.estimate_unit}
-                />
+                <TrackingTaskPanel data={data} task={selected} estimateUnit={detailEstimateUnit} />
               )
             }
             taskFeatures={
@@ -1504,7 +1528,7 @@ export function TimeTasks({
                     </p>
                   )}
                   <TaskLabels
-                    labels={labels.filter(
+                    labels={featureData.labels.filter(
                       (label) => !inactiveGroups.has(label.parent_label_id ?? ""),
                     )}
                     assigned={taskLabels(selected.id)}
