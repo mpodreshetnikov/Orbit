@@ -221,7 +221,7 @@ function openFilter(label: string) {
 
 function selectFilter(label: string, option: string) {
   const listbox = openFilter(label);
-  fireEvent.keyDown(within(listbox).getByRole("option", { name: option, exact: true }), {
+  fireEvent.keyDown(within(listbox).getByRole("option", { name: option }), {
     key: "Enter",
   });
 }
