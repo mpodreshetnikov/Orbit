@@ -1,6 +1,6 @@
 import React from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { createTranslator, NextIntlClientProvider } from "next-intl";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { TrashRow } from "@/hooks/use-time-trash";
@@ -103,13 +103,15 @@ function backend(
 }
 
 function show(props: Partial<React.ComponentProps<typeof TimeTrash>> = {}) {
+  const cache = new QueryClient();
   render(
-    <QueryClientProvider client={new QueryClient()}>
+    <QueryClientProvider client={cache}>
       <NextIntlClientProvider locale="en" messages={messages} timeZone="UTC">
         <TimeTrash data={workspace} {...props} />
       </NextIntlClientProvider>
     </QueryClientProvider>,
   );
+  return cache;
 }
 
 const button = (name: string) => screen.getByRole("button", { name });
@@ -156,9 +158,16 @@ it("keeps counts by item type and reveals all visible children of a bundle", asy
     ["Weekly goals 1", "false"],
     [tracking.actual, "false"],
   ]);
+  expect(types.getByRole("button", { name: "All 4" })).toHaveClass("bg-primary");
+  expect(types.getByRole("button", { name: "Directions 1" })).toHaveClass("border-input");
   expect(screen.getByText("Atlas", { exact: true })).toBeVisible();
   expect(screen.getByText("Send report", { exact: true })).toBeVisible();
   expect(screen.getByText("Write notes", { exact: true })).not.toBeVisible();
+  expect(rowFor("Send report").queryByText(catalog.restoreParent)).not.toBeInTheDocument();
+  expect(
+    rowFor("Send report").queryByRole("button", { name: "Actions for Send report" }),
+  ).not.toBeInTheDocument();
+  expect(rowFor("Send report").queryByText("0 nested items")).not.toBeInTheDocument();
   const summary = screen.getByText("2 nested items");
   const nested = summary.closest("details")!;
   expect(nested).not.toHaveAttribute("open");
@@ -173,11 +182,14 @@ it("keeps counts by item type and reveals all visible children of a bundle", asy
   expect(task.getByText("Task · HOME-23 · Atlas › Fieldwork")).toBeVisible();
   expect(task.getByText(/^Unknown actor · Mar 14, 2028.*6:15 PM · 1 day in trash$/)).toBeVisible();
   expect(task.queryByRole("checkbox")).not.toBeInTheDocument();
+  expect(task.queryByText("0 nested items")).not.toBeInTheDocument();
   fireEvent.click(button("Directions 1"));
   expect(types.getByRole("button", { name: "Directions 1" })).toHaveAttribute(
     "aria-pressed",
     "true",
   );
+  expect(types.getByRole("button", { name: "Directions 1" })).toHaveClass("bg-primary");
+  expect(types.getByRole("button", { name: "All 4" })).toHaveClass("border-input");
   expect(screen.getAllByRole("listitem")).toHaveLength(1);
   expect(screen.queryByText("Write notes")).not.toBeInTheDocument();
 });
@@ -223,7 +235,9 @@ it.each([
     }),
   ]);
   show();
-  fireEvent.click(await screen.findByRole("button", { name: catalog.restore }));
+  const restore = await screen.findByRole("button", { name: catalog.restore });
+  expect(rowFor("Write notes").queryByText(catalog.restoreParent)).not.toBeInTheDocument();
+  fireEvent.click(restore);
   const dialog = within(screen.getByRole("dialog", { name: catalog.restore }));
   expect(
     dialog.getByText(binding ? t("blockedBy", { name: binding }) : t("unavailableBinding")),
@@ -267,6 +281,7 @@ it("keeps permanent deletion open during a write, reports failure and allows can
   write.resolve(fail("42501", 403));
   const alert = await dialog.findByRole("alert");
   expect(alert).toHaveTextContent(t("actionError"));
+  expect(screen.getAllByRole("alert", { hidden: true })).toEqual([alert]);
   expect(requests("time_purge_trash_item")).toEqual([
     {
       p_workspace_id: "home",
@@ -276,12 +291,56 @@ it("keeps permanent deletion open during a write, reports failure and allows can
       p_confirm_count: 1,
     },
   ]);
-  fireEvent.click(cancel);
+  fireEvent.keyDown(document, { key: "Escape" });
   expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  expect(screen.getByRole("alert")).toHaveTextContent(t("actionError"));
   expect(screen.getByText("Send report")).toBeVisible();
   openActions("Send report");
   fireEvent.click(screen.getByRole("menuitem", { name: catalog.purge }));
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+});
+
+it("keeps a catalog restore inline when tasks were left out of the trash", async () => {
+  let canRestore = false;
+  const requests = backend(
+    [item("project", "atlas", "Atlas", { kept_count: 2 }), item("task", "notes", "Write notes")],
+    ({ endpoint }) =>
+      endpoint === "time_restore_trash_item" && !canRestore ? fail("PT409", 409) : undefined,
+  );
+  show();
+  await screen.findByText("Atlas", { exact: true });
+  const restore = rowFor("Atlas").getByRole("button", { name: catalog.restore });
+  expect(screen.queryByRole("alert", { hidden: true })).not.toBeInTheDocument();
+  fireEvent.click(restore);
+  expect(await screen.findByRole("alert")).toHaveTextContent(t("changed"));
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  expect(screen.getByText("Atlas", { exact: true })).toBeVisible();
+  canRestore = true;
+  fireEvent.click(restore);
+  await waitFor(() => expect(screen.queryByText("Atlas", { exact: true })).not.toBeInTheDocument());
+  expect(screen.getByRole("status")).toHaveTextContent(t("restored"));
+  expect(screen.queryByRole("alert", { hidden: true })).not.toBeInTheDocument();
+  fireEvent.click(rowFor("Write notes").getByRole("button", { name: catalog.restore }));
+  expect(await screen.findByText(catalog.emptyTrash)).toBeVisible();
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  expect(screen.getByRole("status")).toHaveTextContent(t("restored"));
+  expect(screen.queryByRole("alert", { hidden: true })).not.toBeInTheDocument();
+  expect(requests("time_restore_trash_item")).toEqual([
+    ...Array(2).fill({
+      p_workspace_id: "home",
+      p_kind: "project",
+      p_id: "atlas",
+      p_expected_revision: 3,
+      p_mode: "single",
+    }),
+    {
+      p_workspace_id: "home",
+      p_kind: "task",
+      p_id: "notes",
+      p_expected_revision: 3,
+      p_mode: "single",
+    },
+  ]);
 });
 
 it("retries loading and keeps the separate work records trash behind its tab", async () => {
@@ -299,12 +358,16 @@ it("retries loading and keeps the separate work records trash behind its tab", a
   expect(await screen.findByText(catalog.emptyTrash)).toBeVisible();
   expect(requests("time_list_trash")).toHaveLength(2);
   expect(requests("time_work_intervals")).toEqual([]);
+  expect(button(tracking.actual)).toHaveClass("border-input");
   fireEvent.click(button(tracking.actual));
   expect(await screen.findByText(tracking.emptyTrash)).toBeVisible();
   expect(button(tracking.actual)).toHaveAttribute("aria-pressed", "true");
+  expect(button(tracking.actual)).toHaveClass("bg-primary");
+  expect(button("All 0")).toHaveClass("border-input");
   expect(screen.queryByRole("searchbox", { name: t("search") })).not.toBeInTheDocument();
   fireEvent.click(button("All 0"));
   expect(screen.getByText(catalog.emptyTrash)).toBeVisible();
+  expect(button(tracking.actual)).toHaveClass("border-input");
   fireEvent.click(button(t("backToTasks")));
   expect(onBack).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ type: "click" }));
 });
@@ -367,6 +430,44 @@ it("clears batch selection after a partial restore and preserves the failed task
         { task_id: "home-1", revision: 3 },
         { task_id: "home-2", revision: 3 },
       ],
+      p_action: { type: "restore" },
+    },
+  ]);
+  fireEvent.click(button("Projects 0"));
+  expect(screen.queryByText("1 changed · 0 unchanged · 1 failed")).not.toBeInTheDocument();
+  expect(screen.getByText(t("emptyResults"))).toBeVisible();
+});
+
+it("omits a selected task from batch recovery after its restore permission changes", async () => {
+  const rows = [item("task", "allowed", "Write notes"), item("task", "changed", "Send report")];
+  const requests = backend(rows, ({ endpoint }) => {
+    if (endpoint !== "time_batch_tasks") return;
+    rows.shift();
+    return Response.json({ group_id: null, results: [{ index: 0, status: "applied" }] });
+  });
+  const cache = show({ initialKind: "task" });
+  const selectNotes = t("selectTask", { name: "Write notes" });
+  const selectReport = t("selectTask", { name: "Send report" });
+  fireEvent.click(await screen.findByRole("checkbox", { name: selectNotes }));
+  fireEvent.click(screen.getByRole("checkbox", { name: selectReport }));
+  expect(button("Restore selected (2)")).toBeEnabled();
+
+  rows[1] = { ...rows[1], can_restore: false };
+  await act(() => cache.invalidateQueries({ queryKey: ["time-trash"] }));
+  expect(await screen.findByRole("button", { name: "Restore selected (1)" })).toBeEnabled();
+  expect(screen.queryByRole("checkbox", { name: selectReport })).not.toBeInTheDocument();
+  expect(
+    rowFor("Send report").queryByRole("button", { name: catalog.restore }),
+  ).not.toBeInTheDocument();
+  fireEvent.click(button("Restore selected (1)"));
+  fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: common.apply }));
+  expect(await screen.findByText("1 changed · 0 unchanged · 0 failed")).toBeVisible();
+  expect(screen.getByText("Send report", { exact: true })).toBeVisible();
+  expect(screen.queryByText("Write notes", { exact: true })).not.toBeInTheDocument();
+  expect(requests("time_batch_tasks")).toEqual([
+    {
+      p_workspace_id: "home",
+      p_items: [{ task_id: "allowed", revision: 3 }],
       p_action: { type: "restore" },
     },
   ]);

@@ -298,6 +298,7 @@ it("offers recovery of kept children and keeps a stale restore open for retry", 
   const dialog = within(screen.getByRole("dialog"));
   const restore = dialog.getByRole("button", { name: labels("restoreKept") });
   expect(dialog.getByText(labels("keptChoice", { count: 2 }))).toBeVisible();
+  expect(dialog.getByRole("button", { name: labels("restoreSingle") })).toBeEnabled();
   fireEvent.click(restore);
 
   expect(await dialog.findByRole("alert")).toHaveTextContent(labels("changed"));

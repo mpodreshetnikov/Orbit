@@ -90,7 +90,7 @@ export function TimeTrash({
   const [after, setAfter] = useState("");
   const [before, setBefore] = useState("");
   const [intent, setIntent] = useState<Intent>();
-  const [selection, setSelection] = useState<string[]>([]);
+  const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
   const busy = mutation.isPending;
@@ -132,10 +132,6 @@ export function TimeTrash({
   const roots = rows.filter(
     (row) => rowKey(row) === bundleKey(row) || !displayed.has(bundleKey(row)),
   );
-  const selectedIds = new Set(selection);
-  const selected = rows.filter(
-    (row) => row.kind === "task" && row.can_restore && selectedIds.has(row.id),
-  );
   const teams = new Set(allRows.map((row) => row.team_id));
 
   async function apply(
@@ -166,9 +162,17 @@ export function TimeTrash({
 
   function restore(row: TrashRow, isBundle: boolean) {
     setError("");
-    if (row.blocker_kind && row.kind === "task") setIntent({ type: "bindings", row });
-    else if (row.kept_count && row.kind === "task") setIntent({ type: "kept", row });
-    else void apply(row, { type: "restore", mode: isBundle ? "bundle" : "single" });
+    if (row.kind === "task") {
+      if (row.blocker_kind) {
+        setIntent({ type: "bindings", row });
+        return;
+      }
+      if (row.kept_count) {
+        setIntent({ type: "kept", row });
+        return;
+      }
+    }
+    void apply(row, { type: "restore", mode: isBundle ? "bundle" : "single" });
   }
 
   function renderRow(row: TrashRow, children: TrashRow[]) {
@@ -197,9 +201,12 @@ export function TimeTrash({
               disabled={busy}
               onChange={(event) => {
                 const checked = event.target.checked;
-                setSelection((ids) =>
-                  checked ? [...ids, row.id] : ids.filter((id) => id !== row.id),
-                );
+                setSelectedIds((ids) => {
+                  const next = new Set(ids);
+                  if (checked) next.add(row.id);
+                  else next.delete(row.id);
+                  return next;
+                });
               }}
             />
           )}
@@ -316,7 +323,7 @@ export function TimeTrash({
             aria-pressed={kind === tab}
             onClick={() => {
               setKind(tab);
-              setSelection([]);
+              setSelectedIds(new Set());
             }}
           >
             {t(tab)} <span className="tabular-nums">{counts[tab]}</span>
@@ -396,13 +403,15 @@ export function TimeTrash({
       {kind === "task" && (
         <TaskBatchRestore
           workspaceId={data.workspace.id}
-          items={selected.map((row) => ({
-            task_id: row.id,
-            revision: row.revision,
-            title: row.title,
-            identifier: row.identifier,
-          }))}
-          onRestored={() => setSelection([])}
+          items={rows
+            .filter((row) => row.can_restore && selectedIds.has(row.id))
+            .map((row) => ({
+              task_id: row.id,
+              revision: row.revision,
+              title: row.title,
+              identifier: row.identifier,
+            }))}
+          onRestored={() => setSelectedIds(new Set())}
           disabled={busy}
         />
       )}
@@ -433,7 +442,7 @@ export function TimeTrash({
         </ul>
       ) : (
         <p className="rounded-xl border p-5 text-sm text-muted-foreground">
-          {list.data?.length ? t("emptyResults") : catalog("emptyTrash")}
+          {allRows.length ? t("emptyResults") : catalog("emptyTrash")}
         </p>
       )}
       {intent && (
