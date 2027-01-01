@@ -82,6 +82,7 @@ export function ProjectTaskRowsProvider({
   useEffect(() => {
     const timer = window.setInterval(() => setNow(Date.now()), 30_000);
     return () => window.clearInterval(timer);
+    // Stryker disable next-line ArrayDeclaration: a constant dependency leaves the effect and its cleanup tied to the same mounts.
   }, []);
   const today = localDay(new Date(now), data.settings.time_zone ?? data.workspace.time_zone);
   const plans = useTimePlans(workspaceId, { memberId: data.me.id, openOnly: true });
