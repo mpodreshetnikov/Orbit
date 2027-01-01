@@ -227,7 +227,7 @@ beforeEach(() => {
 });
 afterEach(() => vi.useRealTimers());
 
-it("groups slots by timing, preserves totals while filtering, and resets goals when navigating to a new week", async () => {
+function showScheduledDay() {
   backend({
     tasks: [task("draft", "Draft budget"), task("approvals", "Collect approvals")],
     plans: [
@@ -248,7 +248,11 @@ it("groups slots by timing, preserves totals while filtering, and resets goals w
       }),
     ],
   });
-  const { user } = show();
+  return show();
+}
+
+it("groups slots by timing and retains the load when returning from the scale", async () => {
+  const { user } = showScheduledDay();
   expect(await screen.findByRole("region", { name: "All day · 1" })).toHaveTextContent(
     "Company holiday",
   );
@@ -264,15 +268,22 @@ it("groups slots by timing, preserves totals while filtering, and resets goals w
   expect(meter).toHaveAttribute("aria-valuetext", "Planned 135 of 240 min");
   expect(screen.getByText("March 15, 2028")).toHaveAttribute("aria-current", "date");
   expect(screen.queryByRole("button", { name: "Go to today" })).not.toBeInTheDocument();
-  expect(button("List")).toHaveAttribute("aria-pressed", "true");
-  expect(button("Day scale")).toHaveAttribute("aria-pressed", "false");
-  await user.click(button("Day scale"));
-  expect(button("Day scale")).toHaveAttribute("aria-pressed", "true");
-  expect(button("List")).toHaveAttribute("aria-pressed", "false");
-  await user.click(button("List"));
-  expect(button("List")).toHaveAttribute("aria-pressed", "true");
+  const list = button("List");
+  const scale = button("Day scale");
+  expect(list).toHaveAttribute("aria-pressed", "true");
+  expect(scale).toHaveAttribute("aria-pressed", "false");
+  await user.click(scale);
+  expect(scale).toHaveAttribute("aria-pressed", "true");
+  expect(list).toHaveAttribute("aria-pressed", "false");
+  await user.click(list);
+  expect(list).toHaveAttribute("aria-pressed", "true");
   expect(screen.getByText("Done 1", { exact: true })).toBeVisible();
   expect(screen.getByText("Left 3", { exact: true })).toBeVisible();
+});
+
+it("preserves total planned minutes while filtering slots by goal", async () => {
+  const { user } = showScheduledDay();
+  const meter = await screen.findByRole("meter", { name: "Day goal" });
   expect(screen.getByText("0/2", { exact: true })).toBeVisible();
   await user.click(button("Budget approved"));
   const filter = screen.getByRole("combobox", { name: "Filter by goal" });
@@ -288,6 +299,13 @@ it("groups slots by timing, preserves totals while filtering, and resets goals w
   await user.selectOptions(filter, "office");
   expect(screen.queryByRole("region", { name: "Weekly goal tasks" })).not.toBeInTheDocument();
   expect(screen.getByText("No slots planned for this day.")).toBeVisible();
+});
+
+it("retains the selected goal within the week and resets it across week boundaries", async () => {
+  backend();
+  const { user } = show();
+  const filter = await screen.findByRole("combobox", { name: "Filter by goal" });
+  await user.selectOptions(filter, "office");
   await user.click(button("Previous day"));
   expect(screen.getByLabelText("Selected day")).toHaveValue("2028-03-14");
   expect(screen.getByText("March 14, 2028")).not.toHaveAttribute("aria-current");
