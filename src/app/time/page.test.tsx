@@ -1,6 +1,6 @@
 import { renderToString } from "react-dom/server";
 import * as navigation from "./time-navigation";
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { NextIntlClientProvider } from "next-intl";
@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import messages from "@/messages/en.json";
 import TimeLayout from "./layout";
 import TimePage from "./page";
+import type { LeaveInlineTask } from "./task-inline-editor";
 import type { TimeTasksWithFeatures } from "./tasks";
 
 const hooks = vi.hoisted(() => ({
@@ -15,6 +16,7 @@ const hooks = vi.hoisted(() => ({
   useTimeMutation: vi.fn(),
   useTimeLiveUpdates: vi.fn(),
 }));
+const projectGuard = vi.hoisted(() => vi.fn((run: () => void) => run()));
 vi.mock("@/hooks/use-time-workspace", () => hooks);
 vi.mock("@/hooks/use-time-live-updates", () => ({ useTimeLiveUpdates: hooks.useTimeLiveUpdates }));
 vi.mock("./time-inbox", () => ({
@@ -70,15 +72,24 @@ vi.mock("./catalog", () => ({
   TimeCatalog: ({
     active,
     initialWeek,
+    inlineTaskGuard,
     onShowTasks,
     onOpenTrash,
   }: {
     active: boolean;
     initialWeek?: string;
+    inlineTaskGuard?: React.RefObject<LeaveInlineTask | null>;
     onShowTasks: (id: string, create: boolean, directionId?: string) => void;
     onOpenTrash: (week: string, kind?: "goal") => void;
   }) => {
     const [query, setQuery] = useState("");
+    useEffect(() => {
+      if (!inlineTaskGuard) return;
+      inlineTaskGuard.current = projectGuard;
+      return () => {
+        inlineTaskGuard.current = null;
+      };
+    }, [inlineTaskGuard]);
     return (
       <>
         <p>{initialWeek ?? "Current project week"}</p>
@@ -258,6 +269,7 @@ function show(role = "owner", overrides = {}, state = {}) {
 afterEach(() => {
   window.history.replaceState(null, "", "/");
   hooks.useTimeLiveUpdates.mockClear();
+  projectGuard.mockReset();
 });
 
 function popTo(query: string) {
@@ -483,6 +495,33 @@ describe("Time workspace", () => {
     expect(screen.getByLabelText("Project query")).toBeEnabled();
     await user.click(screen.getByRole("tab", { name: "Tasks" }));
     expect(screen.getByRole("button", { name: "My tasks selected" })).toBeVisible();
+  });
+
+  it("defers navigation away from Projects until the inline editor allows it", async () => {
+    const menu = vi.spyOn(navigation, "TimeNavigation");
+    try {
+      const { user } = show();
+      await user.click(screen.getByRole("tab", { name: "Projects" }));
+      await user.type(screen.getByLabelText("Project query"), "Orchard");
+      act(() => menu.mock.calls.at(-1)![0].onChange("projects"));
+      expect(projectGuard).not.toHaveBeenCalled();
+
+      projectGuard.mockImplementationOnce(() => undefined);
+      const tasks = screen.getByRole("tab", { name: "Tasks" });
+      fireEvent.mouseDown(tasks, { button: 0 });
+      expect(projectGuard).toHaveBeenCalledOnce();
+      expect(screen.getByRole("tabpanel", { name: "Projects" })).toBeVisible();
+      expect(screen.getByLabelText("Project query")).toHaveValue("Orchard");
+
+      fireEvent.mouseDown(tasks, { button: 0 });
+      expect(projectGuard).toHaveBeenCalledTimes(2);
+      expect(screen.getByRole("tabpanel", { name: "Tasks" })).toBeVisible();
+      await user.click(screen.getByRole("tab", { name: "Teams" }));
+      expect(projectGuard).toHaveBeenCalledTimes(2);
+      expect(screen.getByRole("tabpanel", { name: "Teams" })).toBeVisible();
+    } finally {
+      menu.mockRestore();
+    }
   });
 
   it("keeps the workspace in its own landmark outside the shared navigation", () => {

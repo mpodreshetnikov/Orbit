@@ -31,7 +31,7 @@ import {
   useTimeCatalogMutation,
   type TimeCatalogAction,
 } from "@/hooks/use-time-catalog";
-import { useTimeTasks } from "@/hooks/use-time-tasks";
+import { useTimeTasks, type TimeTask } from "@/hooks/use-time-tasks";
 import type { TimeWorkspace } from "@/hooks/use-time-workspace";
 import {
   CatalogDialog,
@@ -43,6 +43,7 @@ import { ProjectTaskDialog } from "./project-task-dialog";
 import { ProjectMark } from "./project-mark";
 import { ProjectTaskRow, ProjectTaskRowsProvider } from "./project-task-row";
 import { projectCounts, projectTree, type Branch, type Direction } from "./project-tree";
+import type { LeaveInlineTask } from "./task-inline-editor";
 import { achievedInGoalWeek, goalWeekRange, goalWeekStart } from "./week-goal-model";
 
 const directionColors = [
@@ -61,7 +62,7 @@ type Goal = Extract<CatalogItem, { kind: "goal" }>;
 type MenuAction = { label: string; run: () => void; mobileOnly?: boolean };
 type DropZone = "before" | "after" | "inside";
 type Position = { ids?: string[]; scrollTop: number; reveal?: string };
-type TaskDialog = { projectId: string; directionId?: string; taskId?: string; edit?: boolean };
+type TaskDialog = { projectId: string; directionId?: string; taskId?: string };
 const closedSection = "closed-directions";
 
 function storedBranches(key: string) {
@@ -138,6 +139,7 @@ export function TimeCatalog({
   active = true,
   initialWeek,
   projectPath,
+  inlineTaskGuard,
   onShowTasks,
   onOpenTrash,
   onOpenGoal,
@@ -146,6 +148,7 @@ export function TimeCatalog({
   active?: boolean;
   initialWeek?: string;
   projectPath?: { projectId: string; directionId?: string };
+  inlineTaskGuard?: React.RefObject<LeaveInlineTask | null>;
   onShowTasks?: (projectId: string, create: boolean, directionId?: string) => void;
   onOpenTrash?: (week: string, kind?: "goal") => void;
   onOpenGoal?: (goalId: string, weekStart: string, projectId: string) => void;
@@ -174,6 +177,8 @@ export function TimeCatalog({
   const restorePosition = useRef<Position>(null);
   const openedProject = useRef<string>(null);
   const openedPath = useRef<typeof projectPath>(undefined);
+  const localInlineGuard = useRef<LeaveInlineTask | null>(null);
+  const taskGuard = inlineTaskGuard ?? localInlineGuard;
   const currentWeek = goalWeekStart(workspace.time_zone);
   const [week, setWeek] = useState(() => initialWeek ?? currentWeek);
   const [dialog, setDialog] = useState<CatalogDialogState>();
@@ -247,19 +252,25 @@ export function TimeCatalog({
       direction = direction.parentId ? path.get(direction.parentId) : undefined;
     }
     if (revealClosed) next.add(closedSection);
-    setProjectId(id);
-    setProjectSearch("");
-    setShowClosed(revealClosed);
-    setExpanded(next);
-    restorePosition.current = {
-      ids: directionId ? [directionId] : [],
-      scrollTop: 0,
-      reveal: directionId,
+    const navigate = () => {
+      setProjectId(id);
+      setProjectSearch("");
+      setShowClosed(revealClosed);
+      setExpanded(next);
+      restorePosition.current = {
+        ids: directionId ? [directionId] : [],
+        scrollTop: 0,
+        reveal: directionId,
+      };
     };
-  }, [active, catalogData, me.id, projectPath, workspace.id]);
+    if (taskGuard.current) taskGuard.current(navigate);
+    else navigate();
+  }, [active, catalogData, me.id, projectPath, taskGuard, workspace.id]);
 
-  function rememberPosition(id: string) {
-    const nodes = [...surface.current!.querySelectorAll<HTMLElement>("[data-catalog-focus]")];
+  function rememberPosition(id: string): Position {
+    const nodes = [
+      ...(surface.current?.querySelectorAll<HTMLElement>("[data-catalog-focus]") ?? []),
+    ];
     const scope = nodes
       .find((node) => node.dataset.catalogFocus === id)
       ?.closest<HTMLElement>("[data-catalog-restore-scope]");
@@ -307,6 +318,7 @@ export function TimeCatalog({
     currentProjectVisible,
     dialog,
     taskDialog,
+    createdTask,
     catalog.isError,
     catalog.isPending,
   ]);
@@ -357,24 +369,35 @@ export function TimeCatalog({
     return next;
   }
 
+  function beforeLeavingTask(run: () => void) {
+    if (taskGuard.current) taskGuard.current(run);
+    else run();
+  }
+
   function toggleBranch(id: string) {
-    const next = new Set(expanded);
-    if (next.has(id)) next.delete(id);
-    else next.add(id);
-    changeExpansion(next);
+    beforeLeavingTask(() => {
+      const next = new Set(expanded);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      changeExpansion(next);
+    });
   }
 
   function openTask(next: TaskDialog, origin: string) {
-    restorePosition.current = rememberPosition(origin);
-    setTaskDialog(next);
+    beforeLeavingTask(() => {
+      restorePosition.current = rememberPosition(origin);
+      setTaskDialog(next);
+    });
   }
 
   function open(next: CatalogDialogState) {
-    const origin =
-      "item" in next ? (next.item.id === projectId ? "project-name" : next.item.id) : next.type;
-    restorePosition.current = rememberPosition(origin);
-    mutation.reset();
-    setDialog(next);
+    beforeLeavingTask(() => {
+      const origin =
+        "item" in next ? (next.item.id === projectId ? "project-name" : next.item.id) : next.type;
+      restorePosition.current = rememberPosition(origin);
+      mutation.reset();
+      setDialog(next);
+    });
   }
 
   async function save(action: TimeCatalogAction) {
@@ -557,7 +580,8 @@ export function TimeCatalog({
           mobileOnly: true,
         });
     }
-    if (!canEdit(item)) return actions;
+    if (!canEdit(item))
+      return actions.map((action) => ({ ...action, run: () => beforeLeavingTask(action.run) }));
     const edit = { label: t("edit"), run: () => open({ type: "edit", item }) };
     if (item.kind === "goal") {
       if (!item.periodClosed) actions.push(edit);
@@ -596,7 +620,7 @@ export function TimeCatalog({
       }
     }
     actions.push({ label: t("trashAction"), run: () => open({ type: "trash", item }) });
-    return actions;
+    return actions.map((action) => ({ ...action, run: () => beforeLeavingTask(action.run) }));
   }
 
   function dragZone(event: DragEvent, item: CatalogItem): DropZone | undefined {
@@ -706,9 +730,6 @@ export function TimeCatalog({
               data={data}
               task={entry}
               onOpen={() => openTask({ projectId: current.id, taskId: entry.id }, entry.id)}
-              onEdit={() =>
-                openTask({ projectId: current.id, taskId: entry.id, edit: true }, entry.id)
-              }
             />
           </li>
         ))}
@@ -907,6 +928,39 @@ export function TimeCatalog({
     : [];
   const allExpanded = visibleBranches.length > 0 && visibleBranches.every((id) => expanded.has(id));
   const closedDirectionsOpen = Boolean(projectQuery) || expanded.has(closedSection);
+  const visibleTaskIds = new Set(tree?.unassigned.map(({ id }) => id));
+  function addVisibleTaskIds(branches: Branch[]) {
+    for (const branch of branches) {
+      if (!projectQuery && !expanded.has(branch.direction.id)) continue;
+      branch.tasks.forEach(({ id }) => visibleTaskIds.add(id));
+      addVisibleTaskIds(branch.children);
+    }
+  }
+  if (tree) {
+    addVisibleTaskIds(tree.open);
+    if (closedDirectionsOpen) addVisibleTaskIds(tree.closed);
+  }
+  const linkedTaskTeams = new Set(
+    catalog.data.teams
+      .filter((link) => link.project_id === current?.id)
+      .map((link) => link.team_id),
+  );
+  function canCreateInTaskPlacement(task: TimeTask) {
+    if (
+      !currentOpen ||
+      !currentWritable ||
+      task.project_id !== current?.id ||
+      !linkedTaskTeams.has(task.team_id)
+    )
+      return false;
+    const direction = task.direction_id ? directionsById.get(task.direction_id) : undefined;
+    return (
+      !task.direction_id ||
+      Boolean(
+        direction && direction.projectId === task.project_id && !hasClosedAncestor(direction, true),
+      )
+    );
+  }
   const blockedParents =
     dialog?.type === "move" ? directionBranchIds(dialog.item.id) : new Set<string>();
   const targetProjects = openProjects.filter(canEdit);
@@ -917,8 +971,23 @@ export function TimeCatalog({
   );
 
   function openTrash(focusId: "trash" | "goal-trash" | "project-menu", navigate: () => void) {
-    restorePosition.current = rememberPosition(focusId);
-    navigate();
+    beforeLeavingTask(() => {
+      restorePosition.current = rememberPosition(focusId);
+      navigate();
+    });
+  }
+
+  function taskCreated(id: string, destination: string, directionId?: string, reveal = true) {
+    if (!current) openProject(destination, restorePosition.current, directionId);
+    else if (directionId && !projectQuery) changeExpansion(expandThrough(directionId, expanded));
+    setCreatedTask(id);
+    if (!reveal) return;
+    const position = restorePosition.current ?? rememberPosition(id);
+    restorePosition.current = {
+      ids: [id, "created-task", ...(position.ids ?? [])],
+      scrollTop: position.scrollTop,
+      reveal: id,
+    };
   }
 
   return (
@@ -930,10 +999,12 @@ export function TimeCatalog({
               variant="ghost"
               className="size-11 shrink-0 px-0 text-muted-foreground sm:-ms-2 sm:h-9 sm:w-auto sm:px-3"
               aria-label={t("back")}
-              onClick={() => {
-                restorePosition.current = catalogPosition.current;
-                setProjectId(undefined);
-              }}
+              onClick={() =>
+                beforeLeavingTask(() => {
+                  restorePosition.current = catalogPosition.current;
+                  setProjectId(undefined);
+                })
+              }
             >
               <ChevronLeft aria-hidden />
               <span className="hidden sm:inline">{t("projects")}</span>
@@ -1194,10 +1265,12 @@ export function TimeCatalog({
                             type="button"
                             className="min-h-11 min-w-0 flex-1 break-words rounded text-left hover:underline focus-visible:outline-2 focus-visible:outline-ring sm:min-h-9"
                             data-catalog-focus={goal.id}
-                            onClick={() => {
-                              restorePosition.current = rememberPosition(goal.id);
-                              onOpenGoal(goal.id, week, current.id);
-                            }}
+                            onClick={() =>
+                              beforeLeavingTask(() => {
+                                restorePosition.current = rememberPosition(goal.id);
+                                onOpenGoal(goal.id, week, current.id);
+                              })
+                            }
                           >
                             {goal.name}
                           </button>
@@ -1227,22 +1300,41 @@ export function TimeCatalog({
               </div>
             )}
           </section>
-          <ProjectTaskRowsProvider data={data} active={active}>
-            <section aria-label={t("directions")} className="min-w-0 space-y-3">
+          <ProjectTaskRowsProvider
+            data={data}
+            active={active}
+            leaveGuard={taskGuard}
+            visibleTaskIds={visibleTaskIds}
+            canCreateInPlacement={canCreateInTaskPlacement}
+            onCreated={(created, continuing) =>
+              taskCreated(created.id, current.id, created.direction_id ?? undefined, !continuing)
+            }
+          >
+            <section
+              data-project-task-list
+              aria-label={t("directions")}
+              className="min-w-0 space-y-3"
+            >
               <div className="flex flex-wrap items-center gap-2 [&>div:first-child]:basis-full sm:[&>div:first-child]:basis-auto">
-                {searchField(projectSearch, setProjectSearch, t("findTaskOrDirection"))}
+                {searchField(
+                  projectSearch,
+                  (value) => beforeLeavingTask(() => setProjectSearch(value)),
+                  t("findTaskOrDirection"),
+                )}
                 <Button
                   variant="outline"
                   className="min-h-11 px-3 text-xs sm:min-h-9 sm:text-sm"
                   disabled={Boolean(projectQuery) || !visibleBranches.length}
-                  onClick={() => {
-                    const next = new Set(expanded);
-                    for (const id of visibleBranches) {
-                      if (allExpanded) next.delete(id);
-                      else next.add(id);
-                    }
-                    changeExpansion(next);
-                  }}
+                  onClick={() =>
+                    beforeLeavingTask(() => {
+                      const next = new Set(expanded);
+                      for (const id of visibleBranches) {
+                        if (allExpanded) next.delete(id);
+                        else next.add(id);
+                      }
+                      changeExpansion(next);
+                    })
+                  }
                 >
                   {t(allExpanded ? "collapseAll" : "expandAll")}
                 </Button>
@@ -1253,7 +1345,10 @@ export function TimeCatalog({
                     role="switch"
                     className="peer sr-only"
                     checked={showClosed}
-                    onChange={(event) => setShowClosed(event.target.checked)}
+                    onChange={(event) => {
+                      const checked = event.target.checked;
+                      beforeLeavingTask(() => setShowClosed(checked));
+                    }}
                   />
                   <span
                     aria-hidden
@@ -1287,7 +1382,7 @@ export function TimeCatalog({
                     !tree.open.length &&
                     !tree.closed.length &&
                     !tree.showUnassigned &&
-                    noResults(() => setProjectSearch(""))}
+                    noResults(() => beforeLeavingTask(() => setProjectSearch("")))}
                   {tree.open.length > 0 && (
                     <ul className="space-y-2">
                       {tree.open.map((branch) => directionNode(branch, 0))}
@@ -1436,17 +1531,7 @@ export function TimeCatalog({
           {...taskDialog}
           data={data}
           onClose={() => setTaskDialog(undefined)}
-          onCreated={(id, directionId) => {
-            if (!current) openProject(taskDialog.projectId, restorePosition.current, directionId);
-            else if (directionId && !projectQuery)
-              changeExpansion(expandThrough(directionId, expanded));
-            setCreatedTask(id);
-            const position = restorePosition.current;
-            if (position) {
-              position.ids = position.ids ? [id, ...position.ids] : [id];
-              position.reveal = id;
-            }
-          }}
+          onCreated={(id, directionId) => taskCreated(id, taskDialog.projectId, directionId)}
         />
       )}
       {dialog && (

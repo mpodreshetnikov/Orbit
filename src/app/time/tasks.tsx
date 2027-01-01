@@ -86,19 +86,11 @@ import {
   TaskTimingProvider,
   useTaskFocus,
 } from "./task-timing";
-import { TaskInlineEditor, TaskInlinePrompt } from "./task-inline-editor";
+import { useTaskInlineEdit } from "./task-inline-editor";
 import { ProjectMark } from "./project-mark";
 
 type ProjectContext = { id: string; create: boolean; directionId?: string };
 type TaskOverlay = { taskId: string; onClose: () => void; edit?: boolean };
-type InlineTaskEdit = {
-  taskId: string;
-  kind: "rename" | "sibling" | "subtask";
-  title: string;
-  original: string;
-  revision: number;
-  requestId: string;
-};
 export type TaskListSettings = {
   view: TaskView;
   group?: TaskGroup;
@@ -243,8 +235,9 @@ export function TimeTasks({
   const [selectedId, setSelectedId] = useState(taskOverlay?.taskId);
   const taskOrigin = useRef<HTMLElement | null>(null);
   const revealedTaskNotice = useRef<string>(undefined);
-  const [inlineEdit, setInlineEdit] = useState<InlineTaskEdit>();
-  const [inlineExit, setInlineExit] = useState<{ run: () => void }>();
+  const inline = useTaskInlineEdit();
+  const inlineEdit = inline.draft;
+  const beforeLeavingInline = inline.beforeLeaving;
   const [planTarget, setPlanTarget] = useState<PlanEditorTarget>();
   const [repeatTarget, setRepeatTarget] = useState<RepeatTarget>();
   const [goalTasks, setGoalTasks] = useState<TimeTask[]>();
@@ -894,28 +887,24 @@ export function TimeTasks({
     )?.id;
   }
 
-  function beforeLeavingInline(run: () => void) {
-    if (inlineEdit && inlineEdit.title.trim() !== inlineEdit.original) {
-      setInlineExit({ run });
-      return;
-    }
-    if (inlineEdit) setInlineEdit(undefined);
-    run();
-  }
+  const inlineActions = {
+    lookup: (id: string) => taskById.get(id),
+    depth: (task: TimeTask) => taskDepth(task, taskById),
+    canWrite: (task: TimeTask) => !query.isError && writableTask(task),
+    canCreate: (task: TimeTask, kind: "sibling" | "subtask", depth: number) =>
+      writablePlacement(task) &&
+      (!task.project_id || projectMatchesTeam(task.project_id, task.team_id)) &&
+      (kind === "sibling" || depth < maxDepth(task)),
+    save: mutation.mutateAsync,
+    reset: mutation.reset,
+    onCreated: (task: TimeTask) => setNotice(task.id),
+    busy,
+    offline,
+    error,
+  };
 
-  function startInlineEdit(task: TimeTask) {
-    beforeLeavingInline(() => {
-      mutation.reset();
-      setInlineEdit({
-        taskId: task.id,
-        kind: "rename",
-        title: task.title,
-        original: task.title,
-        revision: task.revision,
-        requestId: crypto.randomUUID(),
-      });
-    });
-  }
+  const editingRowId = inline.rowId((id) => visibleIndex.has(id));
+  const startInlineEdit = (task: TimeTask) => inline.start(task, inlineActions);
 
   function rowTitleKeyDown(event: React.KeyboardEvent<HTMLButtonElement>, task: TimeTask) {
     if (event.key === "F2" && writableTask(task) && !writesPaused) {
@@ -935,80 +924,6 @@ export function TimeTasks({
       event.preventDefault();
       next.focus();
     }
-  }
-
-  async function saveInline(next?: "sibling" | "subtask") {
-    if (!inlineEdit || writesPaused) return;
-    const task = taskById.get(inlineEdit.taskId);
-    const title = inlineEdit.title.trim();
-    if (!task || !title || !writableTask(task)) return;
-    try {
-      if (inlineEdit.kind === "rename" && title !== inlineEdit.original) {
-        await mutation.mutateAsync({
-          type: "update",
-          id: task.id,
-          revision: inlineEdit.revision,
-          patch: { title },
-        });
-      } else if (inlineEdit.kind !== "rename") {
-        if (
-          !writablePlacement(task) ||
-          (task.project_id && !projectMatchesTeam(task.project_id, task.team_id))
-        )
-          return;
-        const parentId = inlineEdit.kind === "subtask" ? task.id : task.parent_task_id;
-        const id = await mutation.mutateAsync({
-          type: "create",
-          title,
-          teamId: task.team_id,
-          requestId: inlineEdit.requestId,
-          fields: parentId
-            ? { parent_task_id: parentId }
-            : { project_id: task.project_id, direction_id: task.direction_id },
-          ...(task.project_id ? { requireLinkedProjectTeam: true } : {}),
-        });
-        setNotice(id || undefined);
-      }
-      if (inlineExit) {
-        setInlineExit(undefined);
-        setInlineEdit(undefined);
-        inlineExit.run();
-      } else if (next && (next === "subtask" ? canAddSubtask(task) : writablePlacement(task))) {
-        setInlineEdit({
-          taskId: task.id,
-          kind: next,
-          title: "",
-          original: "",
-          revision: task.revision,
-          requestId: crypto.randomUUID(),
-        });
-      } else {
-        setInlineEdit(undefined);
-      }
-    } catch {
-      // The mutation error is shown beside the preserved draft.
-    }
-  }
-
-  function renderInlineEdit() {
-    if (!inlineEdit) return null;
-    return (
-      <TaskInlineEditor
-        key={inlineEdit.requestId}
-        kind={inlineEdit.kind}
-        value={inlineEdit.title}
-        busy={writesPaused}
-        error={inlineExit ? null : error}
-        onChange={(title) => setInlineEdit({ ...inlineEdit, title })}
-        onSave={(next) => void saveInline(next)}
-        onCancel={() => {
-          if (!busy) {
-            mutation.reset();
-            setInlineEdit(undefined);
-          }
-        }}
-      />
-    );
   }
 
   function renderTask(task: TimeTask) {
@@ -1110,8 +1025,8 @@ export function TimeTasks({
         <div className="grid min-w-0 flex-1 items-center gap-x-2 gap-y-0.5 py-1 md:grid-cols-[6rem_minmax(0,1fr)]">
           <TaskRowSchedule task={task} className="col-start-1 row-start-2 md:row-start-1" />
           <div className="col-start-1 row-start-1 min-w-0 space-y-0.5 md:col-start-2">
-            {inlineEdit?.taskId === task.id && inlineEdit.kind === "rename" ? (
-              renderInlineEdit()
+            {editingRowId === task.id && inlineEdit?.kind === "rename" ? (
+              inline.editor(inlineActions)
             ) : (
               <button
                 type="button"
@@ -1188,7 +1103,9 @@ export function TimeTasks({
                 <TaskLabelChip key={label.id} label={label} scope={labelScope(label)} />
               ))}
             </div>
-            {inlineEdit?.taskId === task.id && inlineEdit.kind !== "rename" && renderInlineEdit()}
+            {editingRowId === task.id &&
+              inlineEdit?.kind !== "rename" &&
+              inline.editor(inlineActions)}
           </div>
         </div>
         <TaskRowActual
@@ -1731,7 +1648,7 @@ export function TimeTasks({
           </Button>
         </div>
       )}
-      {inlineEdit && !visibleIndex.has(inlineEdit.taskId) && renderInlineEdit()}
+      {inlineEdit && !visibleIndex.has(editingRowId ?? "") && inline.editor(inlineActions)}
       {sections.map((section) => (
         <section key={section.id} className="space-y-1">
           {section.heading && (
@@ -1842,21 +1759,7 @@ export function TimeTasks({
   );
   const overlays = (
     <>
-      {inlineExit && inlineEdit && (
-        <TaskInlinePrompt
-          busy={busy}
-          canSave={!offline && Boolean(inlineEdit.title.trim())}
-          error={error}
-          onSave={() => void saveInline()}
-          onCancel={() => setInlineExit(undefined)}
-          onDiscard={() => {
-            setInlineExit(undefined);
-            setInlineEdit(undefined);
-            mutation.reset();
-            inlineExit.run();
-          }}
-        />
-      )}
+      {inline.prompt(inlineActions)}
       {create && canWrite && (
         <TaskCreateDialog
           initial={{ ...create, teamId: scopedCreateTeams ? create.teamId : teamForCreate(create) }}

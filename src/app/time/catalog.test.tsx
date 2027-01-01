@@ -49,14 +49,10 @@ vi.mock("./project-task-row", () => ({
   ProjectTaskRow: ({
     task,
     onOpen,
-    onEdit,
   }: React.ComponentProps<typeof import("./project-task-row").ProjectTaskRow>) => (
-    <>
-      <button data-project-task-title={task.id} onClick={onOpen}>
-        {task.title}
-      </button>
-      <button onClick={onEdit}>Edit {task.title}</button>
-    </>
+    <button data-project-task-title={task.id} onClick={onOpen}>
+      {task.title}
+    </button>
   ),
 }));
 vi.mock("./project-task-dialog", () => ({
@@ -64,11 +60,10 @@ vi.mock("./project-task-dialog", () => ({
     projectId,
     directionId,
     taskId,
-    edit,
     onClose,
     onCreated,
   }: React.ComponentProps<typeof import("./project-task-dialog").ProjectTaskDialog>) => (
-    <div role="dialog" aria-label={taskId ? (edit ? "Edit task" : "Task details") : "Create task"}>
+    <div role="dialog" aria-label={taskId ? "Task details" : "Create task"}>
       <p>
         {projectId} / {directionId ?? "None"}
       </p>
@@ -210,6 +205,7 @@ function show(
     data?: Partial<typeof defaultData>;
     initialWeek?: string;
     projectPath?: React.ComponentProps<typeof TimeCatalog>["projectPath"];
+    inlineTaskGuard?: React.ComponentProps<typeof TimeCatalog>["inlineTaskGuard"];
     onOpenGoal?: React.ComponentProps<typeof TimeCatalog>["onOpenGoal"];
     onShowTasks?: React.ComponentProps<typeof TimeCatalog>["onShowTasks"];
     catalog?: Partial<{
@@ -267,6 +263,7 @@ function show(
     <NextIntlClientProvider locale="en" messages={messages} timeZone="UTC">
       <TimeCatalog
         projectPath={options.projectPath}
+        inlineTaskGuard={options.inlineTaskGuard}
         data={data as never}
         active={active}
         initialWeek={options.initialWeek}
@@ -361,7 +358,7 @@ describe("catalog direction and task controls", () => {
     expect(screen.queryByRole("button", { name: "Toggle Repairs" })).not.toBeInTheDocument();
   });
 
-  it("opens rename, create, and edit from their separate direction and task controls", async () => {
+  it("opens direction rename, task creation and task details from their controls", async () => {
     show({ taskQuery: { data: taskData } });
     fireEvent.click(screen.getByRole("button", { name: /Atlas.*PRJ-1/ }));
 
@@ -377,11 +374,11 @@ describe("catalog direction and task controls", () => {
     const branch = screen.getByRole("button", { name: "Toggle Repairs" });
     await waitFor(() => expect(branch).toHaveFocus());
 
-    fireEvent.click(screen.getByRole("button", { name: `Edit ${taskFixture.title}` }));
-    const edit = within(screen.getByRole("dialog", { name: "Edit task" }));
-    expect(edit.getByText(taskFixture.id)).toBeVisible();
-    expect(edit.getByText("p1 / None")).toBeVisible();
-    fireEvent.click(edit.getByRole("button", { name: "Cancel" }));
+    fireEvent.click(screen.getByRole("button", { name: taskFixture.title }));
+    const details = within(screen.getByRole("dialog", { name: "Task details" }));
+    expect(details.getByText(taskFixture.id)).toBeVisible();
+    expect(details.getByText("p1 / None")).toBeVisible();
+    fireEvent.click(details.getByRole("button", { name: "Cancel" }));
     await waitFor(() =>
       expect(screen.getByRole("button", { name: taskFixture.title })).toHaveFocus(),
     );
@@ -496,11 +493,19 @@ describe("Time catalog screen", () => {
   });
 
   it("reveals the requested project path without persisting the temporary expansion", () => {
-    show({
+    const { setActive } = show({
       expandDirections: false,
+      catalog: { projects: [] },
       projectPath: { projectId: project.id, directionId: child.id },
       taskQuery: { data: taskData },
     });
+    expect(screen.queryByRole("heading", { name: project.name })).not.toBeInTheDocument();
+    const query = hooks.useTimeCatalog.mock.results.at(-1)!.value;
+    hooks.useTimeCatalog.mockReturnValue({
+      ...query,
+      data: { ...query.data, projects: [project] },
+    });
+    setActive(true);
     expect(screen.getByRole("button", { name: "Toggle Home" })).toHaveAttribute(
       "aria-expanded",
       "true",
@@ -2029,7 +2034,9 @@ describe("catalog project and list states", () => {
       const viewport = { scrollTop: 0 };
       Object.defineProperty(document, "scrollingElement", { configurable: true, value: viewport });
       try {
-        const { onOpenTrash, setActive } = show({ onShowTasks: vi.fn() });
+        const guard = vi.fn<(resume: () => void) => void>();
+        const inlineTaskGuard = { current: guard };
+        const { onOpenTrash, setActive } = show({ onShowTasks: vi.fn(), inlineTaskGuard });
         if (origin === "goals") {
           openAtlas();
           await waitFor(() =>
@@ -2039,6 +2046,9 @@ describe("catalog project and list states", () => {
         const name = origin === "goals" ? messages.time.trash.deletedGoals : copy.trash;
         viewport.scrollTop = 482;
         fireEvent.click(screen.getByRole("button", { name }));
+        expect(guard).toHaveBeenCalledOnce();
+        expect(onOpenTrash).not.toHaveBeenCalled();
+        act(() => guard.mock.calls[0][0]());
         if (origin === "goals")
           expect(onOpenTrash).toHaveBeenCalledExactlyOnceWith(weekStart, "goal");
         else expect(onOpenTrash).toHaveBeenCalledExactlyOnceWith(weekStart);
