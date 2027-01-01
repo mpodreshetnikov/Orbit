@@ -469,10 +469,10 @@ export function PlanWeekGrid({
                                 event.stopPropagation();
                                 event.currentTarget.focus({ preventScroll: true });
                                 event.currentTarget.setPointerCapture?.(event.pointerId);
-                                const column = event.currentTarget.parentElement?.parentElement;
+                                const column = event.currentTarget.parentElement!.parentElement!;
                                 dragResize.current = {
                                   y: event.clientY,
-                                  height: column?.clientHeight || 1152,
+                                  height: column.clientHeight || 1152,
                                   from: base,
                                   minute: base,
                                 };
