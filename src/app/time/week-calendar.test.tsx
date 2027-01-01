@@ -619,14 +619,28 @@ it("opens the selected agenda day while honoring coverage and drop dates outside
   };
   const select = vi.fn();
   const onDrop = vi.fn();
-  function Agenda({ loading }: { loading?: boolean }) {
+  const unestimated = {
+    ...visible,
+    title: "Without estimate",
+    plan: { ...visible.plan, id: "unestimated", estimate_minutes: null },
+  };
+  function Agenda({
+    loading,
+    selected = tomorrow,
+    goal,
+  }: {
+    loading?: boolean;
+    selected?: string;
+    goal?: number;
+  }) {
     return (
       <NextIntlClientProvider locale="en" timeZone="UTC" messages={messages}>
         <StatefulAgenda
           dates={calendarDates("list", today)}
-          selected={tomorrow}
+          selected={selected}
           today={today}
-          slots={[missing, visible]}
+          slots={[missing, visible, unestimated]}
+          goal={goal}
           select={select}
           onDrop={onDrop}
           controls={{ empty: loading ? null : undefined }}
@@ -646,16 +660,36 @@ it("opens the selected agenda day while honoring coverage and drop dates outside
   expect(tuesday).toHaveAttribute("aria-pressed", "true");
   expect(tuesday).not.toHaveAttribute("aria-current");
   expect(tuesday).toHaveTextContent(/Tue\s*29/);
+  const current = screen.getByRole("button", { name: "Monday, February 28" });
+  expect(current).toHaveAttribute("aria-expanded", "true");
+  expect(current).toHaveAttribute("aria-current", "date");
+  expect(current).toHaveClass("text-teal-700");
+  const section = current.closest("section")!;
+  const scroll = vi.mocked(HTMLElement.prototype.scrollIntoView);
+  scroll.mockClear();
+  const frame = vi.spyOn(window, "requestAnimationFrame").mockReturnValue(1);
   fireEvent.click(monday);
+  const scrollToDay = frame.mock.calls[0]?.[0];
+  frame.mockRestore();
+  scrollToDay?.(0);
+  expect(scroll).toHaveBeenCalledExactlyOnceWith({ block: "start" });
+  expect(scroll.mock.contexts).toEqual([section]);
   expect(select).toHaveBeenCalledExactlyOnceWith(today);
   const loaded = screen.getByRole("button", { name: "Tuesday, February 22" });
   const selected = screen.getByRole("button", { name: "Tuesday, February 29" });
   expect(loaded).toHaveAttribute("aria-expanded", "false");
+  expect(loaded.querySelector("svg")).toHaveClass("-rotate-90");
   expect(screen.queryByText("In coverage")).not.toBeInTheDocument();
   expect(screen.queryByText("Outside coverage")).not.toBeInTheDocument();
-  expect(loaded).toHaveTextContent("0/1");
+  expect(loaded).toHaveTextContent("0/2");
+  expect(within(loaded).getByText("1 without an estimate")).toBeVisible();
+  const workload = within(loaded).getByText("5 hr");
+  expect(workload).not.toHaveClass("text-destructive");
   expect(selected).toHaveTextContent(/^Tuesday, February 29$/);
   expect(selected).toHaveAttribute("aria-expanded", "true");
+  expect(selected).not.toHaveAttribute("aria-current");
+  expect(selected).not.toHaveClass("text-teal-700");
+  expect(selected.querySelector("svg")).not.toHaveClass("-rotate-90");
   expect(screen.queryByText("No slots planned for this day.")).not.toBeInTheDocument();
   const transfer = { types: ["application/x-orbit-plan"], dropEffect: "none" };
   fireEvent.dragOver(loaded, { dataTransfer: transfer });
@@ -663,9 +697,18 @@ it("opens the selected agenda day while honoring coverage and drop dates outside
   fireEvent.drop(loaded, { dataTransfer: transfer });
   fireEvent.drop(tuesday, { dataTransfer: transfer });
   expect(onDrop.mock.calls.map(([, date]) => date)).toEqual([from, tomorrow]);
-  view.rerender(<Agenda />);
+  view.rerender(<Agenda goal={300} />);
+  expect(workload).not.toHaveClass("text-destructive");
   expect(selected).toHaveTextContent("0/0");
+  expect(within(selected).queryByText("0 without an estimate")).not.toBeInTheDocument();
   expect(
     within(selected.closest("section")!).getByText("No slots planned for this day."),
   ).toBeVisible();
+  view.rerender(<Agenda goal={299} selected={from} />);
+  expect(workload).toHaveClass("text-destructive");
+  expect(loaded).toHaveAttribute("aria-expanded", "true");
+  expect(screen.getByText("In coverage")).toBeVisible();
+  view.unmount();
+  scrollToDay?.(0);
+  expect(scroll).toHaveBeenCalledOnce();
 });
