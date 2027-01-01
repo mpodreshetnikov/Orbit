@@ -239,17 +239,20 @@ function popTo(query: string) {
 describe("Time workspace", () => {
   it("renders the member's default section before the browser location is available", () => {
     setupWorkspace();
+    let markup: string;
     vi.stubGlobal("window", undefined);
     try {
-      const markup = renderToString(
+      markup = renderToString(
         <NextIntlClientProvider locale="en" messages={messages} timeZone="UTC">
           <TimePage />
         </NextIntlClientProvider>,
       );
-      expect(markup).toContain("Day plan");
     } finally {
       vi.unstubAllGlobals();
     }
+    const body = new DOMParser().parseFromString(markup, "text/html").body;
+    expect(body.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe("Today");
+    expect(body.querySelector('[role="tabpanel"] h2')?.textContent).toBe("Day plan");
   });
 
   it("ignores a stale navigation request for disabled reports", () => {

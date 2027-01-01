@@ -75,3 +75,10 @@ it("does not start a single transition during an active save", () => {
   show({ family: false }, { busy: true });
   expect(screen.getByRole("button", { name: labels.continueTransition })).toBeDisabled();
 });
+
+it.each([true, false])("handles Escape while saving is %s", (busy) => {
+  const { close, proceed } = show({}, { busy });
+  fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+  expect(close).toHaveBeenCalledTimes(busy ? 0 : 1);
+  expect(proceed).not.toHaveBeenCalled();
+});

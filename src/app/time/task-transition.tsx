@@ -40,8 +40,8 @@ export function TaskTransitionDialog({
   return (
     <Dialog
       open
-      onOpenChange={(open) => {
-        if (!open && !busy) close();
+      onOpenChange={() => {
+        if (!busy) close();
       }}
     >
       <DialogContent className="max-h-[90dvh] w-[calc(100%-2rem)] overflow-y-auto rounded-xl p-5">
