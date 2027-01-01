@@ -1062,7 +1062,8 @@ it("uses the selected member's current day across the international date line", 
       endpoint === "time_planner_member_zone" ? Response.json("Pacific/Kiritimati") : undefined,
   });
   show({ view: "day" });
-  await screen.findByRole("region", { name: messages.time.planner.dayGrid });
+  const ownGrid = await screen.findByRole("region", { name: messages.time.planner.dayGrid });
+  expect(ownGrid.querySelector(".border-teal-600")).toHaveStyle({ top: "50%" });
   fireEvent.click(button("Planner filters"));
   fireEvent.change(select("Whose plan"), { target: { value: peer.id } });
   await waitFor(() =>
@@ -1075,8 +1076,10 @@ it("uses the selected member's current day across the international date line", 
     fireEvent.click(button("Today"));
     expect(new URLSearchParams(location.search).get("date")).toBe("2028-03-16");
   });
-  const day = within(await screen.findByRole("region", { name: messages.time.planner.dayGrid }));
+  const peerGrid = await screen.findByRole("region", { name: messages.time.planner.dayGrid });
+  const day = within(peerGrid);
   expect(await day.findByText("Ben's slot")).toBeVisible();
+  expect(peerGrid.querySelector(".border-teal-600")).toHaveStyle({ top: `${(120 / 1440) * 100}%` });
   expect(day.getByRole("heading", { name: /16/ })).toHaveAttribute("aria-current", "date");
   expect(day.queryByRole("meter")).not.toBeInTheDocument();
 });
@@ -1188,6 +1191,42 @@ it("extends a timed slot to midnight while keeping the original start time", asy
     ]),
   );
 });
+
+it.each([
+  ["09:00", 15, "end", "09:00", 1],
+  ["00:15", 1425, "start", "00:00", 1440],
+] as const)(
+  "persists the safe duration limit of a slot at %s",
+  async (clock, duration, edge, start, minutes) => {
+    const slot = plan("boundary", "Boundary slot", {
+      time_mode: "timed",
+      starts_at: `${today}T${clock}:00Z`,
+      duration_minutes: duration,
+    });
+    const revision = slot.revision;
+    const requests = backend({ plans: [slot] });
+    show({ view: "day" });
+    const handle = await screen.findByRole("button", { name: `Adjust ${edge} of Boundary slot` });
+    fireEvent.keyDown(handle, { key: "ArrowUp" });
+    await waitFor(() =>
+      expect(requests("time_apply_plan_action")).toEqual([
+        {
+          p_workspace_id: "w",
+          p_plan_id: slot.id,
+          p_expected_revision: revision,
+          p_action: {
+            type: "update",
+            plan_date: today,
+            time_mode: "timed",
+            start_time: start,
+            duration_minutes: minutes,
+          },
+        },
+      ]),
+    );
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  },
+);
 
 it.each([
   {

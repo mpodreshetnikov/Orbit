@@ -38,7 +38,7 @@ const imported = {
 it("continues a timed slot across midnight with keyboard handles at its real endpoints", async () => {
   const following = "2028-02-29";
   const slot = {
-    plan: { ...timed, starts_at: `${date}T23:45:00Z`, duration_minutes: 60 },
+    plan: { ...timed, starts_at: `${date}T23:45:00Z`, duration_minutes: 30 },
     title: "Overnight work",
     editable: true,
   };
@@ -64,6 +64,14 @@ it("continues a timed slot across midnight with keyboard handles at its real end
   const end = screen.getByRole("button", { name: "Adjust end of Overnight work" });
   expect(start.closest("[data-plan-id]")).not.toBe(end.closest("[data-plan-id]"));
   const firstSlot = within(start.closest<HTMLElement>("[data-plan-id]")!);
+  const followingSlot = within(end.closest<HTMLElement>("[data-plan-id]")!);
+  for (const segment of [firstSlot, followingSlot]) {
+    expect(segment.getByRole("img", { name: messages.time.planner.continues })).toBeVisible();
+  }
+  expect(start).toHaveClass("top-0");
+  expect(start).not.toHaveClass("bottom-0");
+  expect(end).toHaveClass("bottom-0");
+  expect(end).not.toHaveClass("top-0");
   firstSlot.getByRole("button", { name: "Actions for Overnight work" }).focus();
   const user = userEvent.setup();
   await user.tab();
@@ -72,11 +80,17 @@ it("continues a timed slot across midnight with keyboard handles at its real end
   expect(resize).not.toHaveBeenCalled();
   await user.keyboard("{ArrowUp}");
   end.focus();
-  await user.keyboard("{ArrowDown}");
+  await user.keyboard("{ArrowDown}{ArrowUp}");
   expect(resize.mock.calls).toEqual([
     [slot, date, "start", 1410],
-    [slot, following, "end", 60],
+    [slot, following, "end", 30],
+    [slot, following, "end", 0],
   ]);
+  fireEvent.pointerDown(start, { clientY: 100 });
+  fireEvent.pointerMove(start, { clientY: 88 });
+  expect(firstSlot.getByRole("status")).toHaveTextContent("23:30–00:00");
+  expect(followingSlot.queryByRole("status")).not.toBeInTheDocument();
+  fireEvent.pointerCancel(start);
 });
 
 it("previews snapped pointer movement and can cancel the resize without changing the slot", () => {
@@ -116,14 +130,23 @@ it("previews snapped pointer movement and can cancel the resize without changing
   Object.defineProperty(card.parentElement!, "clientHeight", { value: 576, configurable: true });
   const capture = vi.fn();
   Object.defineProperty(start, "setPointerCapture", { value: capture });
+  const focus = vi.spyOn(start, "focus");
   const preview = within(card);
 
   fireEvent.pointerMove(start, { clientY: 106 });
   expect(preview.queryByRole("status")).not.toBeInTheDocument();
   fireEvent.pointerDown(start, { clientY: 100, pointerId: 7 });
-  expect(capture).toHaveBeenCalledOnce();
+  expect(capture).toHaveBeenCalledExactlyOnceWith(7);
+  expect(focus).toHaveBeenCalledExactlyOnceWith({ preventScroll: true });
   expect(start).toHaveFocus();
   expect(card).toHaveAttribute("draggable", "false");
+  const otherSlot = within(
+    screen.getByText("Canceled work").closest<HTMLElement>("[data-plan-id]")!,
+  );
+  expect(otherSlot.queryByRole("status")).not.toBeInTheDocument();
+  expect(
+    preview.queryByRole("img", { name: messages.time.planner.continues }),
+  ).not.toBeInTheDocument();
   fireEvent.pointerMove(start, { clientY: 106 });
   expect(preview.getByRole("status")).toHaveTextContent("09:15–10:00");
   expect(card.style.top).toBe(`${(555 / 1440) * 100}%`);
@@ -158,14 +181,15 @@ it("catches up to a deep-linked slot after loading and advances the current-time
   vi.useFakeTimers({ toFake: ["Date", "setInterval", "clearInterval"] });
   vi.setSystemTime(new Date(`${date}T09:00:00Z`));
   const slot = { plan: timed, title: "Linked work", editable: true };
-  function grid(loaded: boolean, zone?: string) {
+  const other = { ...slot, plan: { ...timed, id: "other" }, title: "Other work" };
+  function grid(loaded: boolean, zone?: string, scrollTarget?: string) {
     return (
       <NextIntlClientProvider locale="en" timeZone="UTC" messages={messages}>
         <PlanWeekGrid
-          days={[date]}
+          days={[date, "2028-02-29"]}
           selected={date}
           today={date}
-          slots={loaded ? [slot] : []}
+          slots={loaded ? [other, slot] : [other]}
           canAdd={false}
           onOpen={vi.fn()}
           onAction={vi.fn()}
@@ -173,22 +197,32 @@ it("catches up to a deep-linked slot after loading and advances the current-time
           onDragStart={vi.fn()}
           pending={false}
           zone={zone}
-          scrollTarget={timed.id}
+          scrollTarget={scrollTarget}
         />
       </NextIntlClientProvider>
     );
   }
   try {
     const { rerender, unmount } = render(grid(false));
-    const region = screen.getByRole("region", { name: "Day calendar" });
+    const region = screen.getByRole("region", { name: "Week calendar" });
     expect(region.querySelector(".border-teal-600")).not.toBeInTheDocument();
     expect(vi.getTimerCount()).toBe(0);
-    rerender(grid(false, "UTC"));
+    expect(scroll).not.toHaveBeenCalled();
+    rerender(grid(false, "UTC", timed.id));
     const marker = region.querySelector<HTMLElement>(".border-teal-600")!;
+    expect(region.querySelectorAll(".border-teal-600")).toHaveLength(1);
     expect(marker.style.top).toBe("37.5%");
     expect(scroll).not.toHaveBeenCalled();
-    rerender(grid(true, "UTC"));
+    rerender(grid(true, "UTC", timed.id));
     expect(scroll).toHaveBeenCalledExactlyOnceWith({ block: "nearest", inline: "nearest" });
+    const target = screen.getByRole("button", { name: "Linked work" }).closest("[data-plan-id]")!;
+    expect(scroll.mock.contexts).toEqual([target]);
+    Object.defineProperty(target, "scrollIntoView", { value: undefined });
+    const findSlots = vi.spyOn(region, "querySelectorAll");
+    rerender(grid(true, "UTC"));
+    expect(findSlots).not.toHaveBeenCalledWith("[data-plan-id]");
+    rerender(grid(true, "UTC", timed.id));
+    expect(scroll).toHaveBeenCalledOnce();
     act(() => vi.advanceTimersByTime(60_000));
     expect(marker.style.top).toBe(`${(541 / 1440) * 100}%`);
     unmount();
@@ -197,6 +231,115 @@ it("catches up to a deep-linked slot after loading and advances the current-time
     vi.useRealTimers();
   }
 });
+
+it.each([1, 2])(
+  "marks only today and the weekend in both grid areas with today at index %i",
+  (current) => {
+    const days = ["2028-03-03", "2028-03-04", "2028-03-05", "2028-03-06"];
+    render(
+      <NextIntlClientProvider locale="en" timeZone="UTC" messages={messages}>
+        <PlanWeekGrid
+          days={days}
+          selected={days[current]}
+          today={days[current]}
+          slots={[]}
+          canAdd
+          onOpen={vi.fn()}
+          onAction={vi.fn()}
+          onDrop={vi.fn()}
+          onDragStart={vi.fn()}
+          pending={false}
+        />
+      </NextIntlClientProvider>,
+    );
+    for (const [index, day] of days.entries()) {
+      const [headerAdd, gridAdd] = screen.getAllByRole("button", { name: `Add slot · ${day}` });
+      const header = headerAdd.parentElement!.parentElement!;
+      const grid = gridAdd.parentElement!;
+      expect(header.classList.contains("bg-teal-50/60")).toBe(index === current);
+      expect(grid.classList.contains("bg-teal-50/30")).toBe(index === current);
+      expect(header.classList.contains("bg-muted/30")).toBe(index === 3 - current);
+      expect(grid.classList.contains("bg-muted/20")).toBe(index === 3 - current);
+    }
+  },
+);
+
+it("only drags movable unscheduled slots and suspends the controls during writes", () => {
+  const slots = ["Available", "Tracking", "Read only"].map((title, index) => ({
+    title,
+    plan: {
+      ...timed,
+      id: title,
+      time_mode: "date_only" as const,
+      starts_at: null,
+      duration_minutes: null,
+    },
+    editable: index !== 2,
+  }));
+  function grid(pending: boolean) {
+    return (
+      <NextIntlClientProvider locale="en" timeZone="UTC" messages={messages}>
+        <PlanWeekGrid
+          days={[date]}
+          selected={date}
+          today={date}
+          slots={slots}
+          canAdd={false}
+          canMove={(plan) => plan.id !== "Tracking"}
+          onOpen={vi.fn()}
+          onAction={vi.fn()}
+          onDrop={vi.fn()}
+          onDragStart={vi.fn()}
+          pending={pending}
+        />
+      </NextIntlClientProvider>
+    );
+  }
+  const { rerender } = render(grid(false));
+  const card = (title: string) => screen.getByText(title).closest("[data-plan-id]");
+  expect(card("Available")).toHaveAttribute("draggable", "true");
+  expect(card("Tracking")).toHaveAttribute("draggable", "false");
+  expect(card("Read only")).toHaveAttribute("draggable", "false");
+  rerender(grid(true));
+  expect(card("Available")).toHaveAttribute("draggable", "false");
+});
+
+it.each([
+  ["start", "09:00", 15, "ArrowDown", 554],
+  ["end", "09:00", 15, "ArrowUp", 541],
+  ["start", "00:00", 15, "ArrowUp", null],
+  ["end", "23:45", 15, "ArrowDown", null],
+] as const)(
+  "keeps the %s handle within the slot and the day at %s",
+  (edge, clock, duration, key, minute) => {
+    const slot = {
+      plan: { ...timed, starts_at: `${date}T${clock}:00Z`, duration_minutes: duration },
+      title: "Boundary slot",
+      editable: true,
+    };
+    const resize = vi.fn();
+    render(
+      <NextIntlClientProvider locale="en" timeZone="UTC" messages={messages}>
+        <PlanWeekGrid
+          days={[date]}
+          selected={date}
+          today={date}
+          slots={[slot]}
+          canAdd={false}
+          onOpen={vi.fn()}
+          onAction={vi.fn()}
+          onDrop={vi.fn()}
+          onDragStart={vi.fn()}
+          onResize={resize}
+          pending={false}
+        />
+      </NextIntlClientProvider>,
+    );
+    const handle = screen.getByRole("button", { name: `Adjust ${edge} of Boundary slot` });
+    fireEvent.keyDown(handle, { key });
+    expect(resize.mock.calls).toEqual(minute === null ? [] : [[slot, date, edge, minute]]);
+  },
+);
 
 it.each([
   { view: "Day calendar", days: [date] },

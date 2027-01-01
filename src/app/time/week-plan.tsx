@@ -392,7 +392,9 @@ export function WeekPlanner({
 
   function resizeSlot(slot: PlanSlot, date: string, edge: "start" | "end", minute: number) {
     const { plan } = slot;
-    if (!plan.starts_at || !plan.duration_minutes || mutation.isPending || !canMove(plan)) return;
+    // The grid exposes handles only for movable timed slots with both timing fields.
+    const startsAt = plan.starts_at!;
+    const durationMinutes = plan.duration_minutes!;
     const time = gridClock(minute);
     const changedAt = localDateTimeUtc(
       `${minute === 1440 ? shiftPlanDate(date, 1) : date}T${time}`,
@@ -402,10 +404,9 @@ export function WeekPlanner({
       setNotice("invalidTime");
       return;
     }
-    const previousStart = Date.parse(plan.starts_at);
+    const previousStart = Date.parse(startsAt);
     const start = edge === "start" ? Date.parse(changedAt) : previousStart;
-    const end =
-      edge === "end" ? Date.parse(changedAt) : previousStart + plan.duration_minutes * 60_000;
+    const end = edge === "end" ? Date.parse(changedAt) : previousStart + durationMinutes * 60_000;
     const duration = (end - start) / 60_000;
     if (duration < 1 || duration > 1440) {
       setNotice("invalidDuration");
@@ -418,7 +419,7 @@ export function WeekPlanner({
         type: "update",
         plan_date: plan.plan_date,
         time_mode: "timed",
-        start_time: edge === "start" ? time : planClock(plan.starts_at, plan.time_zone),
+        start_time: edge === "start" ? time : planClock(startsAt, plan.time_zone),
         duration_minutes: duration,
       },
     });

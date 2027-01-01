@@ -431,7 +431,7 @@ export function PlanWeekGrid({
                           if ((edge === "start" && continuation) || (edge === "end" && continues))
                             return null;
                           const base = edge === "start" ? start : end;
-                          const min = edge === "start" ? 0 : start + 1;
+                          const min = edge === "start" || continuation ? 0 : start + 1;
                           const max = edge === "start" ? end - 1 : 1440;
                           const constrain = (minute: number) =>
                             Math.min(max, Math.max(min, minute));
@@ -455,10 +455,10 @@ export function PlanWeekGrid({
                                 event.stopPropagation();
                                 event.currentTarget.focus({ preventScroll: true });
                                 event.currentTarget.setPointerCapture?.(event.pointerId);
-                                const column = event.currentTarget.parentElement?.parentElement;
+                                const column = event.currentTarget.parentElement!.parentElement!;
                                 dragResize.current = {
                                   y: event.clientY,
-                                  height: column?.clientHeight || 1152,
+                                  height: column.clientHeight || 1152,
                                   from: base,
                                   minute: base,
                                 };
