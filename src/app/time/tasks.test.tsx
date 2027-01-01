@@ -1349,13 +1349,25 @@ describe("Task screen boundaries", () => {
 
   it("keeps visible tasks read-only for guests, agents, and archived teams", () => {
     const guest = { ...workspace, me: { ...workspace.me, role: "guest" } };
-    const { refresh } = show(undefined, [task], { initialWorkspace: guest, planning: true });
+    const { refresh, mutateAsync } = show(undefined, [task], {
+      initialWorkspace: guest,
+      planning: true,
+    });
     const assertReadOnly = () => {
       expect(screen.queryByRole("button", { name: "New task" })).not.toBeInTheDocument();
       expect(screen.getByRole("button", { name: "Complete Plan garden" })).toBeDisabled();
-      expect(
-        screen.queryByRole("button", { name: "Actions for Plan garden" }),
-      ).not.toBeInTheDocument();
+      fireEvent.keyDown(screen.getByRole("button", { name: "Actions for Plan garden" }), {
+        key: "Enter",
+      });
+      const menu = within(screen.getByRole("menu"));
+      expect(menu.getAllByRole("menuitem").map(({ textContent }) => textContent)).toEqual([
+        "Open task",
+      ]);
+      fireEvent.click(menu.getByRole("menuitem", { name: "Open task" }));
+      const card = within(screen.getByRole("dialog", { name: task.title }));
+      expect(card.getByText("Prepare the beds")).toBeVisible();
+      expect(card.queryByRole("button", { name: "Edit" })).not.toBeInTheDocument();
+      fireEvent.click(card.getByRole("button", { name: "Close" }));
     };
     assertReadOnly();
     refresh({ ...workspace, me: { ...workspace.me, kind: "agent" } });
@@ -1365,6 +1377,7 @@ describe("Task screen boundaries", () => {
       teams: workspace.teams.map((team) => ({ ...team, archived_at: "2027-01-03T00:00:00Z" })),
     });
     assertReadOnly();
+    expect(mutateAsync).not.toHaveBeenCalled();
   });
 
   it("opens the real planner with the task, local date, and minute estimate already selected", () => {
@@ -1394,10 +1407,16 @@ describe("Task screen boundaries", () => {
     });
     refresh();
     selectFilter("View", "All tasks");
-    expect(screen.getByText("Closed task", { exact: true })).toBeVisible();
+    fireEvent.keyDown(screen.getByRole("button", { name: "Actions for Closed task" }), {
+      key: "Enter",
+    });
+    const closedMenu = screen.getByRole("menu");
     expect(
-      screen.queryByRole("button", { name: "Actions for Closed task" }),
-    ).not.toBeInTheDocument();
+      within(closedMenu)
+        .getAllByRole("menuitem")
+        .map(({ textContent }) => textContent),
+    ).toEqual(["Open task", "Edit"]);
+    fireEvent.keyDown(closedMenu, { key: "Escape" });
     fireEvent.keyDown(screen.getByRole("button", { name: "Actions for Plan garden" }), {
       key: "Enter",
     });
@@ -2855,10 +2874,16 @@ it("keeps schedule actions disabled when a task has already been closed by the s
   };
   show(undefined, [completed, canceled], { planning: true });
   for (const closed of [completed, canceled]) {
-    expect(screen.getByText(closed.title, { exact: true })).toBeVisible();
+    fireEvent.keyDown(screen.getByRole("button", { name: `Actions for ${closed.title}` }), {
+      key: "Enter",
+    });
+    const menu = screen.getByRole("menu");
     expect(
-      screen.queryByRole("button", { name: `Actions for ${closed.title}` }),
-    ).not.toBeInTheDocument();
+      within(menu)
+        .getAllByRole("menuitem")
+        .map(({ textContent }) => textContent),
+    ).toEqual(["Open task", "Edit"]);
+    fireEvent.keyDown(menu, { key: "Escape" });
   }
 });
 
@@ -2867,12 +2892,35 @@ it.each([
   [null, null, ["Schedule", "Repeat…"]],
 ] as const)(
   "shows the applicable plan actions for project %s",
-  (project_id, direction_id, expected) => {
-    show(undefined, [{ ...task, project_id, direction_id }], { planning: true });
+  async (project_id, direction_id, expected) => {
+    const { mutateAsync } = show(undefined, [{ ...task, project_id, direction_id }], {
+      initialWorkspace: {
+        ...workspace,
+        me: { ...workspace.me, role: "member" },
+        links: [{ ...workspace.links[0], team_role: "member" }],
+      },
+      planning: true,
+    });
     fireEvent.keyDown(screen.getByRole("button", { name: "Actions for Plan garden" }), {
       key: "Enter",
     });
-    expect(screen.getAllByRole("menuitem").map((item) => item.textContent)).toEqual(expected);
+    const menu = within(screen.getByRole("menu"));
+    expect(menu.getAllByRole("menuitem").map(({ textContent }) => textContent)).toEqual([
+      "Open task",
+      "Edit",
+      ...expected,
+    ]);
+    fireEvent.click(menu.getByRole("menuitem", { name: "Edit" }));
+    const title = screen.getByRole("textbox", { name: "Task title" });
+    expect(title).toHaveValue(task.title);
+    fireEvent.change(title, { target: { value: "Plan the garden beds" } });
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Save" })));
+    expect(mutateAsync).toHaveBeenCalledExactlyOnceWith({
+      type: "update",
+      id: task.id,
+      revision: task.revision,
+      patch: { title: "Plan the garden beds" },
+    });
   },
 );
 
