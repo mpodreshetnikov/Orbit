@@ -4,6 +4,29 @@ import type { TimeTask, TimeTasksData } from "@/hooks/use-time-tasks";
 import type { TimeWorkspace } from "@/hooks/use-time-workspace";
 import { localDay, taskIdentifier } from "./task-views";
 
+// time_planner_member_zone allows other active humans only through a shared team.
+export function plannerMembers(data: TimeWorkspace, pickedMember: string) {
+  const myTeams = data.links.filter((link) => link.member_id === data.me.id);
+  const myTeamIds = new Set(myTeams.map((link) => link.team_id));
+  const teammateIds = new Set(
+    data.links.filter((link) => myTeamIds.has(link.team_id)).map((link) => link.member_id),
+  );
+  const teammates = [
+    data.me,
+    ...data.members.filter(
+      (member) =>
+        member.id !== data.me.id &&
+        member.kind === "human" &&
+        member.status === "active" &&
+        teammateIds.has(member.id),
+    ),
+  ];
+  const memberId = teammates.some((member) => member.id === pickedMember)
+    ? pickedMember
+    : data.me.id;
+  return { myTeams, myTeamIds, teammates, memberId };
+}
+
 export function shiftPlanDate(date: string, days: number) {
   const day = new Date(`${date}T00:00:00Z`);
   day.setUTCDate(day.getUTCDate() + days);

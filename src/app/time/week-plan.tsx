@@ -83,6 +83,7 @@ import { WeekRepeatEditor, type RepeatTarget } from "./week-repeat-editor";
 import { WeekRepeatList } from "./week-repeat-list";
 import {
   makePlanSlots,
+  plannerMembers,
   planAppearsOn,
   planTotals,
   planWeekday,
@@ -139,7 +140,8 @@ export function WeekPlanner({
   const narrow = useSyncExternalStore(watchCompact, compact, notCompact);
   const myZone = data.settings.time_zone ?? data.workspace.time_zone;
   const [selected, setSelected] = useState(() => initialDate ?? localDay(new Date(), myZone));
-  const [memberId, setMemberId] = useState(data.me.id);
+  const [pickedMember, setMemberId] = useState(data.me.id);
+  const { teammates, memberId } = plannerMembers(data, pickedMember);
   const [editor, setEditor] = useState<PlanEditorTarget>();
   const [dismissedLink, setDismissedLink] = useState(false);
   const [settings, setSettings] = useState(false);
@@ -561,13 +563,11 @@ export function WeekPlanner({
                 aria-label={t("person")}
                 onChange={(event) => setMemberId(event.target.value)}
               >
-                {data.members
-                  .filter((member) => member.status === "active" && member.kind === "human")
-                  .map((member) => (
-                    <option value={member.id} key={member.id}>
-                      {member.id === data.me.id ? t("myPlanner") : member.display_name}
-                    </option>
-                  ))}
+                {teammates.map((member) => (
+                  <option value={member.id} key={member.id}>
+                    {member.id === data.me.id ? t("myPlanner") : member.display_name}
+                  </option>
+                ))}
               </select>
               {(hasCalendar || source !== "all") && (
                 <select

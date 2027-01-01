@@ -8,6 +8,7 @@ import { plannerDefaults, type TimePlan } from "@/hooks/use-time-plans";
 import type { TimeWorkspace } from "@/hooks/use-time-workspace";
 import messages from "@/messages/en.json";
 import { WeekPlanner } from "./week-plan";
+import { plannerMembers } from "./week-plan-model";
 import type { CalendarView } from "./week-calendar-model";
 
 const fetchDb = vi.hoisted(() => vi.fn<typeof fetch>());
@@ -58,11 +59,18 @@ const workspace: TimeWorkspace = {
   members: [
     me,
     peer,
+    { ...peer, id: "outsider", display_name: "Outside" },
     { ...peer, id: "bot", display_name: "Bot", kind: "agent" },
     { ...peer, id: "deactivated", display_name: "Inactive member", status: "deactivated" },
   ],
   teams: [team, { ...team, id: "office", name: "Office", key: "WORK" }],
-  links: [{ member_id: me.id, team_id: team.id, team_role: "team_admin" }],
+  links: [
+    { member_id: me.id, team_id: team.id, team_role: "team_admin" },
+    { member_id: peer.id, team_id: team.id, team_role: "member" },
+    { member_id: "bot", team_id: team.id, team_role: "member" },
+    { member_id: "deactivated", team_id: team.id, team_role: "member" },
+    { member_id: "outsider", team_id: "office", team_role: "member" },
+  ],
   candidates: [],
   settings: {
     member_id: me.id,
@@ -1396,4 +1404,18 @@ it("requests a Google week using only visible weekdays while querying Orbit for 
       { p_workspace_id: "w", p_from: "2028-03-06", p_to: "2028-03-10" },
     ]),
   );
+});
+
+it("falls back to my plan when an active peer no longer shares a team", () => {
+  const current = plannerMembers(workspace, peer.id);
+  expect(current.memberId).toBe(peer.id);
+  expect(current.teammates.map((member) => member.id)).toEqual([me.id, peer.id]);
+  expect([...current.myTeamIds]).toEqual([team.id]);
+  const changed = plannerMembers(
+    { ...workspace, links: workspace.links.filter((link) => link.member_id !== me.id) },
+    peer.id,
+  );
+  expect(changed.teammates).toEqual([me]);
+  expect(changed.memberId).toBe(me.id);
+  expect(changed.myTeams).toEqual([]);
 });

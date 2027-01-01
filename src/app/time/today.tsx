@@ -51,6 +51,7 @@ import { PlanDayList, PlanDayLoad, type PlanCommand } from "./week-plan-day";
 import { WeekPlanEditor, plannerSelectClass, type PlanEditorTarget } from "./week-plan-editor";
 import {
   makePlanSlots,
+  plannerMembers,
   planTotals,
   shiftPlanDate,
   sortPlanSlots,
@@ -81,27 +82,10 @@ export function TimeToday({ data }: { data: TimeWorkspace }) {
     return () => window.clearInterval(interval);
   }, []);
 
-  const myTeams = data.links.filter((link) => link.member_id === data.me.id);
-  const myTeamIds = new Set(myTeams.map((link) => link.team_id));
+  const { myTeams, myTeamIds, teammates, memberId } = plannerMembers(data, pickedMember);
   const teamAdmins = new Set(
     myTeams.filter((link) => link.team_role === "team_admin").map((link) => link.team_id),
   );
-  const teammateIds = new Set(
-    data.links.filter((link) => myTeamIds.has(link.team_id)).map((link) => link.member_id),
-  );
-  const teammates = [
-    data.me,
-    ...data.members.filter(
-      (member) =>
-        member.id !== data.me.id &&
-        member.kind === "human" &&
-        member.status === "active" &&
-        teammateIds.has(member.id),
-    ),
-  ];
-  const memberId = teammates.some((member) => member.id === pickedMember)
-    ? pickedMember
-    : data.me.id;
   const self = memberId === data.me.id;
   const memberZone = useTimePlannerMemberZone(workspaceId, self ? undefined : memberId);
   const zone = self ? (data.settings.time_zone ?? data.workspace.time_zone) : memberZone.data;
