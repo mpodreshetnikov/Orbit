@@ -11,7 +11,7 @@ type FixtureOptions = {
   selectionPrefix?: string;
   selectionCopies?: number;
   report?: unknown;
-  result?: Pick<ReturnType<SpawnCommand>, "status" | "error">;
+  result?: Pick<ReturnType<SpawnCommand>, "status" | "error" | "stderr">;
 };
 
 describe("planShards", () => {
@@ -416,6 +416,34 @@ describe("mutation shard CLI", () => {
       expect(options.log.mock.calls.flat().join("\n")).not.toContain(rawSource);
     },
   );
+
+  it.each([
+    ["Test timed out in 10000ms.", "A test timed out during the initial Stryker run."],
+    ["AssertionError", "A test failed during the initial Stryker run."],
+  ])("labels initial test failures without exposing runner output (%s)", (reason, summary) => {
+    const options = runOptions({
+      result: {
+        status: 1,
+        stderr: `One or more tests failed in the initial test run:\n\t${rawSource}\n\t\t${reason}`,
+      },
+    });
+    expect(runCli(["--run", "0", "1"], options)).toBe(1);
+    expect(artifact().failure).toBe(summary);
+    expect(options.log).toHaveBeenCalledWith(`::error::${summary}`);
+    expect(options.log.mock.calls.flat().join("\n")).not.toContain(rawSource);
+    expect(fs.readFileSync(stepSummary, "utf8")).not.toContain(rawSource);
+  });
+
+  it("records an initial failure from stdout locally without a GitHub command", () => {
+    const options = runOptions({
+      result: { status: 1 },
+      selectionPrefix: "One or more tests failed in the initial test run:\n",
+    });
+    options.env.GITHUB_ACTIONS = "false";
+    expect(runCli(["--run", "0", "1"], options)).toBe(1);
+    expect(artifact().failure).toBe("A test failed during the initial Stryker run.");
+    expect(options.log.mock.calls.flat().join("\n")).not.toContain("::error");
+  });
 
   it("fails the covered gate and publishes only safe survivor metadata", () => {
     const file = "src/a%0A:foo.ts";

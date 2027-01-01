@@ -256,7 +256,17 @@ function executeShard(args, options) {
       ],
       { cwd, encoding: "utf8", env: { ...env, TZ: resolveTz(env) } },
     );
-    if (result.error || result.status !== 0) throw new Error(stage);
+    if (result.error || result.status !== 0) {
+      // Only emit fixed labels. Runner output can include credentials or rendered user data.
+      const output = `${result.stdout}\n${result.stderr}`;
+      if (output.includes("One or more tests failed in the initial test run:")) {
+        stage = output.includes("Test timed out in ")
+          ? "A test timed out during the initial Stryker run."
+          : "A test failed during the initial Stryker run.";
+      }
+      if (env.GITHUB_ACTIONS === "true") log(`::error::${stage}`);
+      throw new Error(stage);
+    }
     stage = "Stryker's file selection did not match the shard manifest.";
     validateSelection(result.stdout, files.length);
     stage = "Missing or invalid Stryker JSON report.";
