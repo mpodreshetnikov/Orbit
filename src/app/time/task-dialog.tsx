@@ -1,8 +1,10 @@
 "use client";
 
 import React, {
+  useEffect,
   useRef,
   useState,
+  useSyncExternalStore,
   type ComponentProps,
   type FormEvent,
   type ReactNode,
@@ -47,7 +49,28 @@ export type TaskCreateContext = {
   parent?: TimeTask;
 };
 type SaveAction = (action: TimeTaskAction) => Promise<boolean>;
+type TaskCreateAction = Extract<TimeTaskAction, { type: "create" }>;
+export type TaskCreateSubmission = TaskCreateAction & {
+  fields: NonNullable<TaskCreateAction["fields"]>;
+};
 const noTaskChoices: readonly TaskChoice[] = [];
+
+function subscribeOnline(onChange: () => void) {
+  window.addEventListener("online", onChange);
+  window.addEventListener("offline", onChange);
+  return () => {
+    window.removeEventListener("online", onChange);
+    window.removeEventListener("offline", onChange);
+  };
+}
+
+export function useTaskOffline() {
+  return !useSyncExternalStore(
+    subscribeOnline,
+    () => navigator.onLine,
+    () => true,
+  );
+}
 
 type TaskCardPlacement = {
   teams: TaskChoice[];
@@ -85,6 +108,7 @@ export function TaskCreateDialog({
   teams,
   projects,
   directions,
+  projectScope,
   busy,
   offline,
   error,
@@ -95,25 +119,36 @@ export function TaskCreateDialog({
   teams: TaskChoice[];
   projects: TaskChoice[];
   directions: TaskDirection[];
+  projectScope?: { chooseTeamAgain: boolean; onTeamChange: () => void };
   busy: boolean;
   offline: boolean;
   error: string | null;
   close: () => void;
-  save: SaveAction;
+  save: (action: TaskCreateSubmission) => Promise<boolean>;
 }) {
   const t = useTranslations("time.task");
   const common = useTranslations("common");
   const [requestId] = useState(() => crypto.randomUUID());
   const [projectId, setProjectId] = useState(initial.projectId ?? "");
   const [directionId, setDirectionId] = useState(initial.directionId ?? "");
-  const [teamId, setTeamId] = useState(initial.teamId ?? teams[0]?.id ?? "");
+  const [selectedTeam, setTeamId] = useState(
+    initial.teamId ?? (projectScope ? undefined : (teams[0]?.id ?? "")),
+  );
+  const fixedProject = Boolean(projectScope);
+  const defaultTeam = !fixedProject || teams.length === 1 ? teams[0]?.id : undefined;
+  const preferredTeam = selectedTeam ?? defaultTeam ?? "";
+  const teamId =
+    projectScope &&
+    (projectScope.chooseTeamAgain || !teams.some((team) => team.id === preferredTeam))
+      ? ""
+      : preferredTeam;
   const locked = Boolean(initial.parent);
   const canCreate = teams.some((team) => team.id === teamId);
   const availableProject = projects.some((project) => project.id === projectId);
   const availableDirection = directions.some(
     (direction) => direction.id === directionId && direction.projectId === projectId,
   );
-  const invalidProject = !locked && Boolean(projectId) && !availableProject;
+  const invalidProject = !locked && (Boolean(projectId) || fixedProject) && !availableProject;
   const invalidDirection = !locked && Boolean(directionId) && !availableDirection;
 
   function submit(event: FormEvent<HTMLFormElement>) {
@@ -156,9 +191,17 @@ export function TaskCreateDialog({
           <TaskSelect
             label={t("team")}
             value={teamId}
-            disabled={locked || busy}
-            onChange={(event) => setTeamId(event.target.value)}
+            disabled={locked || busy || (fixedProject && teams.length < 2 && Boolean(teamId))}
+            onChange={(event) => {
+              setTeamId(event.target.value);
+              projectScope?.onTeamChange();
+            }}
           >
+            {fixedProject && !teamId && (
+              <option value="" disabled>
+                {t("chooseTeam")}
+              </option>
+            )}
             {teams.map((team) => (
               <option value={team.id} key={team.id}>
                 {team.name}
@@ -170,13 +213,13 @@ export function TaskCreateDialog({
               <TaskSelect
                 label={t("project")}
                 value={projectId}
-                disabled={busy}
+                disabled={busy || fixedProject}
                 onChange={(event) => {
                   setProjectId(event.target.value);
                   setDirectionId("");
                 }}
               >
-                <option value="">{t("noProject")}</option>
+                {!fixedProject && <option value="">{t("noProject")}</option>}
                 {invalidProject && (
                   <option value={projectId} disabled>
                     {t("unavailableProject")}
@@ -255,6 +298,7 @@ export function TaskCard({
   placement,
   descriptionDrafts,
   statusDisabled,
+  statusFeedback,
   blockers = [],
   save,
   resetError,
@@ -262,6 +306,7 @@ export function TaskCard({
   taskFeatures,
   planningPanel,
   trackingPanel,
+  initialEdit = false,
 }: {
   task: TimeTask;
   detail: TimeTaskDetail;
@@ -285,6 +330,7 @@ export function TaskCard({
   placement?: TaskCardPlacement;
   descriptionDrafts?: Map<string, TaskDescriptionDraft>;
   statusDisabled?: boolean;
+  statusFeedback?: ReactNode;
   blockers?: { id: string; label: string }[];
   save: SaveAction;
   resetError: () => void;
@@ -292,6 +338,7 @@ export function TaskCard({
   taskFeatures?: ReactNode;
   planningPanel?: ReactNode;
   trackingPanel?: ReactNode;
+  initialEdit?: boolean;
 }) {
   const t = useTranslations("time.task");
   const editorText = useTranslations("time.taskEditor");
@@ -322,6 +369,13 @@ export function TaskCard({
     resetError,
     descriptionDrafts,
   });
+  const startedEditing = useRef(false);
+  const startEditing = control.start;
+  useEffect(() => {
+    if (!initialEdit || !canSave || startedEditing.current) return;
+    startedEditing.current = true;
+    startEditing();
+  }, [initialEdit, canSave, startEditing]);
   const { editor, stale, saving, changeField, changePlacement } = control;
   const editablePlacement = Boolean(placement && !parentId);
   const selectedTeam = editor?.placement.team_id ?? teamId;
@@ -461,6 +515,7 @@ export function TaskCard({
             {[team, project, direction].filter(Boolean).join(" · ")}
           </SheetDescription>
         </SheetHeader>
+        {statusFeedback}
         <TaskSelect
           label={t("status")}
           value={detail.state_id}
