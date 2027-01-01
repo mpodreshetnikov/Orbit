@@ -256,6 +256,31 @@ describe("task pointer sorting", () => {
     expect(scrollBy).toHaveBeenNthCalledWith(2, { top: 1, behavior: "instant" });
   });
 
+  it("updates a stationary preview as rows and gaps scroll under the pointer", () => {
+    const { handle, resolveDrop, previewChanged, drop } = show();
+    const frame = vi.mocked(window.requestAnimationFrame);
+    const mouse = { pointerId: 7, pointerType: "mouse", button: 0, clientX: 24 };
+    fireEvent.pointerDown(handle, { ...mouse, clientY: 100 });
+    fireEvent.pointerMove(handle, { ...mouse, clientY: 190 });
+    const next = { ...drop, id: "next" };
+    const before = { ...next, zone: "before" };
+    for (const destination of [
+      next,
+      before,
+      { ...before, markerId: "parent" },
+      undefined,
+      undefined,
+      drop,
+    ]) {
+      resolveDrop.mockReturnValue(destination);
+      act(() => frame.mock.calls.at(-1)?.[0](0));
+      expect(previewChanged).toHaveBeenLastCalledWith(
+        expect.objectContaining({ drop: destination }),
+      );
+    }
+    fireEvent.pointerCancel(handle, mouse);
+  });
+
   it("uses the latest destination and callback and drops nothing over a gap", () => {
     const { handle, hitTest, update, resolveDrop, commitDrop, drop } = show();
     const frame = vi.mocked(window.requestAnimationFrame);

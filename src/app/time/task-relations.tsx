@@ -156,15 +156,17 @@ export function TaskRelations({
     return [{ relation, other, mode }];
   });
 
-  function addRelation() {
-    if (!target?.editable || !editable || busy || offline) return;
+  const link =
+    target?.editable && editable && !busy && !offline ? () => addRelation(target.task) : undefined;
+
+  function addRelation(other: TimeTask) {
     const reverse = mode === "blockedBy";
-    const anchor = reverse ? target.task : task;
+    const anchor = reverse ? other : task;
     void save({
       type: "addRelation",
       taskId: anchor.id,
       revision: anchor.revision,
-      relatedId: reverse ? task.id : target.task.id,
+      relatedId: reverse ? task.id : other.id,
       relation: reverse ? "blocks" : mode,
     }).then((success) => {
       if (success) setAdding(false);
@@ -272,7 +274,7 @@ export function TaskRelations({
               <Button variant="outline" disabled={busy} onClick={() => setAdding(false)}>
                 {common("cancel")}
               </Button>
-              <Button disabled={!target?.editable || busy || offline} onClick={addRelation}>
+              <Button disabled={!link} onClick={link}>
                 {t("linkTask")}
               </Button>
             </div>
@@ -301,13 +303,15 @@ export function TaskParentPicker({
   const t = useTranslations("time.task");
   const common = useTranslations("common");
   const [selected, setSelected] = useState<string>();
+  const parent = choices.find((choice) => choice.task.id === selected);
+  const confirm =
+    parent && !busy
+      ? async () => {
+          if (await save(parent.task.id)) close();
+        }
+      : undefined;
   return (
-    <Dialog
-      open
-      onOpenChange={(open) => {
-        if (!open && !busy) close();
-      }}
-    >
+    <Dialog open onOpenChange={busy ? undefined : close}>
       <DialogContent className="max-h-[90dvh] w-[calc(100%-2rem)] overflow-y-auto rounded-xl p-5">
         <DialogHeader>
           <DialogTitle>{t("makeSubtask")}</DialogTitle>
@@ -328,15 +332,7 @@ export function TaskParentPicker({
           <Button variant="outline" disabled={busy} onClick={close}>
             {common("cancel")}
           </Button>
-          <Button
-            disabled={busy || !selected || !choices.some((choice) => choice.task.id === selected)}
-            onClick={() => {
-              if (selected)
-                void save(selected).then((success) => {
-                  if (success) close();
-                });
-            }}
-          >
+          <Button disabled={!confirm} onClick={confirm}>
             {t("confirmParent")}
           </Button>
         </div>

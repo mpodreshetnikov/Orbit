@@ -239,6 +239,25 @@ it("links a blocker from its own revision and preserves the dialog after a faile
   expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
 });
 
+it("dismisses a parent choice on Escape without moving the task", () => {
+  const close = vi.fn();
+  const save = vi.fn();
+  show(
+    <TaskParentPicker
+      workspaceId="w"
+      choices={[peer]}
+      busy={false}
+      error={null}
+      close={close}
+      save={save}
+    />,
+  );
+  click(/Prepare release/);
+  fireEvent.keyDown(document, { key: "Escape" });
+  expect(close).toHaveBeenCalledOnce();
+  expect(save).not.toHaveBeenCalled();
+});
+
 it("requires a parent still present in the picker and closes only after a successful save", async () => {
   const close = vi.fn();
   const save = vi
@@ -405,6 +424,7 @@ it("keeps an open relation picker from saving after editability or connectivity 
   expect(link()).toBeEnabled();
 
   rerender(<TaskRelations {...props} editable={false} />);
+  expect(link()).toBeDisabled();
   fireEvent.click(link());
   expect(props.save).not.toHaveBeenCalled();
 

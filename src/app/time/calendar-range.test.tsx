@@ -1,5 +1,10 @@
 import React from "react";
-import { focusManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  focusManager,
+  QueryClient,
+  QueryClientProvider,
+  useIsFetching,
+} from "@tanstack/react-query";
 import {
   act,
   fireEvent,
@@ -517,6 +522,34 @@ it("pauses polling after a failed range read, resumes on retry, and refreshes pl
     await vi.advanceTimersByTimeAsync(6_000);
   });
   expect(requests).toHaveLength(3);
+});
+
+it("keeps ready data during a refresh but shows progress while retrying a failed refresh", async () => {
+  const ready = () => Response.json({ status: "ready", clipped: false });
+  let response = Promise.resolve(ready());
+  respond({ range: () => response });
+  const { result } = renderCalendarHook(() => ({
+    ...useTimeCalendarRange("w", monthRange, viewerDate, ["c"]),
+    fetching: useIsFetching({ queryKey: rangeKey }),
+  }));
+  await waitFor(() => expect(result.current.status).toBe("ready"));
+  const refresh = Promise.withResolvers<Response>();
+  response = refresh.promise;
+  act(() => {
+    void result.current.retry();
+  });
+  await waitFor(() => expect(result.current.fetching).toBe(1));
+  expect(result.current.status).toBe("ready");
+  await act(async () => refresh.resolve(Response.json({}, { status: 503 })));
+  await waitFor(() => expect(result.current.status).toBe("error"));
+  const retry = Promise.withResolvers<Response>();
+  response = retry.promise;
+  act(() => {
+    void result.current.retry();
+  });
+  await waitFor(() => expect(result.current.status).toBe("pending"));
+  await act(async () => retry.resolve(ready()));
+  await waitFor(() => expect(result.current.status).toBe("ready"));
 });
 
 it("returns to loading while retrying a connection error reported by the provider", async () => {

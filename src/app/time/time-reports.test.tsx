@@ -418,8 +418,12 @@ describe("Time reports", () => {
         .getAllByRole("button")
         .map((row) => row.textContent);
     expect(titles()).toEqual(["Zinnias", "Apple trees", "No project"]);
+    const firstProject = button("Zinnias");
+    firstProject.focus();
     fireEvent.change(select("Sort by"), { target: { value: "asc" } });
     expect(titles()).toEqual(["No project", "Apple trees", "Zinnias"]);
+    expect(button("Zinnias")).toBe(firstProject);
+    expect(firstProject).toHaveFocus();
     fireEvent.change(select("Sort by"), { target: { value: "name" } });
     expect(titles()).toEqual(["Apple trees", "No project", "Zinnias"]);
   });
@@ -454,6 +458,9 @@ describe("Time reports", () => {
       0,
       50,
     );
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    expect(button("No project")).toBeVisible();
   });
 
   it("opens a project's records and preserves the report's filters and local times", () => {
