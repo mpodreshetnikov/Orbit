@@ -3,6 +3,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { NextIntlClientProvider } from "next-intl";
+import { renderToString } from "react-dom/server";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { plannerDefaults, type TimePlan } from "@/hooks/use-time-plans";
 import type { TimeWorkspace } from "@/hooks/use-time-workspace";
@@ -666,10 +667,10 @@ it("does not apply planner navigation shortcuts inside a slot editor or with a m
 });
 
 it("retains settings after a failed save and persists the day goal and hidden weekends on retry", async () => {
-  let available = false;
+  const failedSaves = [failure("503", 503), failure("PT409", 409)];
   const requests = backend({
     respond: ({ endpoint }) =>
-      endpoint === "time_save_planner_preferences" && !available ? failure("503", 503) : undefined,
+      endpoint === "time_save_planner_preferences" ? failedSaves.shift() : undefined,
   });
   const user = show({ view: "week" });
   const grid = within(await screen.findByRole("region", { name: "Week calendar" }));
@@ -688,7 +689,13 @@ it("retains settings after a failed save and persists the day goal and hidden we
   );
   expect(minutes).toHaveValue(315);
   expect(weekends).toBeChecked();
-  available = true;
+  await user.click(settings.getByRole("button", { name: "Save" }));
+  await waitFor(() => expect(requests("time_save_planner_preferences")).toHaveLength(2));
+  expect(await settings.findByRole("alert")).toHaveTextContent(
+    "Could not save the planner change.",
+  );
+  expect(minutes).toHaveValue(315);
+  expect(weekends).toBeChecked();
   await user.click(settings.getByRole("button", { name: "Save" }));
   await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
   const meters = grid.getAllByRole("meter", { name: "Day goal" });
@@ -697,7 +704,7 @@ it("retains settings after a failed save and persists the day goal and hidden we
   expect(grid.queryByRole("button", { name: "Add slot · 2028-03-18" })).not.toBeInTheDocument();
   expect(localStorage.getItem("time:calendar:hide-weekends:w:ana")).toBe("1");
   expect(requests("time_save_planner_preferences")).toEqual(
-    Array(2).fill({ p_workspace_id: "w", p_patch: { goal_minutes: 315 } }),
+    Array(3).fill({ p_workspace_id: "w", p_patch: { goal_minutes: 315 } }),
   );
 });
 
@@ -705,6 +712,7 @@ it("filters slots by source, team, project and planner owner", async () => {
   backend({
     plans: [
       plan("draft", null, { kind: "task", task_id: "draft", estimate_minutes: 40 }),
+      plan("home-meeting", "Home meeting", { estimate_minutes: 15 }),
       plan("orbit", "Orbit meeting", { team_id: "office", estimate_minutes: 25 }),
       plan("google", "Google meeting", {
         team_id: "office",
@@ -729,8 +737,13 @@ it("filters slots by source, team, project and planner owner", async () => {
   await user.selectOptions(select("Team"), "home");
   expect(screen.queryByRole("button", { name: "Google meeting" })).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Orbit meeting" })).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Home meeting" })).toBeVisible();
   await user.selectOptions(select("Project"), "budget");
-  expect(screen.getByRole("status")).toHaveTextContent("Week plan · 0/1 done40 min");
+  expect(screen.queryByRole("button", { name: "Home meeting" })).not.toBeInTheDocument();
+  expect(screen.getByRole("status")).toHaveTextContent(/^Week plan · 0\/1 done40 min$/);
+  expect(screen.getByRole("button", { name: /^Planner filters/ })).toHaveTextContent(
+    /^Planner filters\s*2$/,
+  );
   await user.selectOptions(select("Project"), "");
   await user.selectOptions(select("Team"), "");
   expect(
@@ -798,6 +811,7 @@ it("moves slots directly on a workday and asks for confirmation when dropping pa
       p_action: { type: "move", plan_date: "2028-03-16" },
     },
   ]);
+  expect(screen.queryByText(messages.time.planner.removed)).not.toBeInTheDocument();
 
   fireEvent.dragStart(list.getByRole("button", { name: "Budget task" }), {
     dataTransfer: transfer,
@@ -1203,6 +1217,12 @@ it("keeps slot writes scoped while a move is pending and reports a stale revisio
     ]),
   );
   expect(button("Week")).toBeDisabled();
+  fireEvent.keyDown(screen.getByRole("region", { name: messages.time.planner.weekHeading }), {
+    key: "1",
+  });
+  expect(new URLSearchParams(location.search).get("view")).toBe("list");
+  expect(button(messages.time.planner.byDays)).toHaveAttribute("aria-pressed", "true");
+  expect(request("time_save_planner_preferences")).toEqual([]);
   setData.mockClear();
   fireEvent.dragStart(editable, { dataTransfer: transfer });
   fireEvent.drop(button("Friday, March 17"), { dataTransfer: transfer });
@@ -1212,6 +1232,188 @@ it("keeps slot writes scoped while a move is pending and reports a stale revisio
   expect(await screen.findByRole("alert")).toHaveTextContent(messages.time.planner.stale);
   expect(button("Week")).toBeEnabled();
   expect(editable).toBeVisible();
+});
+
+it("renders the default planner controls on the server without browser preferences", () => {
+  const browser = window;
+  browser.history.replaceState(null, "", "/time?section=planner&view=month&calendar=connected");
+  localStorage.setItem("time:calendar:view:w:ana", "day");
+  vi.stubGlobal("window", undefined);
+  let html: string;
+  try {
+    html = renderToString(
+      <QueryClientProvider client={new QueryClient()}>
+        <NextIntlClientProvider locale="en" timeZone="UTC" messages={messages}>
+          <WeekPlanner data={workspace} initialDate={today} />
+        </NextIntlClientProvider>
+      </QueryClientProvider>,
+    );
+  } finally {
+    vi.stubGlobal("window", browser);
+  }
+  const container = document.createElement("div");
+  container.innerHTML = html;
+  const markup = within(container);
+  expect(markup.getByRole("button", { name: messages.time.planner.week })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  expect(markup.getByRole("button", { name: messages.time.planner.dayView })).toHaveAttribute(
+    "aria-pressed",
+    "false",
+  );
+  expect(markup.queryByRole("dialog")).not.toBeInTheDocument();
+});
+
+it("keeps day navigation and its task list scoped to the selected date", async () => {
+  const requests = backend({
+    plans: [
+      plan("current", "Roadmap review", { estimate_minutes: 25, notes: "Review the scope" }),
+      plan("tomorrow", "Design review", { plan_date: "2028-03-16", estimate_minutes: 50 }),
+    ],
+  });
+  show({ view: "day" });
+  const navigation = within(
+    screen.getByRole("group", { name: messages.time.planner.calendarNavigation }),
+  );
+  expect(navigation.getByRole("button", { name: messages.time.planner.today })).toBeVisible();
+  expect(
+    navigation.queryByRole("button", { name: messages.time.planner.nextWeek }),
+  ).not.toBeInTheDocument();
+  const day = async () =>
+    within(await screen.findByRole("list", { name: messages.time.planner.daySlots }));
+  const firstDay = await day();
+  expect(firstDay.getByRole("button", { name: "Roadmap review" })).toBeVisible();
+  expect(firstDay.getByText("Review the scope")).toBeVisible();
+  expect(firstDay.queryByText("Design review")).not.toBeInTheDocument();
+  expect(screen.getByRole("status")).toHaveTextContent(/^Day plan · 0\/1 done25 min$/);
+  expect(screen.getByText("March 15, 2028", { exact: true })).toHaveAttribute(
+    "aria-live",
+    "polite",
+  );
+  fireEvent.click(navigation.getByRole("button", { name: messages.time.planner.followingPeriod }));
+  const nextDay = await day();
+  expect(await nextDay.findByRole("button", { name: "Design review" })).toBeVisible();
+  expect(nextDay.queryByText("Roadmap review")).not.toBeInTheDocument();
+  expect(screen.getByRole("status")).toHaveTextContent(/^Day plan · 0\/1 done50 min$/);
+  fireEvent.click(navigation.getByRole("button", { name: messages.time.planner.previousPeriod }));
+  expect(await (await day()).findByText("Review the scope")).toBeVisible();
+  expect(requests("time_save_planner_preferences")).toEqual([]);
+});
+
+it("opens an add-slot form for the selected date and keeps the planner on the saved date", async () => {
+  const entries: TimePlan[] = [];
+  const requests = backend({
+    plans: entries,
+    respond: ({ endpoint, fields }) => {
+      if (endpoint !== "time_create_plan") return;
+      const { title, plan_date } = fields.p_fields as { title: string; plan_date: string };
+      const entry = plan("meeting", title, { plan_date });
+      entries.push(entry);
+      return Response.json(entry);
+    },
+  });
+  show({ view: "day", date: "2028-03-16" });
+  await screen.findByRole("region", { name: messages.time.planner.dayGrid });
+  fireEvent.click(button(messages.time.planner.add));
+  const editor = within(await screen.findByRole("dialog", { name: messages.time.planner.add }));
+  const date = editor.getByLabelText(messages.time.planner.date);
+  expect(date).toHaveValue("2028-03-16");
+  fireEvent.change(date, { target: { value: "2028-03-17" } });
+  fireEvent.change(editor.getByRole("combobox", { name: messages.time.planner.slotType }), {
+    target: { value: "meeting" },
+  });
+  fireEvent.change(editor.getByRole("textbox", { name: messages.time.planner.slotTitle }), {
+    target: { value: "Planning review" },
+  });
+  fireEvent.click(editor.getByRole("button", { name: messages.time.planner.save }));
+  await waitFor(() => expect(new URLSearchParams(location.search).get("date")).toBe("2028-03-17"));
+  const day = within(await screen.findByRole("region", { name: messages.time.planner.dayGrid }));
+  expect(await day.findByRole("button", { name: "Planning review" })).toBeVisible();
+  expect(requests("time_create_plan")).toEqual([
+    expect.objectContaining({
+      p_workspace_id: workspace.workspace.id,
+      p_fields: expect.objectContaining({
+        title: "Planning review",
+        kind: "meeting",
+        plan_date: "2028-03-17",
+        member_id: me.id,
+      }),
+    }),
+  ]);
+});
+
+it("keeps Google range requests aligned with extended agenda days", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => Response.json({ enabled: true })),
+  );
+  const requests = backend({
+    plans: [
+      plan("earlier", "Earlier Google event", {
+        plan_date: "2028-03-11",
+        source: "calendar",
+        time_mode: "all_day",
+      }),
+    ],
+    respond: ({ endpoint }) => {
+      if (endpoint === "time_calendar_list_accounts")
+        return Response.json([{ id: "account", status: "active", settings: { backfill_days: 0 } }]);
+      if (endpoint === "time_calendar_list_calendars")
+        return Response.json([
+          {
+            id: "calendar",
+            account_id: "account",
+            state: "active",
+            read_enabled: true,
+            visible_in_view: true,
+          },
+        ]);
+      if (endpoint === "time_calendar_request_range")
+        return Response.json({ status: "outside", clipped: false });
+    },
+  });
+  show({ view: "list", date: "2028-03-20" });
+  fireEvent.click(
+    await screen.findByRole("button", { name: messages.time.planner.loadEarlierDays }),
+  );
+  await screen.findByText(messages.time.googleCalendar.rangeOutside);
+  expect(requests("time_calendar_request_range")).toEqual([
+    { p_workspace_id: "w", p_from: "2028-03-13", p_to: "2028-03-26" },
+  ]);
+  fireEvent.click(button(messages.time.planner.loadEarlierDays));
+  const earlierDay = await screen.findByText(/^Saturday, March 11/);
+  await userEvent.click(earlierDay);
+  expect(await screen.findByRole("button", { name: "Earlier Google event" })).toBeVisible();
+  await waitFor(() =>
+    expect(requests("time_calendar_request_range")).toEqual([
+      { p_workspace_id: "w", p_from: "2028-03-13", p_to: "2028-03-26" },
+      { p_workspace_id: "w", p_from: "2028-03-06", p_to: "2028-03-26" },
+    ]),
+  );
+});
+
+it("keeps planner trash loading until the linked task catalog succeeds or fails", async () => {
+  const tasks = Promise.withResolvers<Response>();
+  const requests = backend({
+    plans: [plan("removed", null, { kind: "task", task_id: "draft", deleted_at: today })],
+    respond: ({ endpoint }) => (endpoint === "time_tasks" ? tasks.promise : undefined),
+  });
+  show({ view: "list" });
+  fireEvent.click(button(messages.time.planner.trash));
+  const trash = within(screen.getByRole("dialog", { name: messages.time.planner.trash }));
+  await waitFor(() => expect(requests("time_plans")).toHaveLength(1));
+  expect(trash.getByRole("status")).toHaveTextContent(messages.common.loading);
+  expect(trash.queryByText(messages.time.planner.emptyPeriodTrash)).not.toBeInTheDocument();
+  tasks.resolve(failure("503", 503));
+  expect(await trash.findByRole("alert")).toHaveTextContent(messages.time.planner.loadError);
+  expect(trash.queryByRole("status")).not.toBeInTheDocument();
+  fireEvent.keyDown(trash.getByRole("button", { name: messages.common.close }), { key: "Escape" });
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  expect(await screen.findByText(messages.time.planner.loadError)).toBeVisible();
+  expect(
+    screen.queryByRole("button", { name: messages.time.planner.loadEarlierDays }),
+  ).not.toBeInTheDocument();
 });
 
 it("falls back to workspace dates and saved agenda preferences when browser storage is blocked", async () => {
@@ -1244,6 +1446,11 @@ it("falls back to workspace dates and saved agenda preferences when browser stor
     );
     expect(button(messages.time.planner.byDays)).toHaveAttribute("aria-pressed", "true");
     expect(request("time_save_planner_preferences")).toEqual([]);
+    fireEvent.click(button(messages.time.planner.week));
+    const week = within(
+      await screen.findByRole("region", { name: messages.time.planner.weekGrid }),
+    );
+    expect(week.getAllByRole("meter", { name: messages.time.planner.dayGoal })).toHaveLength(7);
   } finally {
     blocked.mockRestore();
   }
@@ -1337,55 +1544,64 @@ it("cleans up the portrait listener on unmount", async () => {
   expect(removeEventListener).toHaveBeenCalledExactlyOnceWith("change", handler);
 });
 
-it("updates an open calendar slot after refresh and moves conflict review to calendar settings", async () => {
-  const entry = plan("calendar-item", "Shared review", {
-    source: "calendar",
-    calendar: {
-      link_id: "link",
-      calendar_id: "calendar",
-      state: "synced",
-      can_write: true,
-      visible_in_view: true,
-    },
-  });
-  const cache = new QueryClient();
-  backend({
-    plans: [entry],
-    respond: ({ endpoint }) => {
-      if (
-        [
-          "time_calendar_list_accounts",
-          "time_calendar_list_calendars",
-          "time_calendar_list_conflicts",
-        ].includes(endpoint)
-      )
-        return Response.json([]);
-    },
-  });
-  vi.stubGlobal(
-    "fetch",
-    vi.fn(async () => Response.json({ enabled: true })),
-  );
-  show({ view: "week", cache });
-  fireEvent.click(await screen.findByRole("button", { name: "Shared review" }));
-  const editor = within(await screen.findByRole("dialog", { name: "Edit slot" }));
-  expect(await editor.findByRole("textbox", { name: "Title" })).toHaveValue("Shared review");
-  expect(editor.getByText("Google Calendar · Synced")).toBeVisible();
+it.each(["slot button", "deep link"] as const)(
+  "updates a calendar slot opened by %s after refresh and keeps it dismissed after conflict review",
+  async (entryPoint) => {
+    const entry = plan("calendar-item", "Shared review", {
+      source: "calendar",
+      calendar: {
+        link_id: "link",
+        calendar_id: "calendar",
+        state: "synced",
+        can_write: true,
+        visible_in_view: true,
+      },
+    });
+    const cache = new QueryClient();
+    backend({
+      plans: [entry],
+      respond: ({ endpoint }) => {
+        if (
+          [
+            "time_calendar_list_accounts",
+            "time_calendar_list_calendars",
+            "time_calendar_attention",
+          ].includes(endpoint)
+        )
+          return Response.json([]);
+      },
+    });
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => Response.json({ enabled: true })),
+    );
+    show({ view: "week", cache, initialPlanId: entryPoint === "deep link" ? entry.id : undefined });
+    if (entryPoint === "slot button")
+      fireEvent.click(await screen.findByRole("button", { name: "Shared review" }));
+    const editor = within(await screen.findByRole("dialog", { name: "Edit slot" }));
+    expect(await editor.findByRole("textbox", { name: "Title" })).toHaveValue("Shared review");
+    expect(editor.getByText("Google Calendar · Synced")).toBeVisible();
 
-  entry.calendar = { ...entry.calendar!, state: "conflict", can_write: true };
-  entry.is_read_only = true;
-  await act(() => cache.invalidateQueries({ queryKey: ["time-plans"] }));
-  const review = await editor.findByRole("button", {
-    name: messages.time.googleCalendar.reviewConflict,
-  });
-  expect(editor.getByText("Google Calendar · Changes need review")).toBeVisible();
-  expect(editor.getByRole("textbox", { name: "Title" })).toBeDisabled();
-  fireEvent.click(review);
-  expect(
-    await screen.findByRole("dialog", { name: messages.time.googleCalendar.title }),
-  ).toBeVisible();
-  expect(screen.queryByRole("dialog", { name: "Edit slot" })).not.toBeInTheDocument();
-});
+    entry.calendar = { ...entry.calendar!, state: "conflict", can_write: true };
+    entry.is_read_only = true;
+    await act(() => cache.invalidateQueries({ queryKey: ["time-plans"] }));
+    const review = await editor.findByRole("button", {
+      name: messages.time.googleCalendar.reviewConflict,
+    });
+    expect(editor.getByText("Google Calendar · Changes need review")).toBeVisible();
+    expect(editor.getByRole("textbox", { name: "Title" })).toBeDisabled();
+    fireEvent.click(review);
+    const calendar = within(
+      await screen.findByRole("dialog", { name: messages.time.googleCalendar.title }),
+    );
+    expect(
+      calendar.getByRole("heading", { name: messages.time.googleCalendar.title }),
+    ).toBeVisible();
+    fireEvent.click(calendar.getByRole("button", { name: messages.common.close }));
+    expect(screen.queryByRole("dialog", { name: "Edit slot" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Shared review" })).toBeVisible();
+  },
+);
 
 it("uses the stored weekend preference in month view and discards a canceled edit", async () => {
   const key = "time:calendar:hide-weekends:w:ana";
@@ -1415,6 +1631,14 @@ it("uses the stored weekend preference in month view and discards a canceled edi
   await user.click(settings.getByRole("button", { name: messages.common.cancel }));
   expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   expect(localStorage.getItem(key)).toBe("1");
+  expect(request("time_save_planner_preferences")).toEqual([]);
+  fireEvent.click(button(messages.time.planner.settings));
+  const reopened = within(screen.getByRole("dialog", { name: messages.time.planner.settings }));
+  expect(
+    reopened.getByRole("checkbox", { name: messages.time.planner.hideWeekends }),
+  ).toBeChecked();
+  await user.keyboard("{Escape}");
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   expect(request("time_save_planner_preferences")).toEqual([]);
 });
 

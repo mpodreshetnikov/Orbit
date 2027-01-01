@@ -374,6 +374,7 @@ export function WeekPlanner({
   }
 
   function changeView(next: CalendarView, date = selected) {
+    if (mutation.isPending) return;
     setView(next);
     if (weekDates(date)[0] !== weekDates(selected)[0]) setExtended({ earlier: 0, later: 0 });
     setSelected(date);
@@ -843,7 +844,7 @@ export function WeekPlanner({
         <CalendarSettingsDialog
           data={data}
           enabled={calendarEnabled}
-          checking={calendarAvailability.isPending && !calendarAvailability.isError}
+          checking={calendarAvailability.isPending}
           feedback={calendarResult}
           onClose={() => {
             setCalendarOpen(false);
