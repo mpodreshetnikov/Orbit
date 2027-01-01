@@ -217,7 +217,7 @@ export function useTimeCatalogMutation(workspaceId: string) {
       const auth = await authorization(db, userId);
       const { data, error } = await write(db, workspaceId, action).setHeader("Authorization", auth);
       if (error) throw new TimeCatalogError(error.code);
-      return action.type === "createProject" && typeof data === "string" ? data : undefined;
+      return action.type === "createProject" ? data : undefined;
     },
     onSettled: async (_data, error) => {
       if (!error) {

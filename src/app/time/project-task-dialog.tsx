@@ -3,9 +3,9 @@
 import React, { useState } from "react";
 import { useTranslations } from "next-intl";
 import { useTimeCatalog } from "@/hooks/use-time-catalog";
-import { TimeTaskError, useTimeTaskMutation, type TimeTaskAction } from "@/hooks/use-time-tasks";
+import { TimeTaskError, useTimeTaskMutation } from "@/hooks/use-time-tasks";
 import type { TimeWorkspace } from "@/hooks/use-time-workspace";
-import { TaskCreateDialog, useTaskOffline } from "./task-dialog";
+import { TaskCreateDialog, useTaskOffline, type TaskCreateSubmission } from "./task-dialog";
 import { availableTaskDirections } from "./task-views";
 import { TimeTaskOverlay } from "./tasks";
 
@@ -30,9 +30,7 @@ export function ProjectTaskDialog({ taskId, ...props }: ProjectTaskDialogProps) 
         onClose={props.onClose}
       />
     );
-  return (
-    <ProjectTaskCreateDialog key={`${props.projectId}/${props.directionId ?? ""}`} {...props} />
-  );
+  return <ProjectTaskCreateDialog key={`${props.projectId}/${props.directionId}`} {...props} />;
 }
 
 function ProjectTaskCreateDialog({
@@ -48,12 +46,13 @@ function ProjectTaskCreateDialog({
   const mutation = useTimeTaskMutation(data.workspace.id);
   const offline = useTaskOffline();
   const [chooseTeamAgain, setChooseTeamAgain] = useState(false);
-  const project = catalog.isError
-    ? undefined
-    : catalog.data?.projects.find(({ id, deleted_at }) => id === projectId && !deleted_at);
-  const openProject = project && project.status !== "completed" && project.status !== "canceled";
+  const catalogData = catalog.isError ? undefined : catalog.data;
+  const project = catalogData?.projects.find(
+    ({ id, deleted_at, status }) =>
+      id === projectId && !deleted_at && status !== "completed" && status !== "canceled",
+  );
   const linkedTeams = new Set(
-    catalog.data?.teams.filter((link) => link.project_id === projectId).map((link) => link.team_id),
+    catalogData?.teams.filter((link) => link.project_id === projectId).map((link) => link.team_id),
   );
   const memberTeams = new Set(
     data.links.filter((link) => link.member_id === data.me.id).map((link) => link.team_id),
@@ -63,23 +62,22 @@ function ProjectTaskCreateDialog({
     data.me.status === "active" &&
     ["member", "admin", "owner"].includes(data.me.role);
   const teams =
-    openProject && canWrite
+    project && canWrite
       ? data.teams.filter(
           (team) => !team.archived_at && memberTeams.has(team.id) && linkedTeams.has(team.id),
         )
       : [];
   const projectDirections =
-    catalog.data?.directions.filter((direction) => direction.project_id === projectId) ?? [];
+    catalogData?.directions.filter((direction) => direction.project_id === projectId) ?? [];
   const directions = availableTaskDirections(
     projectDirections,
     new Map(projectDirections.map((direction) => [direction.id, direction])),
   );
 
-  async function save(action: TimeTaskAction) {
-    if (action.type !== "create") return false;
+  async function save(action: TaskCreateSubmission) {
     try {
       const id = await mutation.mutateAsync({ ...action, requireLinkedProjectTeam: true });
-      if (id) onCreated?.(id, action.fields?.direction_id ?? undefined);
+      if (id) onCreated?.(id, action.fields.direction_id ?? undefined);
       return true;
     } catch (error) {
       if (error instanceof TimeTaskError && error.code === "PT409") setChooseTeamAgain(true);
@@ -91,7 +89,7 @@ function ProjectTaskCreateDialog({
     ? t("projectTeamUnavailable")
     : catalog.isError
       ? catalogText("loadError")
-      : catalog.data && !openProject
+      : catalogData && !project
         ? t("unavailableProject")
         : mutation.isError
           ? t("saveError")
@@ -101,7 +99,7 @@ function ProjectTaskCreateDialog({
     <TaskCreateDialog
       initial={{ projectId, directionId }}
       teams={teams}
-      projects={openProject ? [project] : []}
+      projects={project ? [project] : []}
       directions={directions}
       projectScope={{
         chooseTeamAgain,
