@@ -129,6 +129,12 @@ describe("use-checkups", () => {
     await waitFor(() => expect(completions.result.current.isSuccess).toBe(true));
     await waitFor(() => expect(forCondition.result.current.isSuccess).toBe(true));
 
+    expect(completions.queryClient.getQueryData(["checkup-completions", "checkup-1"])).toEqual(
+      completions.result.current.data,
+    );
+    expect(
+      forCondition.queryClient.getQueryData(["checkups-for-condition", "cond-1"]),
+    ).toMatchObject([{ id: "checkup-1" }]);
     expect(completions.result.current.data?.[0]).toEqual(
       expect.objectContaining({
         id: "completion-1",
@@ -164,11 +170,14 @@ describe("use-checkups", () => {
     createHook.queryClient.setQueryData(otherListKey, []);
     updateHook.queryClient.setQueryData(detailKey, checkupItemRow());
 
+    const invalidate = vi.spyOn(updateHook.queryClient, "invalidateQueries");
     await act(async () => {
       const created = await createHook.result.current.mutateAsync({
         person_id: "person-1",
         title: "Blood test",
         category: "lab",
+        why_text: "monitor",
+        notes: "review",
         schedule: { cadence: "yearly" },
       } as unknown as import("@/types").CreateCheckupItemInput);
       expect(created.reminder_days_before).toEqual([7, 1]);
@@ -179,14 +188,23 @@ describe("use-checkups", () => {
       });
       expect(updated).toMatchObject({ id: "checkup-1", title: "Updated", notes: "n" });
     });
+    expect(invalidate.mock.calls.map(([filter]) => filter?.queryKey)).toEqual(
+      expect.arrayContaining([
+        ["checkup-item", "checkup-1"],
+        ["checkup-items", "person-1"],
+        ["checkups-for-condition"],
+      ]),
+    );
 
     expect(builder.insert).toHaveBeenCalledWith(
       expect.objectContaining({
         person_id: "person-1",
+        why_text: "monitor",
+        notes: "review",
         reminder_days_before: [7],
       }),
     );
-    expect(builder.update).toHaveBeenCalledWith({ title: "Updated", notes: "n" });
+    expect(builder.update.mock.calls[0][0]).toStrictEqual({ title: "Updated", notes: "n" });
     expect(createHook.queryClient.getQueryState(listKey)?.isInvalidated).toBe(true);
     expect(createHook.queryClient.getQueryState(otherListKey)?.isInvalidated).toBe(false);
     expect(updateHook.queryClient.getQueryState(detailKey)?.isInvalidated).toBe(true);
@@ -218,20 +236,33 @@ describe("use-checkups", () => {
     completeHook.queryClient.setQueryData(otherCompletionsKey, []);
     updateHook.queryClient.setQueryData(checkupKey, checkupItemRow());
 
+    const invalidate = vi.spyOn(updateHook.queryClient, "invalidateQueries");
     await act(async () => {
       await completeHook.result.current.mutateAsync({
         checkup_item_id: "checkup-1",
-        done_at: "2026-01-01T10:11:12.000Z",
+        done_at: " 2026-01-01T10:11:12.000Z ",
+        note: "done",
+        evidence_record_id: "r",
       } as unknown as import("@/types").CreateCheckupCompletionInput);
       await updateHook.result.current.mutateAsync({
         id: "completion-1",
         updates: { done_at: "2026-02-01T12:00:00.000Z", note: "updated" },
       } as { id: string; updates: UpdateCheckupCompletionInput });
     });
+    expect(invalidate.mock.calls.map(([filter]) => filter?.queryKey)).toEqual(
+      expect.arrayContaining([
+        ["checkup-completions", "checkup-1"],
+        ["checkup-item", "checkup-1"],
+        ["checkup-items"],
+        ["checkups-for-condition"],
+      ]),
+    );
 
     expect(builder.insert).toHaveBeenCalledWith(
       expect.objectContaining({
         done_at: "2026-01-01",
+        note: "done",
+        evidence_record_id: "r",
       }),
     );
     expect(builder.update).toHaveBeenCalledWith({
@@ -258,6 +289,8 @@ describe("use-checkups", () => {
     deleteCompletion.queryClient.setQueryData(completionsKey, [{ id: "completion-1" }]);
     deleteItem.queryClient.setQueryData(listKey, [checkupItemRow()]);
 
+    const invalidateCompletion = vi.spyOn(deleteCompletion.queryClient, "invalidateQueries");
+    const invalidateItem = vi.spyOn(deleteItem.queryClient, "invalidateQueries");
     await act(async () => {
       await deleteCompletion.result.current.mutateAsync({
         id: "completion-1",
@@ -268,6 +301,21 @@ describe("use-checkups", () => {
         personId: "person-1",
       });
     });
+    expect(invalidateItem.mock.calls.map(([filter]) => filter?.queryKey)).toEqual(
+      expect.arrayContaining([
+        ["checkup-item", "checkup-1"],
+        ["checkup-items", "person-1"],
+        ["checkups-for-condition"],
+      ]),
+    );
+    expect(invalidateCompletion.mock.calls.map(([filter]) => filter?.queryKey)).toEqual(
+      expect.arrayContaining([
+        ["checkup-completions", "checkup-1"],
+        ["checkup-item", "checkup-1"],
+        ["checkup-items"],
+        ["checkups-for-condition"],
+      ]),
+    );
 
     expect(completions.delete).toHaveBeenCalledTimes(1);
     expect(completions.eq).toHaveBeenCalledWith("id", "completion-1");
@@ -476,4 +524,135 @@ describe("use-checkups", () => {
       }),
     ).rejects.toThrow("delete item failed");
   });
+});
+
+it("separates overdue, due today, paused, undated and unrelated items in the cache", async () => {
+  const today = new Date().toISOString().slice(0, 10);
+  const data = [
+    checkupItemRow({ id: "past", next_due_at: "2001-01-01" }),
+    checkupItemRow({ id: "today", next_due_at: today, why_links: [] }),
+    checkupItemRow({
+      id: "later",
+      next_due_at: "2090-01-01",
+      why_links: [{ type: "condition", id: "other" }],
+    }),
+    checkupItemRow({ id: "paused", next_due_at: "2001-01-01", status: "paused" }),
+    checkupItemRow({ id: "none", next_due_at: null }),
+  ];
+  const b = createQueryBuilder({ data, error: null });
+  createClientMock.mockReturnValue({ from: () => b });
+  const { useCheckupItems } = await import("./use-checkups");
+  const { queryClient, result } = renderHookWithQueryClient(() => [
+    useCheckupItems("p", { dueWindow: "overdue" }),
+    useCheckupItems("p", { dueWindow: "upcoming" }),
+    useCheckupItems("p", { conditionId: "cond-1" }),
+    useCheckupItems("p"),
+  ]);
+  await waitFor(() =>
+    expect(result.current.map((q) => q.data?.map((x) => x.id))).toEqual([
+      ["past"],
+      ["today", "later"],
+      ["past", "paused", "none"],
+      data.map((x) => x.id),
+    ]),
+  );
+  expect(queryClient.getQueryData(["checkup-items", "p", { dueWindow: "overdue" }])).toMatchObject([
+    { id: "past" },
+  ]);
+  expect(b.order).toHaveBeenCalledWith("created_at", { ascending: false });
+  expect(b.eq.mock.calls).toEqual(Array(4).fill(["person_id", "p"]));
+});
+
+it("uses separate detail and condition caches even with no linked items", async () => {
+  const b = createQueryBuilder({ data: checkupItemRow(), error: null });
+  createClientMock.mockReturnValue({
+    from: () => b,
+    rpc: async () => ({ data: null, error: null }),
+  });
+  const { useCheckupItem, useCheckupsForCondition } = await import("./use-checkups");
+  const { queryClient } = renderHookWithQueryClient(() => [
+    useCheckupItem("checkup-1"),
+    useCheckupsForCondition("c"),
+  ]);
+  await waitFor(() =>
+    expect(queryClient.getQueryData(["checkup-item", "checkup-1"])).toMatchObject({
+      id: "checkup-1",
+    }),
+  );
+  expect(queryClient.getQueryData(["checkups-for-condition", "c"])).toEqual([]);
+});
+
+it("updates only supplied fields, including explicit clears", async () => {
+  const b = createQueryBuilder({ data: checkupItemRow(), error: null });
+  createClientMock.mockReturnValue({ from: () => b });
+  const { useUpdateCheckupItem } = await import("./use-checkups");
+  const { result } = renderHookWithQueryClient(() => useUpdateCheckupItem());
+  const updates: import("@/types").UpdateCheckupItemInput = {
+    category: "lab",
+    schedule: { type: "one_off", due_at: "2027-01-01" },
+    status: "paused",
+    planned_on: null,
+    reminder_days_before: [],
+    why_text: null,
+    why_links: [],
+  };
+  await act(async () => {
+    await result.current.mutateAsync({ id: "checkup-1", updates });
+  });
+  expect(b.update.mock.calls).toStrictEqual([[updates]]);
+});
+
+it("uses today for a blank completion, keeps a note-only edit and reports write errors", async () => {
+  const b = createQueryBuilder({ data: { id: "d", checkup_item_id: "c" }, error: null });
+  createClientMock.mockReturnValue({ from: () => b });
+  const { useCompleteCheckupItem, useUpdateCheckupCompletion } = await import("./use-checkups");
+  const { result } = renderHookWithQueryClient(() => ({
+    create: useCompleteCheckupItem(),
+    edit: useUpdateCheckupCompletion(),
+  }));
+  const create = () => result.current.create.mutateAsync({ checkup_item_id: "c", done_at: "  " });
+  const edit = () => result.current.edit.mutateAsync({ id: "d", updates: { note: "ok" } });
+  await act(async () => {
+    await create();
+    await edit();
+  });
+  expect(b.insert).toHaveBeenCalledWith(
+    expect.objectContaining({ done_at: new Date().toISOString().slice(0, 10) }),
+  );
+  expect(b.update.mock.calls).toStrictEqual([[{ note: "ok" }]]);
+  b.single.mockResolvedValue({ data: null, error: { message: "denied" } });
+  await expect(create()).rejects.toThrow("denied");
+  await expect(edit()).rejects.toThrow("denied");
+});
+
+it("handles malformed creation dates and distinguishes null and omitted dates on edits", async () => {
+  const b = createQueryBuilder({ data: { id: "d", checkup_item_id: "c" }, error: null });
+  createClientMock.mockReturnValue({ from: () => b });
+  const { useCompleteCheckupItem, useUpdateCheckupCompletion } = await import("./use-checkups");
+  const { result } = renderHookWithQueryClient(() => ({
+    create: useCompleteCheckupItem(),
+    edit: useUpdateCheckupCompletion(),
+  }));
+  vi.useFakeTimers({ toFake: ["Date"] });
+  try {
+    vi.setSystemTime(new Date("2026-04-04T12:00:00Z"));
+    await act(async () => {
+      await result.current.create.mutateAsync(JSON.parse('{"checkup_item_id":"c","done_at":123}'));
+      await result.current.edit.mutateAsync({
+        id: "d",
+        updates: JSON.parse('{"note":"keep","done_at":null}'),
+      });
+      await result.current.edit.mutateAsync({
+        id: "d",
+        updates: { note: "next", done_at: undefined },
+      });
+    });
+    expect(b.insert).toHaveBeenCalledWith(expect.objectContaining({ done_at: "2026-04-04" }));
+    expect(b.update.mock.calls).toStrictEqual([
+      [{ note: "keep" }],
+      [{ note: "next", done_at: undefined }],
+    ]);
+  } finally {
+    vi.useRealTimers();
+  }
 });

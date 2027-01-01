@@ -1,4 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { observationQuery } from "@/lib/health/observation-query";
 import type { Database } from "@/types/database";
 
 /**
@@ -67,12 +68,7 @@ export async function searchObservations(
     offset: number;
   },
 ): Promise<ObservationRow[]> {
-  let query = supabase
-    .from("record_observations")
-    .select(OBSERVATION_SELECT)
-    .eq("medical_records.person_id", params.personId)
-    .eq("medical_records.status", "active")
-    .eq("is_applied", true);
+  let query = observationQuery(supabase, params.personId, OBSERVATION_SELECT);
 
   if (params.obsCode) {
     query = query.eq("obs_code", params.obsCode);
@@ -109,12 +105,7 @@ export async function getObservationHistory(
   supabase: SupabaseClient<Database>,
   params: { personId: string; obsCode: string; limit: number },
 ): Promise<ObservationRow[]> {
-  const { data, error } = await supabase
-    .from("record_observations")
-    .select(OBSERVATION_SELECT)
-    .eq("medical_records.person_id", params.personId)
-    .eq("medical_records.status", "active")
-    .eq("is_applied", true)
+  const { data, error } = await observationQuery(supabase, params.personId, OBSERVATION_SELECT)
     .eq("obs_code", params.obsCode)
     .limit(params.limit);
 

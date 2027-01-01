@@ -1,6 +1,7 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
+import { observationQuery } from "@/lib/health/observation-query";
 import { createClient } from "@/lib/supabase";
 import type { ObservationSummary, ObservationHistoryPoint, ObservationStatus } from "@/types";
 import {
@@ -20,13 +21,10 @@ async function fetchPersonObservationHistory(
   const supabase = createClient();
 
   // Applied observations of the person's active records, with the record's date.
-  const { data, error } = await supabase
-    .from("record_observations")
-    .select(OBSERVATION_LIST_SELECT)
-    .eq("medical_records.person_id", personId)
-    .eq("medical_records.status", "active")
-    .eq("is_applied", true)
-    .order("created_at", { ascending: false });
+  const { data, error } = await observationQuery(supabase, personId, OBSERVATION_LIST_SELECT).order(
+    "created_at",
+    { ascending: false },
+  );
 
   if (error) {
     throw new Error(error.message);
@@ -57,10 +55,10 @@ async function fetchSingleObservationHistory(
   const supabase = createClient();
 
   // Fetch all instances of this observation
-  const { data, error } = await supabase
-    .from("record_observations")
-    .select(
-      `
+  const { data, error } = await observationQuery(
+    supabase,
+    personId,
+    `
       id,
       record_id,
       obs_code,
@@ -90,10 +88,7 @@ async function fetchSingleObservationHistory(
         default_ref_high
       )
     `,
-    )
-    .eq("medical_records.person_id", personId)
-    .eq("medical_records.status", "active")
-    .eq("is_applied", true) // Only show applied observations in history
+  )
     .or(`obs_code.eq.${obsCode},obs_name.ilike.${obsCode}`)
     .order("created_at", { ascending: false });
 

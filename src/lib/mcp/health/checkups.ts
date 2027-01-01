@@ -2,6 +2,8 @@
 // here are pre-existing on list/mark/schedule paths. Attribution behavior is
 // covered by mutating `agent-source-note.ts` (formatAgentSourceNote) instead.
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { checkupCompletionsQuery, checkupItemQuery } from "@/lib/health/checkup-detail-query";
+import { checkupListQuery } from "@/lib/health/checkup-list-query";
 import type { Database } from "@/types/database";
 import { formatAgentSourceNote } from "./agent-source-note";
 
@@ -48,13 +50,11 @@ export async function listCheckups(
     now?: Date;
   },
 ): Promise<CheckupRow[]> {
-  let query = supabase
-    .from("checkup_items")
-    .select(
-      "id, person_id, title, category, schedule, next_due_at, status, why_text, notes, planned_on, reminder_days_before",
-    )
-    .eq("person_id", params.personId)
-    .order("next_due_at", { ascending: true, nullsFirst: false });
+  let query = checkupListQuery(
+    supabase,
+    params.personId,
+    "id, person_id, title, category, schedule, next_due_at, status, why_text, notes, planned_on, reminder_days_before",
+  );
 
   // Casts: these are validated against the enum by the tool's zod schema before
   // reaching here, but the generated types want the literal union.
@@ -101,11 +101,7 @@ export async function getCheckup(
   checkup: Record<string, unknown> | null;
   completions: Array<Record<string, unknown>>;
 }> {
-  const { data: checkup, error } = await supabase
-    .from("checkup_items")
-    .select("*")
-    .eq("id", checkupId)
-    .maybeSingle();
+  const { data: checkup, error } = await checkupItemQuery(supabase, checkupId, "*").maybeSingle();
 
   if (error) {
     throw new Error(`Failed to load checkup: ${error.message}`);
@@ -115,11 +111,11 @@ export async function getCheckup(
     return { checkup: null, completions: [] };
   }
 
-  const { data: completions } = await supabase
-    .from("checkup_completions")
-    .select("id, done_at, note, evidence_record_id, created_at")
-    .eq("checkup_item_id", checkupId)
-    .order("done_at", { ascending: false });
+  const { data: completions } = await checkupCompletionsQuery(
+    supabase,
+    checkupId,
+    "id, done_at, note, evidence_record_id, created_at",
+  );
 
   return {
     checkup: checkup as unknown as Record<string, unknown>,
@@ -432,11 +428,7 @@ export async function latestCompletionDay(
   supabase: SupabaseClient<Database>,
   checkupId: string,
 ): Promise<string | null> {
-  const { data, error } = await supabase
-    .from("checkup_completions")
-    .select("done_at")
-    .eq("checkup_item_id", checkupId)
-    .order("done_at", { ascending: false })
+  const { data, error } = await checkupCompletionsQuery(supabase, checkupId, "done_at")
     .limit(1)
     .maybeSingle();
   if (error) throw new Error(`Failed to load checkup completions: ${error.message}`);
@@ -460,13 +452,11 @@ export async function loadCheckupItem(
   supabase: SupabaseClient<Database>,
   checkupId: string,
 ): Promise<CheckupItemSnapshot | null> {
-  const { data, error } = await supabase
-    .from("checkup_items")
-    .select(
-      "id, person_id, title, category, status, schedule, next_due_at, planned_on, reminder_days_before",
-    )
-    .eq("id", checkupId)
-    .maybeSingle();
+  const { data, error } = await checkupItemQuery(
+    supabase,
+    checkupId,
+    "id, person_id, title, category, status, schedule, next_due_at, planned_on, reminder_days_before",
+  ).maybeSingle();
   if (error) throw new Error(`Failed to load checkup: ${error.message}`);
   return (data as CheckupItemSnapshot | null) ?? null;
 }

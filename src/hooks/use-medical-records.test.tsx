@@ -59,6 +59,37 @@ describe("use-medical-records", () => {
     vi.stubEnv("NEXT_PUBLIC_SUPABASE_URL", "https://supabase.test");
   });
 
+  it("keeps all status tabs in separate caches with their database filters", async () => {
+    const rpc = vi.fn().mockResolvedValue({ data: [recordRow()], error: null });
+    createClientMock.mockReturnValue({ rpc });
+    const { useMedicalRecords } = await import("./use-medical-records");
+    const filters = (status: string) =>
+      ({ person_id: "person-1", record_type: "lab", status }) as MedicalRecordFilters;
+    const { queryClient } = renderHookWithQueryClient(() => [
+      useMedicalRecords(filters("active")),
+      useMedicalRecords(filters("draft")),
+      useMedicalRecords(filters("processing")),
+      useMedicalRecords(filters("removed")),
+    ]);
+    const groups = {
+      active: ["active"],
+      draft: ["draft", "ocr_review", "structure_review"],
+      processing: ["ocr_processing", "structuring", "processing", "ocr_failed"],
+      removed: ["removed"],
+    };
+    for (const [status, statuses] of Object.entries(groups)) {
+      await waitFor(() =>
+        expect(queryClient.getQueryData(["medical-records", filters(status)])).toEqual([
+          recordRow(),
+        ]),
+      );
+      expect(rpc).toHaveBeenCalledWith(
+        "search_medical_records",
+        expect.objectContaining({ p_record_type: "lab", p_statuses: statuses }),
+      );
+    }
+  });
+
   it("loads medical records via search rpc", async () => {
     const rpc = vi.fn().mockResolvedValue({
       data: [{ id: "record-1", person_id: "person-1", title: "Blood Test" }],
@@ -149,7 +180,10 @@ describe("use-medical-records", () => {
     });
 
     const { useMedicalRecord } = await import("./use-medical-records");
-    const { result } = renderHookWithQueryClient(() => useMedicalRecord("record-1"));
+    const { result, queryClient } = renderHookWithQueryClient(() => useMedicalRecord("record-1"));
+    await waitFor(() =>
+      expect(queryClient.getQueryData(recordKey)).toMatchObject({ id: "record-1" }),
+    );
 
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
     expect(result.current.data?.attachments.map((a) => a.id)).toEqual(["a1", "a2"]);
@@ -246,6 +280,8 @@ describe("use-medical-records", () => {
     queryClient.setQueryData(recordsKey, [previous]);
     queryClient.setQueryData(otherPersonRecordsKey, []);
     queryClient.setQueryData(conditionLinksKey, []);
+    queryClient.setQueryData(["medical-records"], []);
+    const invalidate = vi.spyOn(queryClient, "invalidateQueries");
 
     await act(async () => {
       expect(
@@ -259,6 +295,15 @@ describe("use-medical-records", () => {
     expect(queryClient.getQueryState(recordsKey)?.isInvalidated).toBe(true);
     expect(queryClient.getQueryState(otherPersonRecordsKey)?.isInvalidated).toBe(false);
     expect(queryClient.getQueryState(conditionLinksKey)?.isInvalidated).toBe(true);
+    expect(queryClient.getQueryState(["medical-records"])?.isInvalidated).toBe(false);
+    expect(invalidate).toHaveBeenCalledWith({
+      queryKey: ["medical-records"],
+      predicate: expect.any(Function),
+    });
+    expect(builder.update.mock.calls[0][0]).toStrictEqual({
+      title: "Updated",
+      llm_suggested_checkup_completions: undefined,
+    });
   });
 
   it("returns create/update errors and maps llm suggested completions", async () => {
@@ -359,12 +404,20 @@ describe("use-medical-records", () => {
     const restore = renderHookWithQueryClient(() => useRestoreRecord());
     softDelete.queryClient.setQueryData(recordKey, active);
     restore.queryClient.setQueryData(recordKey, removed);
+    for (const { queryClient } of [softDelete, restore]) {
+      queryClient.setQueryData(recordsKey, []);
+      queryClient.setQueryData(["medical-record", "unrelated"], active);
+    }
 
     await act(async () => {
       expect(await softDelete.result.current.mutateAsync("record-1")).toEqual(removed);
       expect(await restore.result.current.mutateAsync("record-1")).toEqual(active);
     });
 
+    for (const { queryClient } of [softDelete, restore]) {
+      expect(queryClient.getQueryState(recordsKey)?.isInvalidated).toBe(true);
+      expect(queryClient.getQueryState(["medical-record", "unrelated"])?.isInvalidated).toBe(false);
+    }
     expect(softDeleteBuilder.update).toHaveBeenCalledWith({
       status: "removed",
       removed_at: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/),
@@ -423,6 +476,7 @@ describe("use-medical-records", () => {
 
     const { useHardDeleteRecord } = await import("./use-medical-records");
     const { result, queryClient } = renderHookWithQueryClient(() => useHardDeleteRecord());
+    queryClient.setQueryData(["unrelated"], []);
     queryClient.setQueryData(recordsKey, [recordRow()]);
 
     await act(async () => {
@@ -434,6 +488,7 @@ describe("use-medical-records", () => {
     expect(remove).toHaveBeenCalledWith(["person-1/record-1/a.png", "person-1/record-1/b.pdf"]);
     expect(deleteBuilder.delete).toHaveBeenCalled();
     expect(deleteBuilder.eq).toHaveBeenCalledWith("id", "record-1");
+    expect(queryClient.getQueryState(["unrelated"])?.isInvalidated).toBe(false);
     expect(queryClient.getQueryState(recordsKey)?.isInvalidated).toBe(true);
   });
 

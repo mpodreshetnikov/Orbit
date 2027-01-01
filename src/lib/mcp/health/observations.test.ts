@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Database } from "@/types/database";
+import { createSupabaseStub } from "./test-support";
 import { getObservationHistory, searchObservations } from "./observations";
 
 function supabaseReturning(rows: unknown[]) {
@@ -66,6 +67,10 @@ describe("searchObservations", () => {
     const { client, calls } = supabaseReturning([]);
     await searchObservations(client, { personId: "p-1", limit: 20, offset: 0 });
 
+    expect(calls.eq).toHaveLength(3);
+    expect(calls.gte).toBeUndefined();
+    expect(calls.lte).toBeUndefined();
+    expect(calls.or).toBeUndefined();
     // Unreviewed pipeline output and superseded extractions are not history.
     expect(calls.eq).toContainEqual(["medical_records.status", "active"]);
     expect(calls.eq).toContainEqual(["is_applied", true]);
@@ -90,7 +95,7 @@ describe("searchObservations", () => {
       personId: "p-1",
       // A raw comma or paren here would otherwise change the meaning of the
       // `or` expression rather than being searched for.
-      query: "iron,(low)",
+      query: "  iron,(low)  ",
       limit: 20,
       offset: 0,
     });
@@ -153,4 +158,36 @@ describe("getObservationHistory", () => {
 
     expect(calls.eq).toContainEqual(["obs_code", "ferritin"]);
   });
+});
+
+it("filters by code and record dates and handles a missing record projection", async () => {
+  const { client, calls } = supabaseReturning([observationRow({ medical_records: null })]);
+  const rows = await searchObservations(client, {
+    personId: "p",
+    obsCode: "iron",
+    query: "   ",
+    from: "2026-03-01",
+    to: "2026-03-31",
+    limit: 10,
+    offset: 0,
+  });
+  expect(calls.eq).toContainEqual(["obs_code", "iron"]);
+  expect(calls.or).toBeUndefined();
+  expect(calls.gte).toEqual([["medical_records.record_date", "2026-03-01"]]);
+  expect(calls.lte).toEqual([["medical_records.record_date", "2026-03-31"]]);
+  expect(calls.order).toEqual([
+    ["record_date", { ascending: false, referencedTable: "medical_records" }],
+  ]);
+  expect(rows[0]).toMatchObject({ record_date: null, record_title: null });
+});
+
+it("distinguishes failed reads from empty search and history results", async () => {
+  const failure = { error: { message: "denied" } };
+  const { client } = createSupabaseStub({ record_observations: [failure, failure] });
+  await expect(searchObservations(client, { personId: "p", limit: 5, offset: 0 })).rejects.toThrow(
+    "Failed to search observations: denied",
+  );
+  await expect(
+    getObservationHistory(client, { personId: "p", obsCode: "iron", limit: 5 }),
+  ).rejects.toThrow("Failed to load observation history: denied");
 });

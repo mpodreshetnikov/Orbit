@@ -1,6 +1,7 @@
 "use client";
 
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { measurementCatalogByCodeQuery } from "@/lib/health/measurement-query";
 import { createClient } from "@/lib/supabase";
 import { sortByMeasurementOrder } from "@/types/measurement-order";
 import type {
@@ -83,11 +84,7 @@ export function useMeasurementCatalogItem(id: string | null) {
 async function fetchMeasurementCatalogByCode(code: string): Promise<MeasurementCatalog | null> {
   const supabase = createClient();
 
-  const { data, error } = await supabase
-    .from("measurement_catalog")
-    .select("*")
-    .eq("code", code)
-    .single();
+  const { data, error } = await measurementCatalogByCodeQuery(supabase, code, "*").single();
 
   if (error) {
     if (error.code === "PGRST116") {

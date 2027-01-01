@@ -1,6 +1,7 @@
 // Stryker disable all: incremental mutate is whole-file; T-0019 only adds the
 // MCP audit person note on getMedicalRecord (covered in audit + records tests).
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { medicalRecordQuery } from "@/lib/health/medical-record-query";
 import type { Database } from "@/types/database";
 import { noteMcpPersonFromRow } from "../audit";
 import { markUnconfirmedClosure } from "./conditions";
@@ -131,15 +132,7 @@ export async function getMedicalRecord(
   supabase: SupabaseClient<Database>,
   recordId: string,
 ): Promise<Record<string, unknown> | null> {
-  const { data, error } = await supabase
-    .from("medical_records")
-    .select(
-      `id, person_id, title, record_type, record_date, status, notes,
-       llm_summary, llm_keywords, ocr_text, created_at, updated_at,
-       attachments:record_attachments ( id, original_filename, mime_type, file_size, sort_order )`,
-    )
-    .eq("id", recordId)
-    .maybeSingle();
+  const { data, error } = await medicalRecordQuery(supabase, recordId, "mcp").maybeSingle();
 
   if (error) {
     throw new Error(`Failed to load medical record: ${error.message}`);
