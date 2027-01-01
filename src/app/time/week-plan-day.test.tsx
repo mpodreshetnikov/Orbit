@@ -523,9 +523,16 @@ it("keeps compact days readable with distinct timing, paths, actions, and privac
   hooks.tracking.mockReturnValue(undefined);
   const onOpen = vi.fn();
   const onDragStart = vi.fn();
+  const calendar = {
+    link_id: "link",
+    calendar_id: "calendar",
+    state: "synced",
+    can_write: false,
+    visible_in_view: true,
+  } as const;
   const slots: PlanSlot[] = [
     {
-      plan: { ...plan, duration_minutes: 75, priority_override: 4 },
+      plan: { ...plan, duration_minutes: 75, priority_override: 4, calendar },
       title: "Budget review",
       projectName: "Finance",
       directionName: "Quarterly",
@@ -556,13 +563,7 @@ it("keeps compact days readable with distinct timing, paths, actions, and privac
         source: "calendar",
         location: "Library",
         canceled_at: date,
-        calendar: {
-          link_id: "link",
-          calendar_id: "calendar",
-          state: "synced",
-          can_write: false,
-          visible_in_view: true,
-        },
+        calendar,
       },
       title: "Read-only meeting",
       editable: false,
@@ -590,7 +591,7 @@ it("keeps compact days readable with distinct timing, paths, actions, and privac
   expect(work).toHaveClass("bg-teal-50");
   expect(work).toHaveAttribute("draggable", "true");
   expect(planned.getByText("10:00–11:15")).toBeVisible();
-  expect(planned.getByText("Finance / Quarterly")).toBeVisible();
+  expect(planned.getByText("Finance / Quarterly")).toHaveClass("text-muted-foreground");
   expect(planned.getByText("1 hr 15 min")).toBeVisible();
   expect(planned.getByRole("img", { name: "Priority 4" })).toBeVisible();
   expect(planned.getByRole("img", { name: text.openSlot })).toBeVisible();
@@ -727,6 +728,31 @@ it("targets the exact compact slot when starting, pausing, or resuming tracking"
   fireEvent.click(first.getByRole("button", { name: tracking.resume }));
   expect(toggle).toHaveBeenCalledTimes(2);
   expect(run).toHaveBeenCalledOnce();
+});
+
+it("starts an idle timer on a compact meeting without an associated task", () => {
+  const run = vi.fn();
+  hooks.tracking.mockReturnValue({
+    canUse: true,
+    show: true,
+    memberId: plan.member_id,
+    query: { data: { state: null, sessions: [] } },
+    run,
+  });
+  const meeting = { ...plan, kind: "meeting" as const, task_id: null };
+  render(
+    frame(
+      <PlanDayList slots={[{ plan: meeting, title: "Budget meeting", editable: true }]} compact />,
+    ),
+  );
+  expect(screen.getByText("Budget meeting")).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: tracking.start, exact: true }));
+  expect(run).toHaveBeenCalledExactlyOnceWith({
+    type: "start",
+    plan_id: meeting.id,
+    task_id: null,
+    title: "Budget meeting",
+  });
 });
 
 it("hides agenda calendar icons while retaining meeting and completion marks", () => {

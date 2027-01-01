@@ -708,6 +708,9 @@ it("opens the selected agenda day while honoring coverage and drop dates outside
   expect(workload).toHaveClass("text-destructive");
   expect(loaded).toHaveAttribute("aria-expanded", "true");
   expect(screen.getByText("In coverage")).toBeVisible();
+  Object.defineProperty(section, "scrollIntoView", { value: undefined });
+  scrollToDay?.(0);
+  expect(scroll).toHaveBeenCalledOnce();
   view.unmount();
   scrollToDay?.(0);
   expect(scroll).toHaveBeenCalledOnce();
