@@ -84,7 +84,7 @@ it("shows loaded agenda days outside the current week without expanding them aut
         dates={calendarDates("list", today)}
         selected={today}
         today={today}
-        slots={[older, later]}
+        slots={[later, older]}
         select={vi.fn()}
         onDrop={vi.fn()}
         controls={{}}
@@ -93,6 +93,12 @@ it("shows loaded agenda days outside the current week without expanding them aut
   );
   const heading = screen.getByText(/Tuesday, February 22/);
   const following = screen.getByText(/Tuesday, March 7/);
+  const ordered = Array.from(document.querySelectorAll("summary"), (item) => item.textContent);
+  expect(ordered).toEqual([
+    "Tuesday, February 22 · 1",
+    "Monday, February 28 · 0",
+    "Tuesday, March 7 · 1",
+  ]);
   expect(heading.closest("details")).not.toHaveAttribute("open");
   expect(following.closest("details")).not.toHaveAttribute("open");
   await userEvent.click(heading);
@@ -146,13 +152,17 @@ it("shows a read-only imported all-day slot on a later day without making it dra
         slots={[imported]}
         select={vi.fn()}
         onDrop={vi.fn()}
-        controls={{ onOpen: open }}
+        controls={{ onOpen: open, onDragStart: vi.fn() }}
         narrow
         hideWeekends={false}
         openDay={vi.fn()}
       />
     </NextIntlClientProvider>,
   );
+  const month = within(screen.getByRole("region", { name: "Month calendar" }));
+  const cards = month.getAllByRole("button", { name: "Out of office" });
+  expect(cards).toHaveLength(2);
+  for (const card of cards) expect(card).toHaveAttribute("draggable", "false");
   const day = within(screen.getByRole("list", { name: "Day plan" }));
   expect(day.getByText("Google Calendar · Read only")).toBeVisible();
   const event = day.getByRole("button", { name: "Out of office" });
@@ -313,6 +323,7 @@ it("keeps desktop navigation, weekend filters and drag targets scoped to the rig
   expect(longDay.querySelector("[style]")).toHaveStyle({ width: "100%" });
   expect(longDay.querySelector("[style]")).toHaveClass("bg-destructive");
   const full = month.getByTitle("Planned 600 of 600 min");
+  expect(within(full).getByText("600 min").parentElement).not.toHaveClass("text-destructive");
   expect(full.querySelector("[style]")).toHaveStyle({ width: "100%" });
   expect(full.querySelector("[style]")).not.toHaveClass("bg-destructive");
   expect(month.getByText("99:59")).toBeVisible();
@@ -405,6 +416,11 @@ it("keeps day counts, overflow and overdue status scoped to their month cells", 
     name: "Thursday, February 24, 2028 · Has overdue slots",
   });
   const cell = within(date.parentElement!);
+  expect(date.querySelector("[aria-hidden]")).toHaveClass("bg-destructive");
+  const current = month.getByRole("button", { name: "Monday, February 28, 2028" });
+  expect(current.querySelector("[aria-hidden]")).toBeNull();
+  expect(within(current).getByText("28")).toHaveClass("font-bold", "text-teal-800");
+  expect(within(date).getByText("24")).not.toHaveClass("font-bold");
   expect(cell.getByLabelText("5 slots")).toHaveTextContent("5");
   expect(cell.getByTitle("15 min")).toBeVisible();
   expect(cell.getByText("0:15")).toBeVisible();
@@ -488,6 +504,7 @@ it("keeps adjacent dates visible and uses the visible week boundaries for month 
   expect(within(last).getByText("Last visible date")).toBeVisible();
   expect(month.queryByText(/Outside (before|after)/)).not.toBeInTheDocument();
   expect(first).toHaveClass("bg-muted/30");
+  expect(first).not.toHaveClass("border-e-0");
   expect(last).toHaveClass("bg-muted/30", "border-e-0", "border-b-0");
   expect(sunday).toHaveClass("border-e-0");
   expect(sunday).not.toHaveClass("bg-muted/30");
@@ -502,6 +519,80 @@ it("keeps adjacent dates visible and uses the visible week boundaries for month 
   expect(friday).toHaveClass("border-e-0");
   expect(finalWeek).toHaveClass("border-b-0");
   expect(month.queryByText("Last visible date")).not.toBeInTheDocument();
+});
+
+it("shows exactly three month entries without overflow or a drag handle when moving is unavailable", () => {
+  const slots = ["Breakfast", "Lunch", "Dinner"].map((title) => ({
+    ...slot,
+    title,
+    plan: { ...slot.plan, id: title },
+  }));
+  render(
+    <NextIntlClientProvider locale="en" timeZone="UTC" messages={messages}>
+      <CalendarMonth
+        dates={calendarDates("month", today)}
+        today={today}
+        selected={today}
+        slots={slots}
+        controls={{ onOpen: vi.fn() }}
+        hideWeekends={false}
+        narrow={false}
+        onDrop={vi.fn()}
+        select={vi.fn()}
+        openDay={vi.fn()}
+      />
+    </NextIntlClientProvider>,
+  );
+  const cell = within(screen.getByLabelText("Tuesday, February 29, 2028").parentElement!);
+  expect(cell.getAllByRole("button")).toHaveLength(4);
+  const dinner = cell.getByRole("button", { name: "Dinner" });
+  expect(dinner).toHaveAttribute("draggable", "false");
+  const errors = vi.fn();
+  window.addEventListener("error", errors);
+  try {
+    fireEvent.dragStart(dinner);
+    expect(errors).not.toHaveBeenCalled();
+  } finally {
+    window.removeEventListener("error", errors);
+  }
+});
+
+it("clips both ends of a multi-day agenda item to the loaded dates", () => {
+  const trip: PlanSlot = {
+    ...slot,
+    title: "Trip",
+    plan: {
+      ...slot.plan,
+      plan_date: "2028-02-25",
+      time_mode: "all_day",
+      span_days: 9,
+    },
+  };
+  const after = {
+    ...slot,
+    title: "Later",
+    plan: { ...slot.plan, id: "after", plan_date: "2028-03-01" },
+  };
+  render(
+    <NextIntlClientProvider locale="en" timeZone="UTC" messages={messages}>
+      <CalendarAgenda
+        dates={calendarDates("list", today)}
+        selected={today}
+        today={today}
+        slots={[trip, after]}
+        visibleRange={{ from: today, to: tomorrow }}
+        controls={{}}
+        onDrop={vi.fn()}
+        select={vi.fn()}
+      />
+    </NextIntlClientProvider>,
+  );
+  expect(Array.from(document.querySelectorAll("summary"), (item) => item.textContent)).toEqual([
+    "Monday, February 28 · 1",
+    "Tuesday, February 29 · 1",
+  ]);
+  expect(screen.getAllByText("Trip")).toHaveLength(2);
+  expect(screen.queryByText("Later")).not.toBeInTheDocument();
 });
 
 it("opens the selected agenda day while honoring coverage and drop dates outside the strip", () => {
@@ -540,6 +631,8 @@ it("opens the selected agenda day while honoring coverage and drop dates outside
   const tuesday = dates.getByRole("button", { name: "Tuesday, February 29" });
   expect(monday).toHaveAttribute("aria-current", "date");
   expect(monday).toHaveAttribute("aria-pressed", "false");
+  expect(monday).not.toHaveClass("bg-teal-100");
+  expect(tuesday).toHaveClass("bg-teal-100");
   expect(tuesday).toHaveAttribute("aria-pressed", "true");
   expect(tuesday).not.toHaveAttribute("aria-current");
   expect(tuesday).toHaveTextContent(/Tue\s*29/);

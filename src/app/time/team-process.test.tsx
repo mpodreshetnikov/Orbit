@@ -385,6 +385,7 @@ describe("Team process settings", () => {
     const { open, user } = show();
     const dialog = await open();
     await user.click(await dialog.findByRole("button", { name: "Edit Review" }));
+    expect(dialog.getByText(messages.time.process.duplicateState)).toBeVisible();
     const name = dialog.getByRole("textbox", { name: "State name" });
     const defaultSwitch = dialog.getByRole("switch", { name: "Default for this type" });
     expect(defaultSwitch).not.toBeChecked();
@@ -630,19 +631,26 @@ describe("Workflow editor", () => {
       isPending = false,
       stale = false,
       section = "workflow",
-    }: { offline?: boolean; isPending?: boolean; stale?: boolean; section?: string } = {}) {
+      failure,
+    }: {
+      offline?: boolean;
+      isPending?: boolean;
+      stale?: boolean;
+      section?: string;
+      failure?: string;
+    } = {}) {
       const mutation = {
         mutateAsync,
         reset,
         isPending,
-        isError: stale,
-        error: stale ? new TimeProcessError({ code: "PT409" }) : null,
+        isError: stale || Boolean(failure),
+        error: stale || failure ? new TimeProcessError({ code: failure ?? "PT409" }) : null,
         variables: { type: section },
       } as unknown as TimeProcessMutation;
       return (
         <NextIntlClientProvider locale="en" messages={messages} timeZone="UTC">
           <TeamProcessWorkflow
-            states={[started, review]}
+            states={[started, { ...review, id: "qa", name: "QA", position: 1 }, review]}
             editable
             offline={offline}
             mutation={mutation}
@@ -708,20 +716,23 @@ describe("Workflow editor", () => {
     });
   });
   it("starts the first state at zero and clears a requested default when changing categories", async () => {
-    const { text, reset, mutateAsync, button } = workflow();
+    const { text, reset, mutateAsync, button, update } = workflow();
     fireEvent.click(button(text.addState));
+    update({ failure: "23514" });
+    expect(button("Save")).toBeEnabled();
     expect(reset).toHaveBeenCalledTimes(1);
     const position = screen.getByLabelText(text.statePosition);
     expect(position).toHaveValue(0);
     const select = screen.getByLabelText(text.stateType);
     const change = (value: string) => fireEvent.change(select, { target: { value } });
     change("started");
+    const warning = text.replaceDefault.replace("{name}", started.name);
+    expect(screen.queryByText(warning)).toBeNull();
     expect(screen.getByLabelText(text.statePosition)).toHaveValue(4);
     expect(screen.queryByText(text.changeDefault)).toBeNull();
     const toggle = screen.getByRole("switch", { name: text.makeDefault });
     expect(toggle).not.toBeChecked();
     fireEvent.click(toggle);
-    const warning = text.replaceDefault.replace("{name}", started.name);
     expect(screen.getByText(warning)).toBeVisible();
     change("completed");
     expect(screen.queryByText(warning)).toBeNull();

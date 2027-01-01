@@ -53,8 +53,7 @@ function slotsByDay(slots: PlanSlot[], from: string, to: string) {
   }
   for (const slot of slots) {
     const date = slot.plan.plan_date;
-    if (date >= from && date <= to) add(date, slot);
-    let next = date < from ? from : shiftPlanDate(date, 1);
+    let next = date < from ? from : date;
     while (next <= to && planAppearsOn(slot.plan, next)) {
       add(next, slot);
       next = shiftPlanDate(next, 1);
@@ -64,6 +63,7 @@ function slotsByDay(slots: PlanSlot[], from: string, to: string) {
 }
 
 function MonthSlot({ slot, controls }: { slot: PlanSlot; controls: DayControls }) {
+  const { onOpen } = controls;
   const t = useTranslations("time.planner");
   const descriptionId = useId();
   const { plan } = slot;
@@ -90,7 +90,7 @@ function MonthSlot({ slot, controls }: { slot: PlanSlot; controls: DayControls }
     "block w-full px-1 py-0.5 text-start text-xs",
     plan.canceled_at && "line-through",
   );
-  return (slot.editable || plan.calendar) && controls.onOpen ? (
+  return (slot.editable || plan.calendar) && onOpen ? (
     <button
       type="button"
       title={tooltip}
@@ -98,7 +98,7 @@ function MonthSlot({ slot, controls }: { slot: PlanSlot; controls: DayControls }
       aria-describedby={descriptionId}
       draggable={slot.editable && Boolean(controls.onDragStart) && !controls.pending}
       onDragStart={(event) => controls.onDragStart?.(event, slot)}
-      onClick={() => controls.onOpen?.({ date: plan.plan_date, plan })}
+      onClick={() => onOpen({ date: plan.plan_date, plan })}
       className={cn(className, "rounded bg-muted hover:bg-accent")}
     >
       {text}
