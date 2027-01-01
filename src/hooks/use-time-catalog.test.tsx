@@ -62,7 +62,12 @@ function builder(key: string, type: "table" | "rpc", rpcName?: string) {
       const failure = io.failures[key];
       if (failure) return Promise.resolve({ data: null, error: failure }).then(resolve, reject);
       if (type === "rpc") {
-        const data = key === "time_create_project" ? "project-new" : null;
+        const ids: Record<string, string> = {
+          time_create_project: "project-new",
+          time_create_direction: "direction-new",
+          time_create_weekly_goal: "goal-new",
+        };
+        const data = ids[key] ?? null;
         return Promise.resolve({ data, error: null }).then(resolve, reject);
       }
       const rows = io.rows[key];
