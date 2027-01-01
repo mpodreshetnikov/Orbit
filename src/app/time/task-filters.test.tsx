@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { NextIntlClientProvider } from "next-intl";
 import { expect, it, vi } from "vitest";
 import { SelectItem } from "@/components/ui/select";
@@ -96,4 +96,19 @@ it("selects and resets a task filter by keyboard without leaking the reset value
   fireEvent.keyDown(trigger, { key: "Enter" });
   fireEvent.keyDown(screen.getByRole("option", { name: "Any" }), { key: "Enter" });
   expect(change).toHaveBeenLastCalledWith("");
+});
+
+it("shows only the supplied options when the task filter has no reset label", () => {
+  render(
+    <TaskFilterSelect label="Group by" value="project" onValueChange={vi.fn()}>
+      <SelectItem value="project">Project</SelectItem>
+      <SelectItem value="team">Team</SelectItem>
+    </TaskFilterSelect>,
+  );
+
+  fireEvent.keyDown(screen.getByRole("combobox", { name: "Group by" }), { key: "Enter" });
+  const options = within(screen.getByRole("listbox")).getAllByRole("option");
+  expect(options).toHaveLength(2);
+  expect(options[0]).toHaveAccessibleName("Project");
+  expect(options[1]).toHaveAccessibleName("Team");
 });
