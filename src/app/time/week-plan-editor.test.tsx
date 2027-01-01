@@ -286,6 +286,62 @@ it("requires fresh confirmation when the chosen date changes after a warning", a
   ]);
 });
 
+it.each([
+  ["created slot", undefined, { id: "returned" }, "returned"],
+  ["existing slot with an updated ID", native, { id: "returned" }, "returned"],
+  ["existing slot without a response row", native, null, native.id],
+  ["existing slot without a response ID", native, {}, native.id],
+  ["existing slot with a non-string response ID", native, { id: 123 }, native.id],
+] as const)(
+  "reports the saved date and usable ID for a %s",
+  async (_scenario, plan, response, id) => {
+    const endpoint = plan ? "time_apply_plan_action" : "time_create_plan";
+    const writes = backend({ [endpoint]: () => Response.json(response) });
+    const onSaved = vi.fn();
+    show({ date: day, plan, taskId: plan ? undefined : task.id }, { onSaved });
+    fireEvent.click(await screen.findByRole("button", { name: "Save" }));
+
+    expect(await screen.findByRole("status")).toHaveTextContent("Back to planner");
+    expect(onSaved).toHaveBeenCalledExactlyOnceWith(day, id);
+    expect(writes.map(({ endpoint }) => endpoint)).toEqual([endpoint]);
+  },
+);
+
+it("marks date and task selection as draft changes while leaving task search transient", async () => {
+  backend();
+  const onDraftChange = vi.fn();
+  show({ date: day }, { onDraftChange });
+  const search = await screen.findByRole("searchbox", { name: "Find a task by title or ID" });
+  fireEvent.change(search, { target: { value: "budget" } });
+  const tasks = screen.getByRole("combobox", { name: "Choose a task" });
+  expect(within(tasks).getByRole("option", { name: "HOME-42 · Finish budget" })).toBeVisible();
+  expect(onDraftChange).not.toHaveBeenCalled();
+
+  fireEvent.change(tasks, { target: { value: task.id } });
+  expect(onDraftChange).toHaveBeenCalledOnce();
+  const date = screen.getByLabelText("Date", { exact: true });
+  fireEvent.change(date, { target: { value: "2028-03-16" } });
+  expect(date).toHaveValue("2028-03-16");
+  expect(onDraftChange).toHaveBeenCalledTimes(2);
+});
+
+it("marks a move shortcut dirty only when it selects a different destination", async () => {
+  backend();
+  const onDraftChange = vi.fn();
+  show({ date: day, plan: native, intent: "move" }, { onDraftChange });
+  const today = await screen.findByRole("button", { name: "Today" });
+  const tomorrow = screen.getByRole("button", { name: "Tomorrow" });
+  const date = screen.getByLabelText("Date", { exact: true });
+  fireEvent.click(today);
+  expect(date).toHaveValue(day);
+  expect(onDraftChange).not.toHaveBeenCalled();
+  fireEvent.click(tomorrow);
+  expect(date).toHaveValue("2028-03-16");
+  expect(onDraftChange).toHaveBeenCalledOnce();
+  fireEvent.click(tomorrow);
+  expect(onDraftChange).toHaveBeenCalledOnce();
+});
+
 it("keeps an existing task selected at its due-date boundary without carrying its deadline into a meeting", async () => {
   const writes = backend();
   show({ date: task.due_date });

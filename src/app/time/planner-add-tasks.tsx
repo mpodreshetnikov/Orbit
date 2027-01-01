@@ -67,24 +67,25 @@ export function PlannerAddTasks({
   );
   const aliases = aliasesByTask(tasks.identifiers);
   const terms = search.trim().toLocaleLowerCase(locale);
-  const candidates = tasks.tasks.filter(
-    (task) =>
-      teams.has(task.team_id) &&
-      !task.archived_at &&
-      openStates.has(task.state_id) &&
-      !planned.has(task.id) &&
-      (!projectId || task.project_id === projectId) &&
-      (mode !== "weeklyGoals" || goalTasks.has(task.id)) &&
-      (mode !== "dueDate" || (task.due_date && task.due_date <= selected)) &&
-      (!terms ||
-        task.title.toLocaleLowerCase(locale).includes(terms) ||
-        taskIdentifier(task, teams.get(task.team_id)?.key)
-          .toLocaleLowerCase(locale)
-          .includes(terms) ||
-        aliases
-          .get(task.id)
-          ?.some(({ identifier }) => identifier.toLocaleLowerCase(locale).includes(terms))),
-  );
+  const candidates = tasks.tasks.flatMap((task) => {
+    const team = teams.get(task.team_id);
+    if (!team || task.archived_at || !openStates.has(task.state_id) || planned.has(task.id))
+      return [];
+    if (projectId && task.project_id !== projectId) return [];
+    if (mode === "weeklyGoals" && !goalTasks.has(task.id)) return [];
+    if (mode === "dueDate" && (!task.due_date || task.due_date > selected)) return [];
+    const code = taskIdentifier(task, team.key);
+    if (
+      terms &&
+      !task.title.toLocaleLowerCase(locale).includes(terms) &&
+      !code.toLocaleLowerCase(locale).includes(terms) &&
+      !aliases
+        .get(task.id)
+        ?.some(({ identifier }) => identifier.toLocaleLowerCase(locale).includes(terms))
+    )
+      return [];
+    return [{ task, code }];
+  });
 
   return (
     <Sheet
@@ -136,7 +137,7 @@ export function PlannerAddTasks({
           <p className="text-sm text-muted-foreground">{t("noTasks")}</p>
         ) : (
           <ul className="divide-y">
-            {candidates.map((task) => (
+            {candidates.map(({ task, code }) => (
               <li
                 key={task.id}
                 className="flex min-h-11 items-center gap-2"
@@ -147,9 +148,7 @@ export function PlannerAddTasks({
                 }}
               >
                 <span className="min-w-0 flex-1 break-words text-sm">
-                  <span className="me-1 text-xs text-muted-foreground">
-                    {taskIdentifier(task, teams.get(task.team_id)?.key)}
-                  </span>
+                  <span className="me-1 text-xs text-muted-foreground">{code}</span>
                   {task.title}
                 </span>
                 <Button
