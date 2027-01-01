@@ -53,6 +53,7 @@ function slotsByDay(slots: PlanSlot[], from: string, to: string) {
   }
   for (const slot of slots) {
     const date = slot.plan.plan_date;
+    // Stryker disable next-line EqualityOperator: when the ISO dates match, either branch starts on the same day.
     let next = date < from ? from : date;
     while (next <= to && planAppearsOn(slot.plan, next)) {
       add(next, slot);
@@ -300,7 +301,8 @@ export function CalendarAgenda({
   });
   const byDay = slotsByDay(
     slots,
-    visibleRange?.from ?? [dates[0], ...slots.map(({ plan }) => plan.plan_date)].sort()[0],
+    // Without a lower bound, every ISO date sorts after "" and each slot starts on its own date.
+    visibleRange?.from ?? "",
     visibleRange?.to ??
       [dates[dates.length - 1], ...slots.map(({ plan }) => plan.plan_date)].sort().at(-1)!,
   );
