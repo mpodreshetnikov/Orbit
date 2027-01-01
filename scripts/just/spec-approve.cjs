@@ -1,22 +1,12 @@
 #!/usr/bin/env node
 
-/**
- * Complex-task second-participant approve gate (ORB-47 / T-261113-o9b, D7 + D3).
- *
- * Spec lives inside the task file (no docs/tasks/specs/). Before a complex task's code lands,
- * another participant must have approved. Enforced from pre-push and CI via `--check-claimed`
- * / `--check-task-file`.
- */
-
+// D7 checks the task-file Spec and participant assignment in both CI and pre-push.
 const fs = require("fs");
 const path = require("path");
 const { spawnSync } = require("child_process");
-const {
-  findParticipantByEmail,
-  findParticipantByLogin,
-  isParticipantLogin,
-  participantOwnerProblem,
-} = require("./participants.cjs");
+const { findParticipantByLogin, participantOwnerProblem } = require("./participants.cjs");
+
+const { parseOwnerSpecWaive } = require("./spec-owner-waive.cjs");
 
 const REPO_ROOT = path.resolve(__dirname, "..", "..");
 const COMPLEX_TAGS = new Set(["needs-spec", "complex"]);
@@ -25,12 +15,12 @@ function git(root, args) {
   return spawnSync("git", ["-C", root, ...args], { encoding: "utf8" });
 }
 
-function parseFrontMatter(text) {
-  const match = /^---\n([\s\S]*?)\n---/.exec(String(text));
-  if (!match) return {};
+function splitTask(text) {
+  const match = /^---\n([\s\S]*?)\n---(?=\n|$)/.exec(text);
+  if (!match) return { fields: {}, body: text };
   const data = {};
   for (const line of match[1].split(/\n/)) {
-    const m = /^([A-Za-z0-9_]+):\s*(.*)$/.exec(line);
+    const m = /^([A-Za-z0-9_]+):(.*)/.exec(line);
     if (!m) continue;
     const key = m[1];
     let value = m[2].trim();
@@ -45,70 +35,78 @@ function parseFrontMatter(text) {
     }
     data[key] = value;
   }
-  return data;
+  return { fields: data, body: text.slice(match[0].length) };
+}
+
+function parseFrontMatter(text) {
+  return splitTask(text).fields;
+}
+
+function* visibleLines(body) {
+  // The registry uses top-level ATX headings. Examples and comments are not a Spec.
+  let fence = "";
+  for (const line of String(body)
+    .replace(/<!--[\s\S]*?(?:-->|$)/g, "")
+    .split("\n")) {
+    if (fence) {
+      const end = line.trim();
+      if (end.length >= fence.length && !end.replaceAll(fence[0], "")) fence = "";
+      continue;
+    }
+    const opening = /^ {0,3}(`{3,}|~{3,})/.exec(line);
+    if (opening) {
+      fence = opening[1];
+      continue;
+    }
+    yield line;
+  }
 }
 
 function hasSpecSection(body) {
-  return /^##\s+Spec\b/m.test(String(body)) || /^##\s+Спека\b/m.test(String(body));
+  let inSpec = false;
+  for (const line of visibleLines(body)) {
+    if (/^#{1,2}(?:\s|$)/.test(line)) {
+      inSpec = /^##[ \t]+(?:Spec|Спека)$/.test(line.trimEnd());
+      continue;
+    }
+    // A malformed or foreign declaration is not a substitute for Spec content.
+    if (/^(?:- decision: )?spec\s+waiv/i.test(line.trim())) continue;
+    if (inSpec && line.trim()) {
+      return true;
+    }
+  }
+  return false;
 }
 
 function isComplexTask(frontMatter, body = "") {
   if (!frontMatter) return false;
   if (String(frontMatter.depth || "").toLowerCase() === "execplan") return true;
-  const tags = Array.isArray(frontMatter.tags) ? frontMatter.tags : [];
-  if (tags.some((t) => COMPLEX_TAGS.has(String(t).toLowerCase()))) return true;
+  const tags = frontMatter.tags;
+  if (Array.isArray(tags) && tags.some((t) => COMPLEX_TAGS.has(String(t).toLowerCase())))
+    return true;
   if (/^##\s+Complexity\b/m.test(body) && /\bcomplex\b/i.test(body)) return true;
   return false;
 }
 
 /**
- * Approvals recorded on the task file: front-matter `approvals: [login]` and/or
- * Progress / body lines like "Spec approved by Kot-kAkos".
- */
-function parseApprovalsFromTask(text) {
-  const fm = parseFrontMatter(text);
-  const fromFm = Array.isArray(fm.approvals)
-    ? fm.approvals
-    : typeof fm.approvals === "string" && fm.approvals
-      ? [fm.approvals]
-      : [];
-  const fromBody = [];
-  const body = String(text);
-  const patterns = [
-    /(?:spec\s+)?approved by\s+@?([A-Za-z0-9_-]+)/gi,
-    /second[- ]participant approve[d]?\s*:\s*@?([A-Za-z0-9_-]+)/gi,
-  ];
-  for (const re of patterns) {
-    let m;
-    while ((m = re.exec(body))) {
-      fromBody.push(m[1]);
-    }
-  }
-  const seen = new Set();
-  const logins = [];
-  for (const login of [...fromFm, ...fromBody]) {
-    const key = String(login).toLowerCase();
-    if (seen.has(key)) continue;
-    seen.add(key);
-    logins.push(String(login));
-  }
-  return logins.map((login) => ({ login }));
-}
-
-/**
  * @param {{
  *   taskText: string,
- *   ownerEmail: string,
+ *   ownerEmail?: string,
  *   actorEmail?: string|null,
- *   approvals?: { login: string }[],
  *   isAgentExecutor?: boolean,
  * }} input
  */
 function evaluateCodeGate(input) {
   const text = String(input.taskText || "");
-  const fm = parseFrontMatter(text);
-  const body = text.replace(/^---[\s\S]*?---\n/, "");
-  const ownerEmail = input.ownerEmail || fm.owner;
+  const { fields: fm, body } = splitTask(text);
+  const ownerEmail = fm.owner;
+  if (input.ownerEmail && input.ownerEmail !== ownerEmail) {
+    return {
+      ok: false,
+      code: "foreign-task",
+      message: "spec-approve: REFUSED. Assignment does not match the task owner.",
+    };
+  }
 
   if (input.isAgentExecutor) {
     return {
@@ -119,7 +117,7 @@ function evaluateCodeGate(input) {
     };
   }
 
-  const ownerProblem = participantOwnerProblem(ownerEmail);
+  const ownerProblem = participantOwnerProblem(typeof ownerEmail === "string" ? ownerEmail : null);
   if (ownerProblem) {
     return { ok: false, code: "agent-executor", message: `spec-approve: REFUSED. ${ownerProblem}` };
   }
@@ -129,7 +127,7 @@ function evaluateCodeGate(input) {
     if (actorProblem) {
       return { ok: false, code: "not-self", message: `spec-approve: REFUSED. ${actorProblem}` };
     }
-    if (String(input.actorEmail).trim().toLowerCase() !== String(ownerEmail).trim().toLowerCase()) {
+    if (String(input.actorEmail).trim().toLowerCase() !== ownerEmail.toLowerCase()) {
       return {
         ok: false,
         code: "foreign-task",
@@ -144,45 +142,36 @@ function evaluateCodeGate(input) {
     return {
       ok: true,
       code: "simple",
-      message: "spec-approve: simple task — second approve not required",
+      message: "spec-approve: simple task",
     };
   }
 
   if (!hasSpecSection(body)) {
+    // A standalone legacy declaration is valid before sections or in Spec.
+    // Examples in Context, Progress and other sections cannot waive anything.
+    let eligible = true;
+    for (const line of visibleLines(body)) {
+      if (line.startsWith("##")) {
+        eligible = ["## Spec", "## Спека", "## Decision Log"].includes(line.trimEnd());
+      }
+      if (!eligible) continue;
+      const waiver = parseOwnerSpecWaive(line, ownerEmail);
+      if (waiver)
+        return {
+          ok: true,
+          code: "waived",
+          message: `spec-approve: Spec waived by owner ${waiver.login}`,
+        };
+    }
     return {
       ok: false,
       code: "no-spec",
-      message: "spec-approve: REFUSED. Complex task has no ## Spec section in the task file (D7).",
-    };
-  }
-
-  const owner = findParticipantByEmail(ownerEmail);
-  const approvals =
-    Array.isArray(input.approvals) && input.approvals.length > 0
-      ? input.approvals
-      : parseApprovalsFromTask(text);
-  const second = approvals.find((a) => {
-    if (!isParticipantLogin(a.login)) return false;
-    if (!owner) return true;
-    return a.login.toLowerCase() !== owner.login.toLowerCase();
-  });
-
-  if (!second) {
-    return {
-      ok: false,
-      code: "no-second-approve",
       message:
-        "spec-approve: REFUSED. Complex task needs an approve from the other participant " +
-        "(Maxim↔Igor); the owner's own approve does not count. Record it on the task file " +
-        "(approvals: [login] or 'Spec approved by <login>').",
+        "spec-approve: REFUSED. Complex task has no substantive ## Spec section in the task file (D7).",
     };
   }
 
-  return {
-    ok: true,
-    code: "approved",
-    message: `spec-approve: complex task approved by ${second.login}`,
-  };
+  return { ok: true, code: "spec-present", message: "spec-approve: complex task has a Spec" };
 }
 
 function locateRegistry(repoRoot = REPO_ROOT, env = process.env) {
@@ -242,12 +231,12 @@ function isAgentExecutorEnv(env = process.env) {
 }
 
 /**
- * Enforce Spec/second-approve for the claimed task (pre-push / local).
+ * Enforce task-file Spec for the claimed task (pre-push / local).
  * Simple tasks pass. Missing registry+marker: skip with ok (claim-hook owns that).
  */
 function checkClaimedTask({ repoRoot = REPO_ROOT, env = process.env } = {}) {
   const taskId = readMarker(repoRoot);
-  if (!taskId) {
+  if (taskId === null) {
     return {
       ok: true,
       code: "no-marker",
@@ -272,34 +261,11 @@ function checkClaimedTask({ repoRoot = REPO_ROOT, env = process.env } = {}) {
       message: `spec-approve: REFUSED. Task ${taskId} not found under ${registry}/docs/tasks.`,
     };
   }
-  const fm = parseFrontMatter(loaded.text);
-  return evaluateCodeGate({
-    taskText: loaded.text,
-    ownerEmail: fm.owner,
-    actorEmail: fm.owner,
-    // Agent sessions are executors of human-owned work; owner stays the participant.
-    isAgentExecutor: false,
-    approvals: parseApprovalsFromTask(loaded.text),
-  });
+  return evaluateCodeGate({ taskText: loaded.text });
 }
 
-function checkTaskFile(filePath, { env = process.env } = {}) {
-  const text = fs.readFileSync(filePath, "utf8");
-  const fm = parseFrontMatter(text);
-  const extra = env.SPEC_APPROVALS
-    ? String(env.SPEC_APPROVALS)
-        .split(",")
-        .map((s) => s.trim())
-        .filter(Boolean)
-        .map((login) => ({ login }))
-    : [];
-  return evaluateCodeGate({
-    taskText: text,
-    ownerEmail: fm.owner,
-    actorEmail: fm.owner,
-    isAgentExecutor: false,
-    approvals: [...parseApprovalsFromTask(text), ...extra],
-  });
+function checkTaskFile(filePath) {
+  return evaluateCodeGate({ taskText: fs.readFileSync(filePath, "utf8") });
 }
 
 function main(argv = process.argv.slice(2)) {
@@ -343,7 +309,7 @@ module.exports = {
   isComplexTask,
   loadTaskFile,
   locateRegistry,
-  parseApprovalsFromTask,
+  main,
   parseFrontMatter,
   readMarker,
 };

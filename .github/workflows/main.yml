@@ -59,7 +59,7 @@ jobs:
           node scripts/just/human-authorship.cjs --check-range \
             "${{ github.event.pull_request.base.sha }}" \
             "${{ github.event.pull_request.head.sha }}"
-      - name: Spec / second-participant approve (D7)
+      - name: Task Spec and assignment (D7)
         if: github.event_name == 'pull_request'
         shell: bash
         run: |
