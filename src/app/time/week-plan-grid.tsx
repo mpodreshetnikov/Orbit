@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useId, useRef, type DragEvent } from "react";
+import React, { useEffect, useId, useRef, useState, type DragEvent } from "react";
 import { useLocale, useTranslations } from "next-intl";
 import { ArrowDownRight, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -8,7 +8,14 @@ import { cn } from "@/lib/utils";
 import { CalendarSlotWarning, useCalendarSlotLabel } from "./calendar-slot";
 import { PlanDayLoad, PlanSlotMenu, usePlanSlotClock } from "./week-plan-day";
 import type { PlanEditorTarget } from "./week-plan-editor";
-import { packTimedSlots, planAppearsOn, type PlanSlot } from "./week-plan-model";
+import {
+  packTimedSlots,
+  planAppearsOn,
+  planClock,
+  planMinute,
+  planWeekday,
+  type PlanSlot,
+} from "./week-plan-model";
 
 type GridProps = {
   days: string[];
@@ -17,15 +24,23 @@ type GridProps = {
   slots: PlanSlot[];
   goal?: number;
   canAdd: boolean;
+  canMove?: (plan: PlanSlot["plan"]) => boolean;
   onOpen: (target: PlanEditorTarget) => void;
   onAction: React.ComponentProps<typeof PlanSlotMenu>["onAction"];
   onRepeat?: React.ComponentProps<typeof PlanSlotMenu>["onRepeat"];
   onDrop: (event: DragEvent, date: string) => void;
   onDragStart: (event: DragEvent, slot: PlanSlot) => void;
   pending: boolean;
+  zone?: string;
+  scrollTarget?: string;
+  onResize?: (slot: PlanSlot, date: string, edge: "start" | "end", minute: number) => void;
 };
 
 const hours = Array.from({ length: 24 }, (_, hour) => String(hour).padStart(2, "0") + ":00");
+
+export function gridClock(minute: number) {
+  return `${String(Math.floor(minute / 60) % 24).padStart(2, "0")}:${String(minute % 60).padStart(2, "0")}`;
+}
 
 const gridColors = [
   "border-l-teal-700 bg-teal-50 dark:border-l-teal-400 dark:bg-teal-950",
@@ -44,7 +59,8 @@ function GridSlotContents({
   onAction,
   onRepeat,
   pending,
-}: Pick<GridProps, "onOpen" | "onAction" | "onRepeat" | "pending"> & {
+  canMove,
+}: Pick<GridProps, "onOpen" | "onAction" | "onRepeat" | "pending" | "canMove"> & {
   slot: PlanSlot;
   oneDay: boolean;
   titleLines?: number;
@@ -110,6 +126,7 @@ function GridSlotContents({
         onAction={onAction}
         onRepeat={onRepeat}
         pending={pending}
+        canMove={canMove?.(plan)}
         compact
         triggerClassName={timed ? "h-4 w-5 rounded-sm focus-visible:ring-inset" : undefined}
       />
@@ -124,18 +141,35 @@ export function PlanWeekGrid({
   slots,
   goal,
   canAdd,
+  canMove,
   onOpen,
   onAction,
   onRepeat,
   onDrop,
   onDragStart,
   pending,
+  zone,
+  scrollTarget,
+  onResize,
 }: GridProps) {
   const t = useTranslations("time.planner");
   const locale = useLocale();
   const scroller = useRef<HTMLDivElement>(null);
   const activeColumn = useRef<HTMLDivElement>(null);
   const hourGutter = useRef<HTMLDivElement>(null);
+  const [now, setNow] = useState(Date.now);
+  const [resize, setResize] = useState<{
+    id: string;
+    date: string;
+    edge: "start" | "end";
+    minute: number;
+  }>();
+  const dragResize = useRef<{ y: number; height: number; from: number; minute: number }>(null);
+  useEffect(() => {
+    if (!zone) return;
+    const timer = window.setInterval(() => setNow(Date.now()), 60_000);
+    return () => window.clearInterval(timer);
+  }, [zone]);
   const oneDay = days.length === 1;
   const weekdaysOnly = days.length === 5;
   const dateFormat = new Intl.DateTimeFormat(locale, {
@@ -145,8 +179,17 @@ export function PlanWeekGrid({
   });
   const columns = days.map((date) => {
     const daySlots = slots.filter(({ plan }) => planAppearsOn(plan, date));
-    return { date, daySlots, layout: packTimedSlots(daySlots.map(({ plan }) => plan)) };
+    return {
+      date,
+      daySlots,
+      layout: packTimedSlots(
+        slots.map(({ plan }) => plan),
+        undefined,
+        date,
+      ),
+    };
   });
+  const byId = new Map(slots.map((slot) => [slot.plan.id, slot]));
   const dayWidths = columns.map(({ layout }) => (layout.some(({ lanes }) => lanes > 1) ? 14 : 6.5));
   const gridTemplateColumns = oneDay
     ? "3.25rem minmax(0,1fr)"
@@ -183,6 +226,14 @@ export function PlanWeekGrid({
     return () => observer.disconnect();
   }, [week, selected, oneDay, gridTemplateColumns]);
 
+  useEffect(() => {
+    if (!scrollTarget) return;
+    const slot = [...scroller.current!.querySelectorAll<HTMLElement>("[data-plan-id]")].find(
+      (element) => element.dataset.planId === scrollTarget,
+    );
+    slot?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+  }, [scrollTarget, slots.length]);
+
   function dropZone(date: string) {
     return {
       onDragOver: (event: DragEvent) => {
@@ -216,8 +267,9 @@ export function PlanWeekGrid({
             ref={date === selected ? activeColumn : undefined}
             {...dropZone(date)}
             className={cn(
-              "max-h-56 min-w-0 overflow-y-auto border-l p-2",
+              "min-w-0 border-l p-2",
               date === today && "bg-teal-50/60 dark:bg-teal-950/30",
+              date !== today && planWeekday(date) >= 6 && "bg-muted/30",
             )}
           >
             <div className="flex items-center justify-between gap-1">
@@ -240,29 +292,33 @@ export function PlanWeekGrid({
               )}
             </div>
             <PlanDayLoad plans={daySlots.map(({ plan }) => plan)} goal={goal} compact />
-            {daySlots
-              .filter(({ plan }) => plan.time_mode !== "timed")
-              .map((slot) => (
-                <div
-                  key={slot.plan.id}
-                  draggable={slot.editable && !pending}
-                  onDragStart={(event) => onDragStart(event, slot)}
-                  className={cn(
-                    "mt-1 rounded border-l-[3px] p-1 text-xs",
-                    gridColors[slot.color ?? 0],
-                    slot.plan.canceled_at && "line-through",
-                  )}
-                >
-                  <GridSlotContents
-                    slot={slot}
-                    oneDay={oneDay}
-                    onOpen={onOpen}
-                    onAction={onAction}
-                    onRepeat={onRepeat}
-                    pending={pending}
-                  />
-                </div>
-              ))}
+            <div className="mt-1 max-h-40 min-h-10 space-y-1 overflow-y-auto border-t pt-1">
+              {daySlots
+                .filter(({ plan }) => plan.time_mode !== "timed")
+                .map((slot) => (
+                  <div
+                    key={slot.plan.id}
+                    data-plan-id={slot.plan.id}
+                    draggable={slot.editable && canMove?.(slot.plan) !== false && !pending}
+                    onDragStart={(event) => onDragStart(event, slot)}
+                    className={cn(
+                      "mt-1 rounded border-l-[3px] p-1 text-xs",
+                      gridColors[slot.color ?? 0],
+                      slot.plan.canceled_at && "line-through",
+                    )}
+                  >
+                    <GridSlotContents
+                      slot={slot}
+                      oneDay={oneDay}
+                      onOpen={onOpen}
+                      onAction={onAction}
+                      onRepeat={onRepeat}
+                      pending={pending}
+                      canMove={canMove}
+                    />
+                  </div>
+                ))}
+            </div>
           </div>
         ))}
       </div>
@@ -279,10 +335,18 @@ export function PlanWeekGrid({
               </div>
             ))}
           </div>
-          {columns.map(({ date, daySlots, layout }) => {
-            const byId = new Map(daySlots.map((slot) => [slot.plan.id, slot]));
+          {columns.map(({ date, layout }) => {
             return (
-              <div key={date} {...dropZone(date)} className="relative min-w-0 border-l">
+              <div
+                key={date}
+                {...dropZone(date)}
+                className={cn(
+                  "relative min-w-0 border-l",
+                  date === today
+                    ? "bg-teal-50/30 dark:bg-teal-950/20"
+                    : planWeekday(date) >= 6 && "bg-muted/20",
+                )}
+              >
                 <div
                   aria-hidden
                   className="pointer-events-none absolute inset-0"
@@ -305,18 +369,30 @@ export function PlanWeekGrid({
                       const step = Math.min(95, Math.max(0, Math.floor(position * 96)));
                       onOpen({
                         date,
-                        startTime: `${String(Math.floor(step / 4)).padStart(2, "0")}:${String((step % 4) * 15).padStart(2, "0")}`,
+                        startTime: gridClock(step * 15),
                       });
                     }}
                   />
                 )}
-                {layout.map(({ id, start, end, lane, lanes, continues }) => {
+                {layout.map(({ id, start, end, lane, lanes, continues, continuation }) => {
                   const slot = byId.get(id)!;
-                  const height = Math.min(1440 - start, Math.max(end - start, 20));
+                  const preview = resize?.id === id && resize.date === date ? resize : undefined;
+                  const top = preview?.edge === "start" ? preview.minute : start;
+                  const bottom = preview?.edge === "end" ? preview.minute : end;
+                  const height = Math.min(1440 - top, Math.max(bottom - top, 20));
+                  const resizable =
+                    slot.editable &&
+                    !pending &&
+                    !slot.plan.canceled_at &&
+                    canMove?.(slot.plan) !== false &&
+                    onResize;
                   return (
                     <div
                       key={id}
-                      draggable={slot.editable && !pending}
+                      data-plan-id={id}
+                      draggable={
+                        slot.editable && canMove?.(slot.plan) !== false && !preview && !pending
+                      }
                       onDragStart={(event) => onDragStart(event, slot)}
                       className={cn(
                         "absolute overflow-hidden rounded border-l-[3px] px-0.5 text-[11px] leading-3",
@@ -324,7 +400,7 @@ export function PlanWeekGrid({
                         slot.plan.canceled_at && "line-through",
                       )}
                       style={{
-                        top: `${(start / 1440) * 100}%`,
+                        top: `${(top / 1440) * 100}%`,
                         height: `${(height / 1440) * 100}%`,
                         left: `calc(${(lane / lanes) * 100}% + 2px)`,
                         width: `calc(${100 / lanes}% - 4px)`,
@@ -335,15 +411,103 @@ export function PlanWeekGrid({
                         oneDay={oneDay}
                         // A 0.75rem line occupies a quarter of the grid's 3rem hour.
                         titleLines={Math.max(1, Math.floor(height / 15))}
-                        continues={continues}
+                        continues={continues || continuation}
                         onOpen={onOpen}
                         onAction={onAction}
                         onRepeat={onRepeat}
                         pending={pending}
+                        canMove={canMove}
                       />
+                      {preview && (
+                        <span
+                          className="pointer-events-none absolute start-1 top-1 rounded bg-card px-1 text-[10px]"
+                          role="status"
+                        >
+                          {gridClock(top)}–{gridClock(bottom)}
+                        </span>
+                      )}
+                      {resizable &&
+                        (["start", "end"] as const).map((edge) => {
+                          if ((edge === "start" && continuation) || (edge === "end" && continues))
+                            return null;
+                          const base = edge === "start" ? start : end;
+                          const min = edge === "start" || continuation ? 0 : start + 1;
+                          const max = edge === "start" ? end - 1 : 1440;
+                          const constrain = (minute: number) =>
+                            Math.min(max, Math.max(min, minute));
+                          const cancel = () => {
+                            dragResize.current = null;
+                            setResize(undefined);
+                          };
+                          return (
+                            <button
+                              key={edge}
+                              type="button"
+                              aria-label={t(edge === "start" ? "resizeStart" : "resizeEnd", {
+                                title: slot.title ?? t("taskSlot"),
+                              })}
+                              className={cn(
+                                "absolute inset-x-1 h-1.5 cursor-ns-resize touch-none rounded opacity-0 hover:bg-foreground/30 hover:opacity-100 focus-visible:bg-foreground/30 focus-visible:opacity-100 [div:hover>&]:opacity-100",
+                                edge === "start" ? "top-0" : "bottom-0",
+                              )}
+                              onPointerDown={(event) => {
+                                event.preventDefault();
+                                event.stopPropagation();
+                                event.currentTarget.focus({ preventScroll: true });
+                                event.currentTarget.setPointerCapture?.(event.pointerId);
+                                const column = event.currentTarget.parentElement!.parentElement!;
+                                dragResize.current = {
+                                  y: event.clientY,
+                                  height: column.clientHeight || 1152,
+                                  from: base,
+                                  minute: base,
+                                };
+                                setResize({ id, date, edge, minute: base });
+                              }}
+                              onPointerMove={(event) => {
+                                const drag = dragResize.current;
+                                if (!drag) return;
+                                drag.minute = constrain(
+                                  Math.round(
+                                    (drag.from + ((event.clientY - drag.y) / drag.height) * 1440) /
+                                      15,
+                                  ) * 15,
+                                );
+                                setResize({ id, date, edge, minute: drag.minute });
+                              }}
+                              onPointerUp={() => {
+                                const drag = dragResize.current;
+                                cancel();
+                                if (drag && drag.minute !== drag.from)
+                                  resizable(slot, date, edge, drag.minute);
+                              }}
+                              onPointerCancel={cancel}
+                              onKeyDown={(event) => {
+                                if (!["Escape", "ArrowUp", "ArrowDown"].includes(event.key)) return;
+                                event.preventDefault();
+                                event.stopPropagation();
+                                if (event.key === "Escape") cancel();
+                                else {
+                                  const direction = event.key === "ArrowUp" ? -1 : 1;
+                                  const minute = constrain(
+                                    (Math.round(base / 15) + direction) * 15,
+                                  );
+                                  if (minute !== base) resizable(slot, date, edge, minute);
+                                }
+                              }}
+                            />
+                          );
+                        })}
                     </div>
                   );
                 })}
+                {date === today && zone && (
+                  <div
+                    aria-hidden
+                    className="pointer-events-none absolute inset-x-0 z-10 border-t border-teal-600 dark:border-teal-400"
+                    style={{ top: `${(planMinute(planClock(now, zone)) / 1440) * 100}%` }}
+                  />
+                )}
               </div>
             );
           })}

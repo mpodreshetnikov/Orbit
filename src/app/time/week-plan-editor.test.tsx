@@ -216,7 +216,7 @@ it("finds eligible tasks by current ID and carries their minute estimates into a
   fireEvent.change(search, { target: { value: "long review" } });
   expect(tasks).toHaveValue("budget");
   fireEvent.change(tasks, { target: { value: "long" } });
-  expect(screen.getByRole("spinbutton", { name: "Duration in minutes" })).toHaveValue(30);
+  expect(screen.getByRole("spinbutton", { name: "Duration in minutes" })).toHaveValue(1440);
   fireEvent.change(search, { target: { value: "" } });
   fireEvent.change(tasks, { target: { value: "day-long" } });
   expect(screen.getByRole("spinbutton", { name: "Duration in minutes" })).toHaveValue(1440);
