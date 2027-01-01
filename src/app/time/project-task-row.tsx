@@ -22,7 +22,6 @@ import { useTaskOffline } from "./task-dialog";
 import { TaskRowMenu } from "./task-row-menu";
 import { TaskTransitionDialog, taskTransitionIntent, type TaskTransition } from "./task-transition";
 import {
-  aliasesByTask,
   isClosedTask,
   localDay,
   localizedState,
@@ -51,15 +50,14 @@ type ProjectRow = {
 };
 const ProjectRowContext = createContext<((task: TimeTask) => ProjectRow) | null>(null);
 
-function groupByTask<T>(items: readonly T[], taskId: (item: T) => string | null) {
-  const groups = new Map<string, T[]>();
-  for (const item of items) {
+function groupByTask<T>(items: readonly T[] | undefined, taskId: (item: T) => string | null) {
+  const groups = new Map<string | null, T[]>();
+  items?.forEach((item) => {
     const id = taskId(item);
-    if (id === null) continue;
     const group = groups.get(id) ?? [];
     group.push(item);
     groups.set(id, group);
-  }
+  });
   return groups;
 }
 
@@ -88,17 +86,21 @@ export function ProjectTaskRowsProvider({
   const today = localDay(new Date(now), data.settings.time_zone ?? data.workspace.time_zone);
   const plans = useTimePlans(workspaceId, { memberId: data.me.id, openOnly: true });
   const work = useTrackingToday(tracking?.show ? workspaceId : undefined, data.me.id, today);
-  const planGroups = groupByTask(plans.data ?? [], (plan) =>
-    plan.hidden_by_series ? null : plan.task_id,
+  const planGroups = groupByTask(
+    plans.data?.filter((plan) => !plan.hidden_by_series),
+    (plan) => plan.task_id,
   );
   const workGroups = groupByTask<TrackingDaySlice>(
     work.slices,
     ({ record }) => record.session.task_id,
   );
-  const tasks = query.data?.tasks ?? [];
-  const taskById = new Map(tasks.map((task) => [task.id, task]));
-  const childrenById = taskChildren(tasks);
-  const aliases = aliasesByTask(query.data?.identifiers ?? []);
+  const taskById = new Map(query.data?.tasks.map((task) => [task.id, task]));
+  const childrenById = query.data ? taskChildren(query.data.tasks) : new Map<string, TimeTask[]>();
+  const identifiers = new Map(
+    query.data?.identifiers
+      .filter((item) => item.is_current)
+      .map((item) => [item.task_id, item.identifier]),
+  );
   const teamKeys = new Map(data.teams.map((team) => [team.id, team.key]));
   const joined = new Set(
     data.links.filter((link) => link.member_id === data.me.id).map((link) => link.team_id),
@@ -106,10 +108,14 @@ export function ProjectTaskRowsProvider({
   const activeTeams = new Set(
     data.teams.filter((team) => !team.archived_at && joined.has(team.id)).map((team) => team.id),
   );
-  const states = query.data?.states ?? [];
-  const stateById = new Map(states.map((state) => [state.id, state]));
-  const blockers = groupByTask(features.data?.relations ?? [], (relation) =>
-    relation.type === "blocks" ? relation.related_task_id : null,
+  const states = query.data?.states;
+  const stateById = new Map(states?.map((state) => [state.id, state]));
+  const policyByTeam = new Map(
+    query.data?.teams.map((team) => [team.id, team.subtask_close_policy]),
+  );
+  const blockers = groupByTask(
+    features.data?.relations.filter((relation) => relation.type === "blocks"),
+    (relation) => relation.related_task_id,
   );
   const canWrite =
     data.me.kind === "human" &&
@@ -125,11 +131,7 @@ export function ProjectTaskRowsProvider({
         : null;
 
   function identifier(task: TimeTask) {
-    return taskIdentifier(
-      task,
-      teamKeys.get(task.team_id),
-      aliases.get(task.id)?.find((item) => item.is_current)?.identifier,
-    );
+    return taskIdentifier(task, teamKeys.get(task.team_id), identifiers.get(task.id));
   }
 
   async function apply(intent: TaskTransition, mode?: "parent" | "all") {
@@ -166,20 +168,17 @@ export function ProjectTaskRowsProvider({
       task,
       state,
       current: stateById.get(task.state_id),
-      policy:
-        query.data?.teams.find((team) => team.id === task.team_id)?.subtask_close_policy ?? "ask",
+      policy: policyByTeam.get(task.team_id) ?? "ask",
       openSubtasks: taskDescendants(task.id, childrenById).filter(
         (child) => !child.archived_at && !isClosedTask(stateById.get(child.state_id)),
       ),
-      blockersFor: (item) => {
-        const labels: string[] = [];
-        for (const relation of blockers.get(item.id) ?? []) {
+      blockersFor: (item) =>
+        blockers.get(item.id)?.flatMap((relation) => {
           const blocker = taskById.get(relation.task_id);
-          if (blocker && !blocker.archived_at && !isClosedTask(stateById.get(blocker.state_id)))
-            labels.push(`${identifier(blocker)} · ${blocker.title}`);
-        }
-        return labels;
-      },
+          return blocker && !blocker.archived_at && !isClosedTask(stateById.get(blocker.state_id))
+            ? [`${identifier(blocker)} · ${blocker.title}`]
+            : [];
+        }) ?? [],
     });
     if (intent.family || intent.blockers.length) setTransition(intent);
     else void apply(intent);
@@ -191,7 +190,7 @@ export function ProjectTaskRowsProvider({
       canWrite && !query.isError && !task.archived_at && activeTeams.has(task.team_id);
     const next =
       writable && !state?.is_duplicate_state && features.data && !features.isError
-        ? states.find(
+        ? states?.find(
             (candidate) =>
               candidate.team_id === task.team_id &&
               candidate.is_type_default &&
@@ -274,6 +273,11 @@ function nearestPlans(plans: TimePlan[], now: number) {
     .map(({ plan }) => plan);
 }
 
+function formatTimedPlan(startsAt: string, duration: number | null, zone: string) {
+  const start = planClock(startsAt, zone);
+  return duration ? `${start}–${planClock(Date.parse(startsAt) + duration * 60_000, zone)}` : start;
+}
+
 export function ProjectTaskRow({
   data,
   task,
@@ -312,20 +316,21 @@ export function ProjectTaskRow({
     : t("unknownStatus");
   const timer = tracking?.query.data;
   const state = timer?.state;
-  const group = (timer?.sessions ?? []).filter(
+  const group = timer?.sessions.filter(
     (session) =>
       !session.finished_at &&
       !session.deleted_at &&
       session.parallel_group_id === state?.parallel_group_id,
   );
-  const current = group.some((session) => session.task_id === task.id);
-  const timerAction = current ? (state?.status === "running" ? "pause" : "resume") : "start";
-  const groupLabel = { pause: "pauseAll", resume: "resumeAll", start: "start" } as const;
-  const timerName = group.length > 1 ? groupLabel[timerAction] : timerAction;
+  const current = group?.some((session) => session.task_id === task.id);
+  const count = group?.length ?? 0;
+  const timerAction = state?.status === "running" ? "pause" : "resume";
+  const groupLabel = { pause: "pauseAll", resume: "resumeAll" } as const;
+  const timerName = current ? (count > 1 ? groupLabel[timerAction] : timerAction) : "start";
   const [plan] = row.plans;
 
   function toggleTimer(controls: NonNullable<typeof tracking>) {
-    if (timerAction !== "start") {
+    if (current) {
       void controls.run({ type: timerAction });
       return;
     }
@@ -377,7 +382,7 @@ export function ProjectTaskRow({
           }
           onClick={() => toggleTimer(tracking)}
         >
-          {timerAction === "pause" ? <Pause aria-hidden /> : <Play aria-hidden />}
+          {current && timerAction === "pause" ? <Pause aria-hidden /> : <Play aria-hidden />}
         </Button>
       ) : (
         <span aria-hidden />
@@ -409,11 +414,8 @@ export function ProjectTaskRow({
           <span>
             <TaskDate date={plan.plan_date} /> ·{" "}
             {plan.starts_at
-              ? planClock(plan.starts_at, plan.time_zone)
+              ? formatTimedPlan(plan.starts_at, plan.duration_minutes, plan.time_zone)
               : planner(plan.time_mode === "all_day" ? "allDay" : "noTime")}
-            {plan.starts_at &&
-              plan.duration_minutes &&
-              `–${planClock(Date.parse(plan.starts_at) + plan.duration_minutes * 60_000, plan.time_zone)}`}
             {row.plans.length > 1 && (
               <button
                 className="ml-1 rounded px-1 underline"

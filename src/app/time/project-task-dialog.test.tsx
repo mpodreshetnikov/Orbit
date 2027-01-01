@@ -225,9 +225,13 @@ describe("Project task dialog", () => {
     open();
     startDraft();
     expect(screen.getByRole("alert")).toHaveTextContent(labels.unavailableProject);
-    expect(screen.getByRole("combobox", { name: labels.project })).toHaveDisplayValue(
-      labels.unavailableProject,
-    );
+    const projectInput = screen.getByRole("combobox", { name: labels.project });
+    expect(projectInput).toHaveDisplayValue(labels.unavailableProject);
+    expect(
+      within(projectInput)
+        .getAllByRole("option")
+        .map(({ textContent }) => textContent),
+    ).toEqual([labels.unavailableProject]);
     expect(screen.getByRole("button", { name: labels.create })).toBeDisabled();
   });
 
