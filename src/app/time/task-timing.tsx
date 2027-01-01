@@ -196,12 +196,11 @@ export function TaskRowSchedule({
   const week = useTranslations("time.taskWeek");
   const common = useTranslations("common");
   const slots = timing?.taskPlans.get(task.id) ?? [];
-  if (!timing) return null;
-  if (timing.plans.isError)
+  if (timing?.plans.isError)
     return (
       <span className={cn(className, "text-xs text-destructive")}>{planner("loadError")}</span>
     );
-  if (timing.plans.isPending)
+  if (timing?.plans.isPending)
     return (
       <span className={cn(className, "text-xs text-muted-foreground")}>{common("loading")}</span>
     );
@@ -222,7 +221,7 @@ export function TaskRowSchedule({
             : "flex-wrap items-baseline gap-x-1 sm:items-start sm:flex-col",
         )}
         aria-label={`${week("plannedSlots")} · ${task.title}`}
-        onClick={() => timing.setSlotsTask(task)}
+        onClick={() => timing?.setSlotsTask(task)}
       >
         <SlotText slot={slots[0]} />
         {slots.length > 1 && <span className="text-muted-foreground">+{slots.length - 1}</span>}
@@ -244,12 +243,13 @@ export function TaskRowTimer({
 }) {
   const timing = useContext(TaskTimingContext);
   const t = useTranslations("time.tracking");
-  const { tracking, timer } = timing ?? {};
-  if (!timing || !tracking?.show) return null;
-  const current = timing.activeIds.has(task.id);
+  const tracking = useTrackingTimer();
+  const timer = timing?.timer;
+  if (!tracking?.show) return null;
+  const current = timing?.activeIds.has(task.id);
   const running = current && timer?.state?.status === "running";
   const paused = current && timer?.state?.status === "paused";
-  const parallel = timing.sessions.length > 1;
+  const parallel = (timing?.sessions.length ?? 0) > 1;
   const label = t(
     running
       ? parallel
@@ -291,6 +291,7 @@ export function TaskRowTimer({
       aria-label={`${label} · ${task.title}`}
       disabled={
         busy ||
+        !timing ||
         tracking.pending ||
         !timer ||
         tracking.query.isError ||
@@ -305,20 +306,20 @@ export function TaskRowTimer({
 
 export function TaskRowActual({ task, className }: { task: TimeTask; className?: string }) {
   const timing = useContext(TaskTimingContext);
+  const tracking = useTrackingTimer();
   const t = useTranslations("time.tracking");
   const common = useTranslations("common");
   const format = useFormatter();
-  if (!timing?.tracking?.show) return null;
-  const { work, taskWork } = timing;
-  const seconds = work.query.isSuccess
-    ? trackingDayTotals(taskWork.get(task.id) ?? [], work.now).actual
+  if (!tracking?.show) return null;
+  const seconds = timing?.work.query.isSuccess
+    ? trackingDayTotals(timing.taskWork.get(task.id) ?? [], timing.work.now).actual
     : undefined;
   return (
     <span
       className={cn("tabular-nums text-xs text-muted-foreground", className)}
-      title={t("today")}
+      title={seconds === undefined ? undefined : t("today")}
     >
-      {work.query.isError ? (
+      {timing?.work.query.isError ? (
         <span className="text-destructive">{t("recordUnavailable")}</span>
       ) : seconds === undefined ? (
         common("loading")
