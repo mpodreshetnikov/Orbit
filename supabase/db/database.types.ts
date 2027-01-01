@@ -648,6 +648,7 @@ export type Database = {
           created_at: string
           deleted_at: string | null
           id: string
+          inventory_intake_id: string | null
           note: string | null
           person_id: string
           planned_intake: Json
@@ -662,6 +663,7 @@ export type Database = {
           created_at?: string
           deleted_at?: string | null
           id?: string
+          inventory_intake_id?: string | null
           note?: string | null
           person_id: string
           planned_intake: Json
@@ -676,6 +678,7 @@ export type Database = {
           created_at?: string
           deleted_at?: string | null
           id?: string
+          inventory_intake_id?: string | null
           note?: string | null
           person_id?: string
           planned_intake?: Json
@@ -708,6 +711,7 @@ export type Database = {
           created_at: string
           event_id: string | null
           id: string
+          inventory_intake_id: string | null
           note: string | null
           regimen_id: string
           type: Database["public"]["Enums"]["med_inventory_transaction_type"]
@@ -718,6 +722,7 @@ export type Database = {
           created_at?: string
           event_id?: string | null
           id?: string
+          inventory_intake_id?: string | null
           note?: string | null
           regimen_id: string
           type: Database["public"]["Enums"]["med_inventory_transaction_type"]
@@ -728,6 +733,7 @@ export type Database = {
           created_at?: string
           event_id?: string | null
           id?: string
+          inventory_intake_id?: string | null
           note?: string | null
           regimen_id?: string
           type?: Database["public"]["Enums"]["med_inventory_transaction_type"]

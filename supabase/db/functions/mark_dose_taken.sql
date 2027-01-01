@@ -15,6 +15,7 @@ SET search_path = public, pg_temp
 AS $$
 DECLARE
   v_event record;
+  v_intake_id uuid := gen_random_uuid();
   v_amount numeric;
   v_unit text;
 BEGIN
@@ -52,7 +53,9 @@ BEGIN
   PERFORM 1 FROM public.med_regimens r WHERE r.id = v_event.regimen_id FOR UPDATE;
 
   UPDATE public.med_dose_events
+  -- A retake starts a new ledger scope even when no stock moves.
   SET status = 'taken',
+      inventory_intake_id = v_intake_id,
       taken_at = COALESCE(p_taken_at, actual_at, now()),
       note = NULLIF(trim(p_note), ''),
       updated_at = now()
@@ -65,12 +68,11 @@ BEGIN
     RETURN;
   END IF;
 
-  INSERT INTO public.med_inventory_transactions (regimen_id, event_id, type, amount, unit, note)
-  VALUES (v_event.regimen_id, p_dose_event_id, 'decrement', v_amount, v_unit, NULLIF(trim(p_note), ''));
-
   -- Field-level jsonb_set on the live column (not a whole-object write of a
   -- previously read snapshot) so an unrelated concurrent edit to another
   -- inventory field is not discarded once this session holds the row lock.
+  -- Ledger rows record movements only (T-260901-pou): write a decrement when
+  -- this UPDATE actually reduces stock, never as a receipt of the intake ask.
   UPDATE public.med_regimens
   SET inventory = jsonb_set(
         inventory,
@@ -88,6 +90,11 @@ BEGIN
     AND inventory IS NOT NULL
     AND (inventory->>'enabled')::boolean IS TRUE
     AND (inventory->>'auto_decrement_on_taken')::boolean IS TRUE;
+
+  IF FOUND THEN
+    INSERT INTO public.med_inventory_transactions (regimen_id, event_id, inventory_intake_id, type, amount, unit, note)
+    VALUES (v_event.regimen_id, p_dose_event_id, v_intake_id, 'decrement', v_amount, v_unit, NULLIF(trim(p_note), ''));
+  END IF;
 END;
 $$;
 
@@ -96,4 +103,4 @@ REVOKE ALL ON FUNCTION public.mark_dose_taken(uuid, text, timestamptz) FROM PUBL
 GRANT EXECUTE ON FUNCTION public.mark_dose_taken(uuid, text, timestamptz) TO authenticated;
 
 COMMENT ON FUNCTION public.mark_dose_taken(uuid, text, timestamptz) IS
-  'Mark dose event as taken; allow from scheduled/sent/snoozed/skipped. Optional p_taken_at sets completion time; else actual_at, else now(). Decrements inventory if enabled. Serializes on the dose and regimen rows (T-0020).';
+  'Mark dose event as taken; allow from scheduled/sent/snoozed/skipped. Optional p_taken_at sets completion time; else actual_at, else now(). Decrements inventory when enabled and auto_decrement_on_taken, and records a ledger decrement only when stock moved (T-260901-pou). Serializes on the dose and regimen rows (T-0020).';
