@@ -26,6 +26,19 @@ const slot = {
   editable: true,
 };
 
+function StatefulAgenda(
+  props: Omit<React.ComponentProps<typeof CalendarAgenda>, "expanded" | "setExpanded">,
+) {
+  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+  return (
+    <CalendarAgenda
+      {...props}
+      expanded={expanded}
+      setExpanded={(date, open) => setExpanded((previous) => ({ ...previous, [date]: open }))}
+    />
+  );
+}
+
 it("selects a date in the phone month and exposes the slot and its actual planned load", () => {
   const openDay = vi.fn();
   function Month() {
@@ -71,7 +84,7 @@ it("selects a date in the phone month and exposes the slot and its actual planne
   expect(openDay).toHaveBeenLastCalledWith(tomorrow);
 });
 
-it("shows loaded agenda days outside the current week without expanding them automatically", async () => {
+it("orders loaded agenda days and expands today and future days by default", async () => {
   const older = { ...slot, plan: { ...slot.plan, plan_date: "2028-02-22" } };
   const later = {
     ...slot,
@@ -80,7 +93,7 @@ it("shows loaded agenda days outside the current week without expanding them aut
   };
   render(
     <NextIntlClientProvider locale="en" timeZone="UTC" messages={messages}>
-      <CalendarAgenda
+      <StatefulAgenda
         dates={calendarDates("list", today)}
         selected={today}
         today={today}
@@ -88,23 +101,22 @@ it("shows loaded agenda days outside the current week without expanding them aut
         select={vi.fn()}
         onDrop={vi.fn()}
         controls={{}}
+        visibleRange={{ from: older.plan.plan_date, to: later.plan.plan_date }}
       />
     </NextIntlClientProvider>,
   );
-  const heading = screen.getByText(/Tuesday, February 22/);
-  const following = screen.getByText(/Tuesday, March 7/);
-  const ordered = Array.from(document.querySelectorAll("summary"), (item) => item.textContent);
-  expect(ordered).toEqual([
-    "Tuesday, February 22 · 1",
-    "Monday, February 28 · 0",
-    "Tuesday, March 7 · 1",
-  ]);
-  expect(heading.closest("details")).not.toHaveAttribute("open");
-  expect(following.closest("details")).not.toHaveAttribute("open");
+  const heading = screen.getByRole("button", { name: "Tuesday, February 22" });
+  const following = screen.getByRole("button", { name: "Tuesday, March 7" });
+  const ordered = screen.getAllByRole("heading", { level: 3 });
+  expect(ordered).toHaveLength(9);
+  expect(ordered[0]).toContainElement(heading);
+  expect(ordered.at(-1)).toContainElement(following);
+  expect(heading).toHaveAttribute("aria-expanded", "false");
+  expect(following).toHaveAttribute("aria-expanded", "true");
   await userEvent.click(heading);
   expect(screen.getByText("Prepare quarterly review")).toBeVisible();
   await userEvent.click(following);
-  expect(screen.getByText("Following week review")).toBeVisible();
+  expect(screen.queryByText("Following week review")).not.toBeInTheDocument();
 });
 
 it("opens a Russian date picker and keeps the selected civil day in ISO form", () => {
@@ -575,7 +587,7 @@ it("clips both ends of a multi-day agenda item to the loaded dates", () => {
   };
   render(
     <NextIntlClientProvider locale="en" timeZone="UTC" messages={messages}>
-      <CalendarAgenda
+      <StatefulAgenda
         dates={calendarDates("list", today)}
         selected={today}
         today={today}
@@ -587,10 +599,8 @@ it("clips both ends of a multi-day agenda item to the loaded dates", () => {
       />
     </NextIntlClientProvider>,
   );
-  expect(Array.from(document.querySelectorAll("summary"), (item) => item.textContent)).toEqual([
-    "Monday, February 28 · 1",
-    "Tuesday, February 29 · 1",
-  ]);
+  expect(screen.getByRole("button", { name: "Monday, February 28" })).toHaveTextContent("0/0");
+  expect(screen.getByRole("button", { name: "Tuesday, February 29" })).toHaveTextContent("0/0");
   expect(screen.getAllByText("Trip")).toHaveLength(2);
   expect(screen.queryByText("Later")).not.toBeInTheDocument();
 });
@@ -609,14 +619,28 @@ it("opens the selected agenda day while honoring coverage and drop dates outside
   };
   const select = vi.fn();
   const onDrop = vi.fn();
-  function Agenda({ loading }: { loading?: boolean }) {
+  const unestimated = {
+    ...visible,
+    title: "Without estimate",
+    plan: { ...visible.plan, id: "unestimated", estimate_minutes: null },
+  };
+  function Agenda({
+    loading,
+    selected = tomorrow,
+    goal,
+  }: {
+    loading?: boolean;
+    selected?: string;
+    goal?: number;
+  }) {
     return (
       <NextIntlClientProvider locale="en" timeZone="UTC" messages={messages}>
-        <CalendarAgenda
+        <StatefulAgenda
           dates={calendarDates("list", today)}
-          selected={tomorrow}
+          selected={selected}
           today={today}
-          slots={[missing, visible]}
+          slots={[missing, visible, unestimated]}
+          goal={goal}
           select={select}
           onDrop={onDrop}
           controls={{ empty: loading ? null : undefined }}
@@ -627,8 +651,8 @@ it("opens the selected agenda day while honoring coverage and drop dates outside
   }
   const view = render(<Agenda loading />);
   const dates = within(screen.getByRole("group", { name: "Days of the week" }));
-  const monday = dates.getByRole("button", { name: "Monday, February 28" });
-  const tuesday = dates.getByRole("button", { name: "Tuesday, February 29" });
+  const monday = dates.getByRole("button", { name: "Go to Monday, February 28" });
+  const tuesday = dates.getByRole("button", { name: "Go to Tuesday, February 29" });
   expect(monday).toHaveAttribute("aria-current", "date");
   expect(monday).toHaveAttribute("aria-pressed", "false");
   expect(monday).not.toHaveClass("bg-teal-100");
@@ -636,16 +660,36 @@ it("opens the selected agenda day while honoring coverage and drop dates outside
   expect(tuesday).toHaveAttribute("aria-pressed", "true");
   expect(tuesday).not.toHaveAttribute("aria-current");
   expect(tuesday).toHaveTextContent(/Tue\s*29/);
+  const current = screen.getByRole("button", { name: "Monday, February 28" });
+  expect(current).toHaveAttribute("aria-expanded", "true");
+  expect(current).toHaveAttribute("aria-current", "date");
+  expect(current).toHaveClass("text-teal-700");
+  const section = current.closest("section")!;
+  const scroll = vi.mocked(HTMLElement.prototype.scrollIntoView);
+  scroll.mockClear();
+  const frame = vi.spyOn(window, "requestAnimationFrame").mockReturnValue(1);
   fireEvent.click(monday);
+  const scrollToDay = frame.mock.calls[0]?.[0];
+  frame.mockRestore();
+  scrollToDay?.(0);
+  expect(scroll).toHaveBeenCalledExactlyOnceWith({ block: "start" });
+  expect(scroll.mock.contexts).toEqual([section]);
   expect(select).toHaveBeenCalledExactlyOnceWith(today);
-  const loaded = screen.getByText("Tuesday, February 22", { exact: true });
-  const selected = screen.getByText("Tuesday, February 29", { exact: true });
-  expect(loaded.closest("details")).not.toHaveAttribute("open");
-  expect(within(loaded.closest("details")!).getByText("In coverage")).not.toBeVisible();
+  const loaded = screen.getByRole("button", { name: "Tuesday, February 22" });
+  const selected = screen.getByRole("button", { name: "Tuesday, February 29" });
+  expect(loaded).toHaveAttribute("aria-expanded", "false");
+  expect(loaded.querySelector("svg")).toHaveClass("-rotate-90");
+  expect(screen.queryByText("In coverage")).not.toBeInTheDocument();
   expect(screen.queryByText("Outside coverage")).not.toBeInTheDocument();
-  expect(loaded).toHaveTextContent("Tuesday, February 22 · 1");
+  expect(loaded).toHaveTextContent("0/2");
+  expect(within(loaded).getByText("1 without an estimate")).toBeVisible();
+  const workload = within(loaded).getByText("5 hr");
+  expect(workload).not.toHaveClass("text-destructive");
   expect(selected).toHaveTextContent(/^Tuesday, February 29$/);
-  expect(selected.closest("details")).toHaveAttribute("open");
+  expect(selected).toHaveAttribute("aria-expanded", "true");
+  expect(selected).not.toHaveAttribute("aria-current");
+  expect(selected).not.toHaveClass("text-teal-700");
+  expect(selected.querySelector("svg")).not.toHaveClass("-rotate-90");
   expect(screen.queryByText("No slots planned for this day.")).not.toBeInTheDocument();
   const transfer = { types: ["application/x-orbit-plan"], dropEffect: "none" };
   fireEvent.dragOver(loaded, { dataTransfer: transfer });
@@ -653,7 +697,18 @@ it("opens the selected agenda day while honoring coverage and drop dates outside
   fireEvent.drop(loaded, { dataTransfer: transfer });
   fireEvent.drop(tuesday, { dataTransfer: transfer });
   expect(onDrop.mock.calls.map(([, date]) => date)).toEqual([from, tomorrow]);
-  view.rerender(<Agenda />);
-  expect(selected).toHaveTextContent("Tuesday, February 29 · 0");
-  expect(screen.getByText("No slots planned for this day.")).toBeVisible();
+  view.rerender(<Agenda goal={300} />);
+  expect(workload).not.toHaveClass("text-destructive");
+  expect(selected).toHaveTextContent("0/0");
+  expect(within(selected).queryByText("0 without an estimate")).not.toBeInTheDocument();
+  expect(
+    within(selected.closest("section")!).getByText("No slots planned for this day."),
+  ).toBeVisible();
+  view.rerender(<Agenda goal={299} selected={from} />);
+  expect(workload).toHaveClass("text-destructive");
+  expect(loaded).toHaveAttribute("aria-expanded", "true");
+  expect(screen.getByText("In coverage")).toBeVisible();
+  view.unmount();
+  scrollToDay?.(0);
+  expect(scroll).toHaveBeenCalledOnce();
 });

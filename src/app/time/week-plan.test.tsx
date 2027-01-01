@@ -100,6 +100,10 @@ function plan(id: string, title: string | null, fields: Partial<TimePlan> = {}) 
   } as TimePlan;
 }
 
+function planTransfer(planId: string) {
+  return { getData: (type: string) => (type === "application/x-orbit-plan" ? planId : "") };
+}
+
 type Fields = Record<string, unknown>;
 type Request = { endpoint: string; fields: Fields };
 type Options = {
@@ -119,10 +123,11 @@ function backend({ plans = [], respond }: Options = {}) {
         due_date: "2028-03-17",
         number: 42,
         priority: 2,
+        state_id: "todo",
       },
     ],
     time_task_identifiers: [{ task_id: "draft", identifier: "HOME-42", is_current: true }],
-    time_workflow_states: [],
+    time_workflow_states: [{ id: "todo", team_id: "home", name: "Todo", type: "unstarted" }],
     time_teams: [{ id: "home", estimate_unit: "minutes" }],
     time_projects: [
       { id: "budget", name: "Budget", status: "active" },
@@ -130,6 +135,7 @@ function backend({ plans = [], respond }: Options = {}) {
     ],
     time_directions: [],
     time_project_teams: [],
+    time_read_goal_periods: [],
     time_weekly_goals: [],
     time_recurrence_series: [],
   };
@@ -237,6 +243,16 @@ function show({
 
 const button = (name: string) => screen.getByRole("button", { name });
 const select = (name: string) => screen.getByRole("combobox", { name });
+const openSelect = (name: string) => {
+  fireEvent.keyDown(select(name), { key: "Enter" });
+  return within(screen.getByRole("listbox"));
+};
+const chooseOption = (options: ReturnType<typeof within>, name: string) =>
+  fireEvent.keyDown(options.getByRole("option", { name }), { key: "Enter" });
+const sourceButton = (name: string) =>
+  within(screen.getByRole("group", { name: "Slot source" })).getByRole("button", {
+    name,
+  });
 const failure = (code: string, status = 400) =>
   Response.json({ code, message: "Failed" }, { status });
 
@@ -573,8 +589,8 @@ it("extends the day list in both directions and clears the extension when changi
     await screen.findByRole("button", { name: messages.time.planner.loadEarlierDays }),
   );
   expect(await screen.findByText(/Saturday, March 11/)).toBeVisible();
-  fireEvent.click(button("Thursday, March 16"));
-  expect(button("Thursday, March 16")).toHaveAttribute("aria-pressed", "true");
+  fireEvent.click(button("Go to Thursday, March 16"));
+  expect(button("Go to Thursday, March 16")).toHaveAttribute("aria-pressed", "true");
   expect(screen.getByText(/Saturday, March 11/)).toBeVisible();
   fireEvent.click(button(messages.time.planner.loadLaterDays));
   expect(await screen.findByText(/Tuesday, March 21/)).toBeVisible();
@@ -614,11 +630,14 @@ it("keeps extended agenda days across layouts until a date in another week opens
   );
   fireEvent.click(month.getByRole("button", { name: "Monday, March 20, 2028" }));
   expect(await screen.findByRole("region", { name: messages.time.planner.dayGrid })).toBeVisible();
-  fireEvent.click(button(messages.time.planner.byDays));
-  expect(await screen.findByRole("button", { name: "Monday, March 20" })).toHaveAttribute(
-    "aria-pressed",
-    "true",
-  );
+  const agenda = button(messages.time.planner.byDays);
+  await waitFor(() => expect(agenda).toBeEnabled());
+  fireEvent.click(agenda);
+  expect(agenda).toHaveAttribute("aria-pressed", "true");
+  expect(new URLSearchParams(location.search).get("date")).toBe("2028-03-20");
+  expect(
+    await screen.findByRole("button", { name: "Go to Monday, March 20" }, { timeout: 5000 }),
+  ).toHaveAttribute("aria-pressed", "true");
   expect(screen.queryByText(/Saturday, March 11/)).not.toBeInTheDocument();
   expect(requests("time_calendar_range").at(-1)).toEqual({
     p_workspace_id: "w",
@@ -723,36 +742,39 @@ it("filters slots by source, team, project and planner owner", async () => {
       plan("peer", "Ben's slot", { member_id: peer.id }),
     ],
   });
-  const user = show({ view: "week" });
-  await screen.findByRole("button", { name: "Budget task" });
-  await user.click(button("Planner filters"));
-  expect(
-    within(select("Project"))
-      .getAllByRole("option")
-      .map((option) => option.textContent),
-  ).toEqual(["All projects", "Budget"]);
-  await user.selectOptions(select("Slot source"), "calendar");
-  expect(screen.getByRole("button", { name: "Google meeting" })).toBeVisible();
-  expect(screen.queryByRole("button", { name: "Budget task" })).not.toBeInTheDocument();
-  await user.selectOptions(select("Slot source"), "all");
-  await user.selectOptions(select("Team"), "home");
-  expect(screen.queryByRole("button", { name: "Google meeting" })).not.toBeInTheDocument();
-  expect(screen.queryByRole("button", { name: "Orbit meeting" })).not.toBeInTheDocument();
-  expect(screen.getByRole("button", { name: "Home meeting" })).toBeVisible();
-  await user.selectOptions(select("Project"), "budget");
-  expect(screen.queryByRole("button", { name: "Home meeting" })).not.toBeInTheDocument();
-  expect(screen.getByRole("status")).toHaveTextContent(/^Week plan · 0\/1 done40 min$/);
+  show({ view: "week" });
+  await screen.findByText("Budget task");
+  const projectOptions = openSelect("Project");
+  expect(projectOptions.getAllByRole("option").map((option) => option.textContent)).toEqual([
+    "All projects",
+    "Budget",
+  ]);
+  chooseOption(projectOptions, "All projects");
+  fireEvent.click(sourceButton("Calendar"));
+  expect(screen.getByText("Google meeting")).toBeVisible();
+  expect(screen.queryByText("Budget task")).not.toBeInTheDocument();
+  fireEvent.click(sourceButton("All"));
+  fireEvent.click(button("Planner filters"));
+  fireEvent.change(select("Team"), { target: { value: "home" } });
+  expect(screen.queryByText("Google meeting")).not.toBeInTheDocument();
+  expect(screen.queryByText("Orbit meeting")).not.toBeInTheDocument();
+  expect(screen.getByText("Home meeting")).toBeVisible();
+  fireEvent.keyDown(select("Team"), { key: "Escape" });
+  chooseOption(openSelect("Project"), "Budget");
+  expect(screen.queryByText("Home meeting")).not.toBeInTheDocument();
+  expect(screen.getByText("Week plan · 0/1 done").parentElement).toHaveTextContent("40 min");
   expect(screen.getByRole("button", { name: /^Planner filters/ })).toHaveTextContent(
     /^Planner filters\s*2$/,
   );
-  await user.selectOptions(select("Project"), "");
-  await user.selectOptions(select("Team"), "");
+  chooseOption(openSelect("Project"), "All projects");
+  fireEvent.click(screen.getByRole("button", { name: /^Planner filters/ }));
+  fireEvent.change(select("Team"), { target: { value: "" } });
   expect(
     within(select("Whose plan"))
       .getAllByRole("option")
       .map((option) => option.textContent),
   ).toEqual(["My plan", "Ben"]);
-  await user.selectOptions(select("Whose plan"), "ben");
+  fireEvent.change(select("Whose plan"), { target: { value: "ben" } });
   expect(await screen.findByText("Ben's slot", { exact: true })).toBeVisible();
   expect(screen.queryByRole("button", { name: "Add slot" })).not.toBeInTheDocument();
   expect(screen.queryByRole("meter", { name: "Day goal" })).not.toBeInTheDocument();
@@ -769,18 +791,62 @@ it("keeps the active source filter clearable when a teammate has only Orbit slot
   expect(await screen.findByText("My Google event")).toBeVisible();
   const filters = button("Planner filters");
   fireEvent.click(filters);
-  fireEvent.change(select("Slot source"), { target: { value: "calendar" } });
+  fireEvent.click(sourceButton("Calendar"));
   fireEvent.change(select("Whose plan"), { target: { value: peer.id } });
   await waitFor(() => expect(screen.queryByText("My Google event")).not.toBeInTheDocument());
   expect(await screen.findByRole("region", { name: messages.time.planner.weekGrid })).toBeVisible();
-  const source = select("Slot source");
-  expect(source).toHaveValue("calendar");
+  expect(sourceButton("Calendar")).toHaveAttribute("aria-pressed", "true");
   expect(filters).toHaveTextContent(/^Planner filters\s*2$/);
   expect(screen.queryByText("Ben's Orbit meeting")).not.toBeInTheDocument();
-  fireEvent.change(source, { target: { value: "all" } });
+  fireEvent.click(sourceButton("All"));
   expect(screen.getByText("Ben's Orbit meeting")).toBeVisible();
   expect(filters).toHaveTextContent(/^Planner filters\s*1$/);
-  expect(screen.queryByRole("combobox", { name: "Slot source" })).not.toBeInTheDocument();
+  expect(sourceButton("Calendar")).toHaveAttribute("aria-pressed", "false");
+});
+
+it("keeps seven days visible and highlights a slot added to a collapsed day", async () => {
+  const plans = [plan("today", "Today meeting", { estimate_minutes: 75 })];
+  const requests = backend({
+    plans,
+    respond: ({ endpoint, fields }) => {
+      if (endpoint !== "time_create_plan") return;
+      const { plan_date, title } = fields.p_fields as { plan_date: string; title: string };
+      const created = plan("new", title, { plan_date });
+      plans.push(created);
+      return Response.json(created);
+    },
+  });
+  show({ view: "list" });
+  await screen.findByRole("button", { name: "Today meeting" });
+  const monday = button("Monday, March 13");
+  expect(monday).toHaveAttribute("aria-expanded", "false");
+  expect(button("Wednesday, March 15")).toHaveAttribute("aria-expanded", "true");
+  expect(button("Sunday, March 19")).toHaveAttribute("aria-expanded", "true");
+  expect(monday).toHaveTextContent("0/0");
+  expect(screen.getAllByRole("heading", { level: 3, name: /March/ })).toHaveLength(7);
+
+  fireEvent.click(button("Add slot on Monday, March 13"));
+  const dialog = within(await screen.findByRole("dialog", { name: "Add slot" }));
+  expect(dialog.getByLabelText("Date", { exact: true })).toHaveValue("2028-03-13");
+  fireEvent.click(dialog.getByRole("button", { name: "Cancel" }));
+  expect(monday).toHaveAttribute("aria-expanded", "false");
+  expect(requests("time_create_plan")).toEqual([]);
+  fireEvent.click(button("Add slot on Monday, March 13"));
+  const editor = within(await screen.findByRole("dialog", { name: "Add slot" }));
+  fireEvent.change(editor.getByRole("combobox", { name: messages.time.planner.slotType }), {
+    target: { value: "meeting" },
+  });
+  fireEvent.change(editor.getByRole("textbox", { name: messages.time.planner.slotTitle }), {
+    target: { value: "Monday review" },
+  });
+  fireEvent.click(editor.getByRole("button", { name: messages.time.planner.save }));
+  expect(requests("time_create_plan")).toEqual([]);
+  fireEvent.click(editor.getByRole("button", { name: messages.time.planner.saveAnyway }));
+  const created = await screen.findByRole("button", { name: "Monday review" });
+  expect(created.closest("li")).toHaveClass("bg-teal-50");
+  expect(monday).toHaveAttribute("aria-expanded", "true");
+  expect(monday).toHaveTextContent("0/1");
+  expect(requests("time_create_plan")).toHaveLength(1);
 });
 
 it("moves slots directly on a workday and asks for confirmation when dropping past the task due date", async () => {
@@ -801,7 +867,7 @@ it("moves slots directly on a workday and asks for confirmation when dropping pa
   expect(requests("time_apply_plan_action")).toEqual([]);
 
   fireEvent.drop(button("Thursday, March 16"), { dataTransfer: transfer });
-  await user.click(button("Thursday, March 16"));
+  await user.click(button("Go to Thursday, March 16"));
   const list = within(await screen.findByRole("list", { name: "Day plan" }));
   expect(list.getByRole("button", { name: "Budget task" })).toBeVisible();
   expect(requests("time_apply_plan_action")).toEqual([
@@ -846,10 +912,10 @@ it.each([
   const requests = backend({ plans: [entry] });
   show({ view: "list", date: from });
   await screen.findByRole("button", { name: "Budget task" });
-  fireEvent.drop(button(label), { dataTransfer: { getData: () => "removed" } });
+  fireEvent.drop(button(label), { dataTransfer: planTransfer("removed") });
   expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   expect(requests("time_apply_plan_action")).toEqual([]);
-  fireEvent.drop(button(label), { dataTransfer: { getData: () => entry.id } });
+  fireEvent.drop(button(label), { dataTransfer: planTransfer(entry.id) });
   await waitFor(() =>
     expect(requests("time_apply_plan_action")).toEqual([
       {
@@ -860,9 +926,12 @@ it.each([
       },
     ]),
   );
-  fireEvent.click(button(label));
-  const list = within(await screen.findByRole("list", { name: messages.time.planner.daySlots }));
+  const destination = within(button(label).closest("section")!);
+  const list = within(
+    await destination.findByRole("list", { name: messages.time.planner.daySlots }),
+  );
   expect(list.getByRole("button", { name: "Budget task" })).toBeVisible();
+  expect(button(label)).toHaveAttribute("aria-expanded", "true");
   expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
 });
 
@@ -919,10 +988,10 @@ it("reorders only editable slots in the day list and switches the accessible sor
       ],
     },
   ]);
-  fireEvent.click(button("Planner filters"));
-  fireEvent.change(select("Day order"), { target: { value: "priority" } });
-  await waitFor(() => expect(select("Day order")).toHaveValue("priority"));
-  fireEvent.keyDown(select("Day order"), { key: "Escape" });
+  chooseOption(openSelect("Day order"), messages.time.planner.sorts.priority);
+  await waitFor(() =>
+    expect(select("Day order")).toHaveTextContent(messages.time.planner.sorts.priority),
+  );
   expect(screen.getByRole("button", { name: /^Planner filters/ })).toHaveTextContent(
     /^Planner filters\s*1$/,
   );
@@ -1011,9 +1080,10 @@ it("reports only the current period's work while rendering adjacent month cells"
   const month = within(await screen.findByRole("region", { name: planner.monthCalendar }));
   expect(month.getByText("February review")).toBeVisible();
   expect(month.getByText("April review")).toBeVisible();
-  expect(screen.getAllByRole("status").map((status) => status.textContent)).toContain(
-    "Month plan · 1/2 done30 min1 without an estimate",
-  );
+  const monthProgress = screen.getByRole("button", { name: /Month plan · 1\/2 done/ });
+  expect(within(monthProgress).getByText("30 min", { exact: true })).toBeVisible();
+  fireEvent.click(monthProgress);
+  expect(screen.getByText("1 without an estimate", { exact: true })).toBeVisible();
   expect(screen.getByText("March 2028", { exact: true })).toHaveAttribute("aria-live", "polite");
   expect(request("time_calendar_range")[0]).toMatchObject({
     p_member_id: me.id,
@@ -1024,9 +1094,9 @@ it("reports only the current period's work while rendering adjacent month cells"
   const day = within(await screen.findByRole("region", { name: planner.dayGrid }));
   expect(day.getByRole("button", { name: "March wrap-up" })).toBeVisible();
   expect(day.queryByRole("button", { name: /February|kickoff|April/ })).not.toBeInTheDocument();
-  expect(screen.getByRole("status")).toHaveTextContent(
-    "Day plan · 0/1 done0 min1 without an estimate",
-  );
+  const dayProgress = screen.getByRole("button", { name: /Day plan · 0\/1 done/ });
+  expect(within(dayProgress).getByText("0 min", { exact: true })).toBeVisible();
+  expect(screen.getByText("1 without an estimate", { exact: true })).toBeVisible();
   expect(Object.fromEntries(new URLSearchParams(location.search))).toEqual({
     section: "planner",
     date: "2028-03-31",
@@ -1308,7 +1378,7 @@ it("protects the running slot from resizing or moving without locking a finished
   });
   expect(screen.getByRole("menuitem", { name: "Edit slot" })).toBeVisible();
   expect(screen.queryByRole("menuitem", { name: "Move to a day" })).not.toBeInTheDocument();
-  const transfer = { setData: vi.fn(), getData: () => active.id };
+  const transfer = { setData: vi.fn(), ...planTransfer(active.id) };
   await act(async () => {
     fireEvent.dragStart(activeCard, { dataTransfer: transfer });
     fireEvent.drop(following, { dataTransfer: transfer });
@@ -1365,10 +1435,8 @@ it("skips Google range work until the view includes calendar events outside the 
   await screen.findByRole("region", { name: messages.time.planner.dayGrid });
   expect(request("time_calendar_list_accounts")).toEqual([]);
   const filters = button("Planner filters");
-  fireEvent.click(filters);
-  fireEvent.change(select("Slot source"), { target: { value: "native" } });
+  fireEvent.click(sourceButton("Orbit"));
   expect(filters).toHaveTextContent("Planner filters1");
-  fireEvent.keyDown(select("Slot source"), { key: "Escape" });
   fireEvent.click(button("Previous period"));
   await waitFor(() =>
     expect(request("time_calendar_range").at(-1)).toMatchObject({
@@ -1378,16 +1446,15 @@ it("skips Google range work until the view includes calendar events outside the 
   );
   expect(request("time_calendar_list_accounts")).toEqual([]);
   expect(request("time_calendar_request_range")).toEqual([]);
-  expect(screen.getByText("No slots planned for this day.")).toBeVisible();
+  expect(screen.getByText("No slots match these filters.")).toBeVisible();
 
-  fireEvent.click(filters);
-  fireEvent.change(select("Project"), { target: { value: "budget" } });
+  chooseOption(openSelect("Project"), "Budget");
   expect(filters).toHaveTextContent("Planner filters2");
-  fireEvent.change(select("Slot source"), { target: { value: "calendar" } });
+  fireEvent.click(sourceButton("Calendar"));
   expect(request("time_calendar_list_accounts")).toEqual([]);
-  fireEvent.change(select("Project"), { target: { value: "" } });
+  chooseOption(openSelect("Project"), "All projects");
   expect(await screen.findByText(messages.time.googleCalendar.rangeOutside)).toBeVisible();
-  expect(screen.queryByText("No slots planned for this day.")).not.toBeInTheDocument();
+  expect(screen.queryByText("No slots match these filters.")).not.toBeInTheDocument();
   expect(request("time_calendar_request_range")).toEqual([
     { p_workspace_id: "w", p_from: "2028-03-14", p_to: "2028-03-14" },
   ]);
@@ -1405,13 +1472,17 @@ it("keeps slot writes scoped while a move is pending and reports a stale revisio
   show({ view: "list" });
   const editable = await screen.findByRole("button", { name: "Roadmap review" });
   const setData = vi.fn();
-  const transfer = { setData, getData: vi.fn().mockReturnValue("locked"), effectAllowed: "none" };
+  const transfer = {
+    setData,
+    getData: vi.fn(planTransfer("locked").getData),
+    effectAllowed: "none",
+  };
   fireEvent.dragStart(screen.getByText("Locked review"), { dataTransfer: transfer });
   fireEvent.drop(button("Thursday, March 16"), { dataTransfer: transfer });
   expect(request("time_apply_plan_action")).toEqual([]);
   expect(setData).not.toHaveBeenCalled();
 
-  transfer.getData.mockReturnValue("meeting");
+  transfer.getData.mockImplementation(planTransfer("meeting").getData);
   fireEvent.dragStart(editable, { dataTransfer: transfer });
   fireEvent.drop(button("Thursday, March 16"), { dataTransfer: transfer });
   await waitFor(() =>
@@ -1494,7 +1565,8 @@ it("keeps day navigation and its task list scoped to the selected date", async (
   expect(firstDay.getByRole("button", { name: "Roadmap review" })).toBeVisible();
   expect(firstDay.getByText("Review the scope")).toBeVisible();
   expect(firstDay.queryByText("Design review")).not.toBeInTheDocument();
-  expect(screen.getByRole("status")).toHaveTextContent(/^Day plan · 0\/1 done25 min$/);
+  const progress = () => within(screen.getByRole("button", { name: /Day plan · 0\/1 done/ }));
+  expect(progress().getByText("25 min", { exact: true })).toBeVisible();
   expect(screen.getByText("March 15, 2028", { exact: true })).toHaveAttribute(
     "aria-live",
     "polite",
@@ -1503,7 +1575,7 @@ it("keeps day navigation and its task list scoped to the selected date", async (
   const nextDay = await day();
   expect(await nextDay.findByRole("button", { name: "Design review" })).toBeVisible();
   expect(nextDay.queryByText("Roadmap review")).not.toBeInTheDocument();
-  expect(screen.getByRole("status")).toHaveTextContent(/^Day plan · 0\/1 done50 min$/);
+  expect(progress().getByText("50 min", { exact: true })).toBeVisible();
   fireEvent.click(navigation.getByRole("button", { name: messages.time.planner.previousPeriod }));
   expect(await (await day()).findByText("Review the scope")).toBeVisible();
   expect(requests("time_save_planner_preferences")).toEqual([]);
@@ -1644,14 +1716,9 @@ it("falls back to workspace dates and saved agenda preferences when browser stor
       },
     });
     const dates = within(await screen.findByRole("group", { name: messages.time.planner.days }));
-    expect(dates.getByRole("button", { name: "Thursday, March 16" })).toHaveAttribute(
-      "aria-current",
-      "date",
-    );
-    expect(dates.getByRole("button", { name: "Thursday, March 16" })).toHaveAttribute(
-      "aria-pressed",
-      "true",
-    );
+    const current = dates.getByRole("button", { name: "Go to Thursday, March 16" });
+    expect(current).toHaveAttribute("aria-current", "date");
+    expect(current).toHaveAttribute("aria-pressed", "true");
     expect(button(messages.time.planner.byDays)).toHaveAttribute("aria-pressed", "true");
     expect(request("time_save_planner_preferences")).toEqual([]);
     fireEvent.click(button(messages.time.planner.week));
@@ -1671,7 +1738,7 @@ it.each([
   const requests = backend({ plans: [plan("meeting", "Roadmap review")] });
   show({ view: "list" });
   await screen.findByRole("button", { name: "Roadmap review" });
-  fireEvent.drop(button(day), { dataTransfer: { getData: () => "meeting" } });
+  fireEvent.drop(button(day), { dataTransfer: planTransfer("meeting") });
   const review = within(await screen.findByRole("dialog", { name: "Move to a day" }));
   expect(await review.findByText(warning)).toBeVisible();
   expect(requests("time_apply_plan_action")).toEqual([]);
@@ -1687,7 +1754,7 @@ it("asks for review when a workday move would exceed the task's due date", async
   });
   show({ view: "list" });
   await screen.findByRole("button", { name: "Budget task" });
-  fireEvent.drop(button("Thursday, March 16"), { dataTransfer: { getData: () => "draft" } });
+  fireEvent.drop(button("Thursday, March 16"), { dataTransfer: planTransfer("draft") });
   const review = within(await screen.findByRole("dialog", { name: messages.time.planner.move }));
   expect(await review.findByText(messages.time.planner.dueWarning)).toBeVisible();
   expect(review.queryByText(messages.time.planner.pastWarning)).not.toBeInTheDocument();
@@ -2076,15 +2143,15 @@ describe("Planner action boundaries", () => {
     show({ view: "list" });
     const source = await screen.findByRole("button", { name: "Roadmap review" });
     const destination = button("Thursday, March 16");
-    const dataTransfer = { getData: () => entry.id };
+    const dataTransfer = planTransfer(entry.id);
     fireEvent.drop(destination, { dataTransfer });
     expect(await screen.findByRole("alert")).toHaveTextContent(planner.saveError);
     expect(source).toBeVisible();
 
     fireEvent.drop(destination, { dataTransfer });
     await waitFor(() => expect(request("time_apply_plan_action")).toHaveLength(2));
-    fireEvent.click(destination);
-    const list = within(await screen.findByRole("list", { name: planner.daySlots }));
+    const day = within(destination.closest("section")!);
+    const list = within(await day.findByRole("list", { name: planner.daySlots }));
     expect(await list.findByRole("button", { name: "Roadmap review" })).toBeVisible();
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     const move = {
@@ -2275,23 +2342,16 @@ describe("Week planner controls", () => {
         endpoint === "time_calendar_range" ? Response.json(rows) : undefined,
     });
     show({ view: "list" });
-    const summary = (date: string) =>
-      screen.queryByText(date, { exact: true, selector: "summary" });
-    expect(
-      await screen.findByText("Monday, March 13", { exact: true, selector: "summary" }),
-    ).toBeVisible();
+    const summary = (date: string) => screen.queryByRole("button", { name: date });
+    expect(await screen.findByRole("button", { name: "Monday, March 13" })).toBeVisible();
     expect(summary("Sunday, March 19")).toBeVisible();
     expect(summary("Saturday, March 11")).not.toBeInTheDocument();
     expect(summary("Tuesday, March 21")).not.toBeInTheDocument();
     fireEvent.click(button(text.loadEarlierDays));
-    expect(
-      await screen.findByText("Saturday, March 11", { exact: true, selector: "summary" }),
-    ).toBeVisible();
+    expect(await screen.findByRole("button", { name: "Saturday, March 11" })).toBeVisible();
     expect(summary("Tuesday, March 21")).not.toBeInTheDocument();
     fireEvent.click(button(text.loadLaterDays));
-    expect(
-      await screen.findByText("Tuesday, March 21", { exact: true, selector: "summary" }),
-    ).toBeVisible();
+    expect(await screen.findByRole("button", { name: "Tuesday, March 21" })).toBeVisible();
     expect(requests("time_calendar_range").at(-1)).toEqual({
       p_workspace_id: "w",
       p_member_id: me.id,

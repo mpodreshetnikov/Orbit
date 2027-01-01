@@ -62,7 +62,12 @@ test("A meeting is visible after reload, can be marked held and moved to planner
     await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
     await actions.click();
     await page.getByRole("menuitem", { name: "Took place", exact: true }).click();
-    await expect(page.getByRole("listitem").filter({ has: meeting })).toContainText("Done");
+    await expect(
+      page
+        .getByRole("listitem")
+        .filter({ has: meeting })
+        .getByRole("img", { name: "Done", exact: true }),
+    ).toBeVisible();
   } finally {
     await page.keyboard.press("Escape");
     if (await actions.isVisible()) {

@@ -9,12 +9,18 @@ import React, {
 } from "react";
 import { useLocale, useTranslations } from "next-intl";
 import {
+  ArrowDownUp,
+  BarChart3,
+  CalendarCheck2,
   CalendarDays,
+  CalendarPlus,
   CalendarRange,
   Cloud,
   Clock3,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
+  Folder,
   Info,
   List,
   LoaderCircle,
@@ -41,6 +47,13 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { useTimeCatalog } from "@/hooks/use-time-catalog";
 import {
   useTimeCalendarAvailability,
@@ -68,7 +81,7 @@ import { CalendarSettingsDialog, calendarFeedback } from "./calendar-settings";
 import { localDay } from "./task-views";
 import { isCalendarDay } from "./time-day";
 import { useTrackingTimer } from "./tracking-timer";
-import { PlanDayList, type PlanCommand } from "./week-plan-day";
+import { PlanDayList, usePlanDuration, type PlanCommand } from "./week-plan-day";
 import { WeekPlanEditor, plannerSelectClass, type PlanEditorTarget } from "./week-plan-editor";
 import { gridClock, PlanWeekGrid } from "./week-plan-grid";
 import { CalendarAgenda, CalendarMonth } from "./week-calendar";
@@ -107,6 +120,7 @@ function watchCompact(update: () => void) {
 }
 
 const sorts = ["manual", "project", "priority", "time"] as const;
+const allProjectsValue = "all-projects";
 const viewLabels = {
   week: ["week", CalendarRange],
   day: ["dayView", Clock3],
@@ -164,6 +178,9 @@ export function WeekPlanner({
   const [source, setSource] = useState("all");
   const [projectId, setProjectId] = useState("");
   const [teamId, setTeamId] = useState("");
+  const [expandedDays, setExpandedDays] = useState<Record<string, boolean>>({});
+  const [highlightId, setHighlightId] = useState<string>();
+  const [summaryOpen, setSummaryOpen] = useState(false);
   const tracking = useTrackingTimer()?.query.data;
   const workspaceId = data.workspace.id;
   const calendarEligible =
@@ -288,19 +305,19 @@ export function WeekPlanner({
       (!teamId || plan.team_id === teamId) &&
       (!projectId || task?.project_id === projectId),
   );
-  const hasCalendar = sorted.some(({ plan }) => plan.source === "calendar");
   const activeFilters =
     Number(!own) +
     Number(Boolean(teamId)) +
     Number(Boolean(projectId)) +
     Number(source !== "all") +
     Number(preferences.planner_sort !== "manual");
+  const filtered = Boolean(teamId || projectId || source !== "all");
   const active = slots.filter(({ plan }) => planAppearsOn(plan, selected));
-  const totals = planTotals(
-    slots
-      .filter(({ plan }) => plan.plan_date >= period.from && plan.plan_date <= period.to)
-      .map(({ plan }) => plan),
-  );
+  const periodPlans = slots
+    .map(({ plan }) => plan)
+    .filter((plan) => plan.plan_date >= period.from && plan.plan_date <= period.to);
+  const totals = planTotals(periodPlans);
+  const duration = usePlanDuration(totals.minutes);
   const dateFormatter = new Intl.DateTimeFormat(locale, {
     month: "long",
     day: "numeric",
@@ -386,7 +403,13 @@ export function WeekPlanner({
     ) {
       setEditor({ date, plan: slot.plan, intent: "move" });
     } else {
-      void save({ type: "apply", plan: slot.plan, change: { type: "move", plan_date: date } });
+      void save({ type: "apply", plan: slot.plan, change: { type: "move", plan_date: date } }).then(
+        (saved) => {
+          if (!saved) return;
+          setExpandedDays((previous) => ({ ...previous, [date]: true }));
+          setHighlightId(slot.plan.id);
+        },
+      );
     }
   }
 
@@ -461,13 +484,14 @@ export function WeekPlanner({
   }
 
   function keyboard(event: KeyboardEvent) {
+    const target = event.target as HTMLElement;
     if (
       event.altKey ||
       event.ctrlKey ||
       event.metaKey ||
       event.defaultPrevented ||
-      (event.target as HTMLElement).closest(
-        "input,select,textarea,[contenteditable=true],[role=dialog],[role=menu]",
+      target.closest(
+        "input,select,textarea,[contenteditable=true],[role=dialog],[role=menu],[role=combobox],[role=listbox]",
       )
     )
       return;
@@ -487,7 +511,12 @@ export function WeekPlanner({
     onDragStart: drag,
     onReorder: preferences.planner_sort === "manual" ? reorder : undefined,
     pending: mutation.isPending,
-    empty: googleLoading || googleIssue || googleLimit ? null : undefined,
+    empty:
+      googleLoading || googleIssue || googleLimit
+        ? null
+        : filtered
+          ? t("noMatchingSlots")
+          : undefined,
   };
   const goal = own ? preferences.goal_minutes : undefined;
   const heading = t(
@@ -509,14 +538,14 @@ export function WeekPlanner({
 
   return (
     <section className="min-w-0 space-y-2 sm:space-y-3" aria-label={heading} onKeyDown={keyboard}>
-      <header className="flex min-w-0 flex-wrap items-center justify-between gap-2 sm:items-end sm:gap-3">
-        <div className="min-w-0">
+      <header className="flex min-w-0 items-center justify-between gap-2 sm:gap-3">
+        <div className="min-w-0 sm:flex sm:flex-wrap sm:items-baseline sm:gap-x-3">
           <h2 className="sr-only sm:not-sr-only sm:text-xl sm:font-semibold sm:tracking-tight">
             {heading}
           </h2>
           <p
             aria-live="polite"
-            className="text-base font-semibold first-letter:uppercase sm:text-sm sm:font-normal sm:text-muted-foreground"
+            className="text-sm font-semibold first-letter:uppercase sm:font-normal sm:text-muted-foreground"
           >
             {dateRange}
           </p>
@@ -532,16 +561,21 @@ export function WeekPlanner({
           {canAdd && (
             <Button
               onClick={() => setEditor({ date: selected })}
-              className="max-[379px]:size-9 max-[379px]:px-0"
+              className="size-11 px-0 sm:h-9 sm:w-auto sm:px-4"
             >
               <Plus aria-hidden />
-              <span className="max-[379px]:sr-only">{t("add")}</span>
+              <span className="sr-only sm:not-sr-only">{t("add")}</span>
             </Button>
           )}
           <div className="sm:hidden">
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
-                <Button variant="outline" size="icon" aria-label={t("plannerActions")}>
+                <Button
+                  variant="outline"
+                  size="icon"
+                  className="size-11"
+                  aria-label={t("plannerActions")}
+                >
                   <MoreHorizontal aria-hidden />
                 </Button>
               </DropdownMenuTrigger>
@@ -557,31 +591,47 @@ export function WeekPlanner({
           </div>
         </div>
       </header>
-      <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1.5 rounded-xl border bg-card p-1.5 sm:p-2">
+      <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-2 gap-y-1 rounded-xl border bg-card p-1">
         <div
-          className="flex flex-wrap items-center gap-1"
+          className="flex flex-wrap items-center gap-0.5 sm:gap-1"
           role="group"
           aria-label={t("calendarNavigation")}
         >
           <Button
             variant="ghost"
             size="icon"
+            className="size-11 min-[480px]:size-9"
             aria-label={t(weekNavigation ? "previousWeek" : "previousPeriod")}
             onClick={() => navigateDate(shiftCalendarPeriod(agenda, selected, -1))}
           >
             <ChevronLeft aria-hidden />
           </Button>
-          <Button variant="outline" size="sm" onClick={() => navigateDate(today)}>
-            {t(weekNavigation ? "currentWeek" : "today")}
+          <Button
+            variant="outline"
+            size="sm"
+            className="max-[479px]:size-11 max-[479px]:px-0"
+            onClick={() => navigateDate(today)}
+          >
+            <CalendarCheck2 aria-hidden className="min-[480px]:hidden" />
+            <span className="max-[479px]:sr-only">
+              {t(weekNavigation ? "currentWeek" : "today")}
+            </span>
           </Button>
           {weekNavigation && (
-            <Button variant="ghost" size="sm" onClick={() => navigateDate(shiftPlanDate(today, 7))}>
-              {t("nextWeek")}
+            <Button
+              variant="ghost"
+              size="sm"
+              className="max-[479px]:size-11 max-[479px]:px-0"
+              onClick={() => navigateDate(shiftPlanDate(today, 7))}
+            >
+              <CalendarPlus aria-hidden className="min-[480px]:hidden" />
+              <span className="max-[479px]:sr-only">{t("nextWeek")}</span>
             </Button>
           )}
           <Button
             variant="ghost"
             size="icon"
+            className="size-11 min-[480px]:size-9"
             aria-label={t(weekNavigation ? "followingWeek" : "followingPeriod")}
             onClick={() => navigateDate(shiftCalendarPeriod(agenda, selected, 1))}
           >
@@ -603,7 +653,7 @@ export function WeekPlanner({
                   key={value}
                   variant={selectedView ? "secondary" : "ghost"}
                   size="sm"
-                  className="gap-1 px-2 text-xs sm:px-2.5 sm:text-sm max-[479px]:[&_svg]:hidden"
+                  className="gap-1 px-2 text-xs sm:px-2.5 sm:text-sm max-[479px]:min-h-11 max-[479px]:[&_svg]:hidden"
                   aria-pressed={selectedView}
                   disabled={mutation.isPending}
                   onClick={() => changeView(value)}
@@ -619,7 +669,7 @@ export function WeekPlanner({
               <Button
                 variant={activeFilters ? "secondary" : "outline"}
                 size="sm"
-                className="gap-1 px-2 sm:px-3"
+                className="gap-1 px-2 sm:px-3 max-[479px]:min-h-11 max-[479px]:min-w-11"
               >
                 <SlidersHorizontal aria-hidden />
                 <span className="max-[419px]:sr-only">{t("filters")}</span>
@@ -639,18 +689,6 @@ export function WeekPlanner({
                   </option>
                 ))}
               </select>
-              {(hasCalendar || source !== "all") && (
-                <select
-                  className={cn(plannerSelectClass, "text-sm")}
-                  value={source}
-                  aria-label={t("source")}
-                  onChange={(event) => setSource(event.target.value)}
-                >
-                  <option value="all">{t("allSources")}</option>
-                  <option value="native">{t("internal")}</option>
-                  <option value="calendar">{t("calendar")}</option>
-                </select>
-              )}
               <select
                 className={cn(plannerSelectClass, "text-sm")}
                 value={teamId}
@@ -664,64 +702,113 @@ export function WeekPlanner({
                   </option>
                 ))}
               </select>
-              <select
-                className={cn(plannerSelectClass, "text-sm")}
-                value={projectId}
-                aria-label={t("project")}
-                onChange={(event) => setProjectId(event.target.value)}
-              >
-                <option value="">{t("allProjects")}</option>
-                {catalog.data?.projects
-                  .filter((project) => !project.deleted_at)
-                  .map((project) => (
-                    <option key={project.id} value={project.id}>
-                      {project.name}
-                    </option>
-                  ))}
-              </select>
-              <select
-                className={cn(plannerSelectClass, "text-sm")}
-                value={preferences.planner_sort}
-                aria-label={t("sort")}
-                disabled={mutation.isPending}
-                onChange={(event) =>
-                  void save({
-                    type: "preferences",
-                    patch: { planner_sort: event.target.value as PlannerSort },
-                  })
-                }
-              >
-                {sorts.map((sort) => (
-                  <option key={sort} value={sort}>
-                    {t(`sorts.${sort}`)}
-                  </option>
-                ))}
-              </select>
             </PopoverContent>
           </Popover>
         </div>
+      </div>
+      <div className="flex min-w-0 flex-wrap items-center gap-2">
         <div
-          className="flex flex-wrap items-center gap-x-3 gap-y-1 px-2 text-sm tabular-nums"
-          role="status"
+          className="flex shrink-0 rounded-lg border bg-card p-0.5"
+          role="group"
+          aria-label={t("source")}
         >
-          <span className="font-medium">
-            {t(
-              agenda === "month"
-                ? "monthProgress"
-                : agenda === "day"
-                  ? "dayProgress"
-                  : "weekProgress",
-              totals,
-            )}
-          </span>
-          <span className="text-muted-foreground">{t("minutes", { count: totals.minutes })}</span>
-          {totals.unestimated > 0 && (
-            <span className="text-muted-foreground">
-              {t("unestimated", { count: totals.unestimated })}
-            </span>
+          {(
+            [
+              ["all", "allSourcesShort"],
+              ["native", "internal"],
+              ["calendar", "calendar"],
+            ] as const
+          ).map(([value, label]) => (
+            <Button
+              key={value}
+              type="button"
+              size="sm"
+              className="min-h-11 px-2 text-xs sm:min-h-8 sm:px-3 sm:text-sm"
+              variant={source === value ? "secondary" : "ghost"}
+              aria-pressed={source === value}
+              onClick={() => setSource(value)}
+            >
+              {t(label)}
+            </Button>
+          ))}
+        </div>
+        <div className="order-last flex w-full min-w-0 gap-2 sm:order-none sm:w-auto">
+          <Select
+            value={projectId || allProjectsValue}
+            onValueChange={(id) => setProjectId(id === allProjectsValue ? "" : id)}
+          >
+            <SelectTrigger
+              aria-label={t("project")}
+              className="min-h-11 min-w-0 flex-1 gap-1.5 bg-card px-2 sm:min-h-9 sm:w-40 sm:flex-none [&>span]:min-w-0 [&>svg]:shrink-0"
+            >
+              <Folder aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value={allProjectsValue}>{t("allProjects")}</SelectItem>
+              {catalog.data?.projects
+                .filter((project) => !project.deleted_at)
+                .map((project) => (
+                  <SelectItem key={project.id} value={project.id}>
+                    {project.name}
+                  </SelectItem>
+                ))}
+            </SelectContent>
+          </Select>
+          {agenda === "list" && (
+            <Select
+              value={preferences.planner_sort}
+              disabled={mutation.isPending}
+              onValueChange={(sort) =>
+                void save({ type: "preferences", patch: { planner_sort: sort as PlannerSort } })
+              }
+            >
+              <SelectTrigger
+                aria-label={t("sort")}
+                className="min-h-11 min-w-0 flex-1 gap-1.5 bg-card px-2 sm:min-h-9 sm:w-44 sm:flex-none [&>span]:min-w-0 [&>svg]:shrink-0"
+              >
+                <ArrowDownUp aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {sorts.map((sort) => (
+                  <SelectItem key={sort} value={sort}>
+                    {t(`sorts.${sort}`)}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
           )}
         </div>
+        <Button
+          type="button"
+          size="sm"
+          variant="ghost"
+          className="ms-auto min-h-11 shrink-0 gap-1.5 px-2 text-xs sm:min-h-9 sm:gap-2 sm:px-3"
+          aria-expanded={summaryOpen}
+          onClick={() => setSummaryOpen(!summaryOpen)}
+        >
+          <BarChart3 aria-hidden className="hidden text-muted-foreground sm:block" />
+          <span className="flex gap-x-1.5 tabular-nums sm:gap-x-2" role="status">
+            <span className="sr-only sm:not-sr-only">
+              {t(
+                agenda === "month" ? "monthProgress" : dayView ? "dayProgress" : "weekProgress",
+                totals,
+              )}
+            </span>
+            <span className="sm:hidden" aria-hidden>
+              {totals.done}/{totals.total}
+            </span>
+            <span className="text-muted-foreground">{duration}</span>
+          </span>
+          <ChevronDown aria-hidden className={cn(summaryOpen && "rotate-180")} />
+        </Button>
       </div>
+      {summaryOpen && (
+        <p className="px-2 text-sm text-muted-foreground">
+          {t("unestimated", { count: totals.unestimated })}
+        </p>
+      )}
       {googleLoading && (
         <p role="status" className="flex items-start gap-2 px-2 text-sm text-muted-foreground">
           <LoaderCircle aria-hidden className="mt-0.5 size-4 shrink-0 motion-safe:animate-spin" />
@@ -812,7 +899,7 @@ export function WeekPlanner({
             canMove={canMove}
             pending={mutation.isPending}
             zone={memberZone.data ?? myZone}
-            scrollTarget={initialPlanId}
+            scrollTarget={initialPlanId ?? highlightId}
             onResize={resizeSlot}
           />
           {dayView && (
@@ -850,6 +937,12 @@ export function WeekPlanner({
             onDrop={drop}
             controls={controls}
             visibleRange={range}
+            expanded={expandedDays}
+            setExpanded={(date, value) =>
+              setExpandedDays((previous) => ({ ...previous, [date]: value }))
+            }
+            add={canAdd ? (date) => setEditor({ date }) : undefined}
+            highlightId={highlightId}
           />
           <div className="flex flex-wrap justify-between gap-2">
             <Button
@@ -878,7 +971,11 @@ export function WeekPlanner({
             setEditor(undefined);
             setDismissedLink(true);
           }}
-          onSaved={navigateDate}
+          onSaved={(date, planId) => {
+            navigateDate(date);
+            setExpandedDays((previous) => ({ ...previous, [date]: true }));
+            setHighlightId(planId);
+          }}
           calendarEnabled={calendarEnabled}
           onCalendarReview={() => {
             setEditor(undefined);
