@@ -630,11 +630,14 @@ it("keeps extended agenda days across layouts until a date in another week opens
   );
   fireEvent.click(month.getByRole("button", { name: "Monday, March 20, 2028" }));
   expect(await screen.findByRole("region", { name: messages.time.planner.dayGrid })).toBeVisible();
-  fireEvent.click(button(messages.time.planner.byDays));
-  expect(await screen.findByRole("button", { name: "Go to Monday, March 20" })).toHaveAttribute(
-    "aria-pressed",
-    "true",
-  );
+  const agenda = button(messages.time.planner.byDays);
+  await waitFor(() => expect(agenda).toBeEnabled());
+  fireEvent.click(agenda);
+  expect(agenda).toHaveAttribute("aria-pressed", "true");
+  expect(new URLSearchParams(location.search).get("date")).toBe("2028-03-20");
+  expect(
+    await screen.findByRole("button", { name: "Go to Monday, March 20" }, { timeout: 5000 }),
+  ).toHaveAttribute("aria-pressed", "true");
   expect(screen.queryByText(/Saturday, March 11/)).not.toBeInTheDocument();
   expect(requests("time_calendar_range").at(-1)).toEqual({
     p_workspace_id: "w",
@@ -801,8 +804,18 @@ it("keeps the active source filter clearable when a teammate has only Orbit slot
   expect(sourceButton("Calendar")).toHaveAttribute("aria-pressed", "false");
 });
 
-it("keeps all seven days visible, lets a collapsed day add a slot, and shows the weekly goals range", async () => {
-  backend({ plans: [plan("today", "Today meeting", { estimate_minutes: 75 })] });
+it("keeps seven days visible and highlights a slot added to a collapsed day", async () => {
+  const plans = [plan("today", "Today meeting", { estimate_minutes: 75 })];
+  const requests = backend({
+    plans,
+    respond: ({ endpoint, fields }) => {
+      if (endpoint !== "time_create_plan") return;
+      const { plan_date, title } = fields.p_fields as { plan_date: string; title: string };
+      const created = plan("new", title, { plan_date });
+      plans.push(created);
+      return Response.json(created);
+    },
+  });
   show({ view: "list" });
   await screen.findByRole("button", { name: "Today meeting" });
   const monday = button("Monday, March 13");
@@ -810,14 +823,36 @@ it("keeps all seven days visible, lets a collapsed day add a slot, and shows the
   expect(button("Wednesday, March 15")).toHaveAttribute("aria-expanded", "true");
   expect(button("Sunday, March 19")).toHaveAttribute("aria-expanded", "true");
   expect(monday).toHaveTextContent("0/0");
+  expect(screen.getAllByRole("heading", { level: 3, name: /March/ })).toHaveLength(7);
 
   fireEvent.click(button("Add slot on Monday, March 13"));
   const dialog = within(await screen.findByRole("dialog", { name: "Add slot" }));
   expect(dialog.getByLabelText("Date", { exact: true })).toHaveValue("2028-03-13");
   fireEvent.click(dialog.getByRole("button", { name: "Cancel" }));
   expect(monday).toHaveAttribute("aria-expanded", "false");
+  expect(requests("time_create_plan")).toEqual([]);
+  fireEvent.click(button("Add slot on Monday, March 13"));
+  const editor = within(await screen.findByRole("dialog", { name: "Add slot" }));
+  fireEvent.change(editor.getByRole("combobox", { name: messages.time.planner.slotType }), {
+    target: { value: "meeting" },
+  });
+  fireEvent.change(editor.getByRole("textbox", { name: messages.time.planner.slotTitle }), {
+    target: { value: "Monday review" },
+  });
+  fireEvent.click(editor.getByRole("button", { name: messages.time.planner.save }));
+  expect(requests("time_create_plan")).toEqual([]);
+  fireEvent.click(editor.getByRole("button", { name: messages.time.planner.saveAnyway }));
+  const created = await screen.findByRole("button", { name: "Monday review" });
+  expect(created.closest("li")).toHaveClass("bg-teal-50");
+  expect(monday).toHaveAttribute("aria-expanded", "true");
+  expect(monday).toHaveTextContent("0/1");
+  expect(requests("time_create_plan")).toHaveLength(1);
+});
 
-  const goals = within(screen.getByRole("region", { name: "Weekly goals" }));
+it("keeps the weekly goals date range visible when collapsed", async () => {
+  backend();
+  show({ view: "list" });
+  const goals = within(await screen.findByRole("region", { name: "Weekly goals" }));
   const goalToggle = goals.getByRole("button", { name: /Weekly goals/ });
   expect(goalToggle).toHaveTextContent(/Mar.*13.*19/);
   fireEvent.click(goalToggle);
