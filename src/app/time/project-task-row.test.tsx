@@ -132,15 +132,15 @@ function show({
 }
 
 function row(task = parent) {
-  return within(screen.getByRole("group", { name: task.id, exact: true }));
+  return within(screen.getByRole("group", { name: task.id }));
 }
 
 function statusButton(label = labels.completeTask, task = parent) {
-  return row(task).getByRole("button", { name: label.replace("{title}", task.title), exact: true });
+  return row(task).getByRole("button", { name: label.replace("{title}", task.title) });
 }
 
 function timerButton(label = trackingText.start, task = parent) {
-  return row(task).getByRole("button", { name: `${label} · ${task.title}`, exact: true });
+  return row(task).getByRole("button", { name: `${label} · ${task.title}` });
 }
 
 function slot(id: string, patch: Partial<TimePlan> = {}): TimePlan {
