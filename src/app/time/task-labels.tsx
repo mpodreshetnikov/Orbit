@@ -172,8 +172,8 @@ export function TaskLabelManager({
   return (
     <Dialog
       open
-      onOpenChange={(open) => {
-        if (!open && !busy) close();
+      onOpenChange={() => {
+        if (!busy) close();
       }}
     >
       <DialogContent

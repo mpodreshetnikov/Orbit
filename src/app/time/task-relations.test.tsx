@@ -489,11 +489,16 @@ it("protects label submission when a scope disappears or the editor becomes unav
   rerender(<TaskLabelManager {...props} busy />);
   expect(screen.getByRole("button", { name: t.saving })).toBeDisabled();
   fireEvent.submit(form);
+  fireEvent.keyDown(input, { key: "Escape" });
+  expect(props.close).not.toHaveBeenCalled();
+  expect(input).toHaveValue("New label");
 
   expect(save).not.toHaveBeenCalled();
   rerender(<TaskLabelManager {...props} />);
   click(common.cancel);
   expect(screen.queryByRole("textbox", { name: t.labelName })).not.toBeInTheDocument();
+  fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
+  expect(props.close).toHaveBeenCalledOnce();
 });
 
 it("does not nest a label group under a previously selected parent and resets the group toggle", async () => {
