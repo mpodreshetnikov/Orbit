@@ -48,6 +48,7 @@ describe("task card editor", () => {
   it("debounces description changes, skips a reverted draft and advances the baseline after save", async () => {
     const { result, save } = setup();
     act(() => result.current.start());
+    expect(result.current.editor?.paused).toBe(false);
     act(() => result.current.changeField("description", "First draft"));
     act(() => result.current.changeField("description", ""));
     await act(async () => vi.advanceTimersByTimeAsync(700));
@@ -85,6 +86,7 @@ describe("task card editor", () => {
     expect(result.current.editor?.baseline.revision).toBe(7);
 
     act(() => result.current.changeField("title", "Renamed task"));
+    expect(result.current.editor?.paused).toBe(true);
     await act(async () => vi.advanceTimersByTimeAsync(1400));
     expect(save).toHaveBeenCalledTimes(1);
 
@@ -404,6 +406,111 @@ describe("retained task descriptions", () => {
       revision: 7,
       value: "Larger beds fit here",
     });
+  });
+
+  it.each(["", "Revised notes"])(
+    "leaves a replacement description intact when the earlier request saves only the title (%j)",
+    async (description) => {
+      const current = { ...detail, description: "Original notes" };
+      const first = setup({ detail: current });
+      const pending = Promise.withResolvers<boolean>();
+      first.save.mockReturnValueOnce(pending.promise);
+      act(() => first.result.current.start());
+      act(() => first.result.current.changeField("title", "Updated task title"));
+      let saved!: Promise<boolean>;
+      act(() => {
+        saved = first.result.current.submit();
+      });
+      expect(first.save).toHaveBeenCalledExactlyOnceWith({
+        type: "update",
+        id: detail.id,
+        revision: 7,
+        patch: { title: "Updated task title" },
+      });
+
+      act(() => first.result.current.changeField("description", description));
+      const next = setup({ detail: current, descriptionDrafts: first.props.descriptionDrafts });
+      const reopen = pending.promise.then(() => next.result.current.start());
+      await act(async () => {
+        pending.resolve(true);
+        await reopen;
+        expect(await saved).toBe(true);
+      });
+
+      expect(next.result.current.editor?.fields.description).toBe(description);
+      expect(next.result.current.editor?.baseline).toMatchObject({
+        revision: 7,
+        description: "Original notes",
+      });
+      expect(next.result.current.hasRetainedDraft).toBe(true);
+    },
+  );
+
+  it.each([true, false])(
+    "leaves a newer recovered revision intact when an older description write settles (%s)",
+    async (success) => {
+      const { result, save, props, rerender } = setup();
+      const pending = Promise.withResolvers<boolean>();
+      const drafts = props.descriptionDrafts!;
+      save.mockReturnValueOnce(pending.promise);
+      act(() => result.current.start());
+      act(() => result.current.changeField("description", "Older draft"));
+      act(() => result.current.flush());
+      expect(save).toHaveBeenCalledExactlyOnceWith(submitted(7, "Older draft"));
+
+      const latest = { ...detail, revision: 9, description: "Latest server text" };
+      drafts.set(detail.id, {
+        ...drafts.get(detail.id)!,
+        revision: latest.revision,
+        description: latest.description,
+        value: "Recovered draft",
+      });
+      rerender({ ...props, detail: latest, latestRevision: latest.revision });
+      act(() => result.current.start());
+      if (!success) act(() => result.current.flush());
+
+      await act(async () => pending.resolve(success));
+
+      expect(save).toHaveBeenCalledTimes(1);
+      expect(result.current.editor).toMatchObject({
+        baseline: { revision: 9, description: "Latest server text" },
+        fields: { description: "Recovered draft" },
+        paused: false,
+      });
+      expect(drafts.get(detail.id)).toMatchObject({
+        revision: 9,
+        description: "Latest server text",
+        value: "Recovered draft",
+        paused: false,
+      });
+      await act(async () => result.current.flush());
+      expect(save).toHaveBeenLastCalledWith(submitted(9, "Recovered draft"));
+    },
+  );
+
+  it("discards a clean retained draft without writing and can flush a later recovered draft outside edit mode", async () => {
+    const { result, save, props } = setup();
+    const drafts = props.descriptionDrafts!;
+    act(() => result.current.start());
+    act(() => result.current.changeField("description", "Recovered draft"));
+    const recovered = drafts.get(detail.id)!;
+    act(() => result.current.changeField("description", recovered.description));
+    drafts.set(detail.id, { ...recovered, value: recovered.description });
+
+    await act(async () => result.current.flush());
+    expect(save).not.toHaveBeenCalled();
+    await act(async () => {
+      expect(await result.current.submit()).toBe(true);
+    });
+    expect(drafts.has(detail.id)).toBe(false);
+    expect(result.current.editor).toBeUndefined();
+    expect(save).not.toHaveBeenCalled();
+
+    drafts.set(detail.id, recovered);
+    await act(async () => result.current.flush());
+    expect(save).toHaveBeenCalledExactlyOnceWith(submitted(7, "Recovered draft"));
+    expect(drafts.has(detail.id)).toBe(false);
+    expect(result.current.editor).toBeUndefined();
   });
 
   it.each([false, true])(

@@ -37,7 +37,8 @@ export function useTrackingToday(workspaceId: string | undefined, memberId: stri
     return () => window.clearInterval(id);
   }, [running]);
   const now = (running ? clock : Date.now()) + clockOffset;
-  return { query, now, slices: trackingDaySlices(query.data ?? [], date, now) };
+  const slices = query.data ? trackingDaySlices(query.data, date, now) : [];
+  return { query, now, slices };
 }
 
 export function TrackingDayLoad({
@@ -187,6 +188,7 @@ export function TrackingActualScale({
 }) {
   const t = useTranslations("time.tracking");
   const tracking = useTrackingTimer();
+  const activeTimer = tracking?.query.data?.state?.status === "running" ? tracking : undefined;
   const mutation = useTimeWorkMutation(data.workspace.id);
   const [edit, setEdit] = useState<string>();
   const drag = useRef<Drag | null>(null);
@@ -293,8 +295,7 @@ export function TrackingActualScale({
         const delta = draft?.id === record.id ? draft.delta : 0;
         const start = Math.max(0, item.start + (draft?.edge === "start" ? delta : 0));
         const end = Math.min(1440, item.end + (draft?.edge === "end" ? delta : 0));
-        const canEditRunning =
-          writable && running && tracking?.query.data?.state?.status === "running";
+        const runningEditor = writable && running ? activeTimer : undefined;
         return (
           <div
             key={record.id}
@@ -313,10 +314,10 @@ export function TrackingActualScale({
               type="button"
               className="max-w-full truncate py-0.5 text-start font-semibold focus-visible:outline-ring"
               title={`${name} · ${trackingClock(new Date(item.from), record.tz)}`}
-              disabled={!writable || (running && !canEditRunning)}
+              disabled={!writable || (running && !runningEditor)}
               onClick={() =>
-                canEditRunning
-                  ? tracking?.open({
+                runningEditor
+                  ? runningEditor.open({
                       kind: "moment",
                       action: "edit_start",
                       sessionId: record.session_id,

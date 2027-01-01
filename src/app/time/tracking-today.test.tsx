@@ -222,21 +222,33 @@ it("reports unioned actual time against a goal, alongside overlapping source tot
   rerender(<TrackingDayLoad {...props} pending />);
   expect(screen.getByRole("status")).toHaveTextContent("Loading");
   expect(screen.queryByRole("meter")).not.toBeInTheDocument();
+  expect(screen.queryByText("Manual 1:00")).toBeNull();
+  expect(screen.queryByText("Timer 1:00")).toBeNull();
   rerender(<TrackingDayLoad {...props} failed />);
   expect(screen.getByRole("alert")).toHaveTextContent("Could not load time records.");
   expect(screen.queryByRole("meter")).not.toBeInTheDocument();
+  expect(screen.queryByText("Manual 1:00")).toBeNull();
+  expect(screen.queryByText("Timer 1:00")).toBeNull();
   rerender(<TrackingDayLoad {...props} goal={undefined} />);
   expect(screen.queryByText(/left to the goal/)).not.toBeInTheDocument();
   expect(screen.getByText("1:30 recorded")).toBeVisible();
   expect(screen.getByText("Manual 1:00")).toBeVisible();
   rerender(<TrackingDayLoad {...props} slices={[]} />);
   expect(screen.getByText("2:00 left to the goal")).toBeVisible();
+  rerender(<TrackingDayLoad {...props} slices={[]} goal={undefined} />);
+  const total = screen.getByText("0:00 recorded").closest("p");
+  expect(total?.nextElementSibling).toBeNull();
 });
 
 it("uses the query clock to update ongoing work and stops counting at the recorded end", () => {
   vi.useFakeTimers();
   vi.setSystemTime(new Date("2026-03-08T07:29:57Z"));
   const ongoing = record({ end_at: null, source: "timer" });
+  const finished = record({
+    id: "earlier",
+    start_at: "2026-03-08T05:30:00Z",
+    end_at: "2026-03-08T06:00:00Z",
+  });
   function Load() {
     const { slices, now } = useTrackingToday("w", "m", date);
     return <TrackingDayLoad slices={slices} now={now} planned={0} pending={false} failed={false} />;
@@ -251,23 +263,25 @@ it("uses the query clock to update ongoing work and stops counting at the record
   const { rerender } = show(view());
   expect(screen.getByText("0:00 recorded")).toBeVisible();
   const idleTimers = vi.getTimerCount();
-  capture.entries.mockReturnValue({ data: [ongoing] });
+  capture.entries.mockReturnValue({ data: [finished, ongoing] });
   capture.timer.mockReturnValue({ data: { clockOffset: 2000 } });
   rerender(view());
   expect(vi.getTimerCount()).toBe(idleTimers + 1);
-  expect(screen.getByText("0:59 recorded")).toBeVisible();
+  expect(screen.getByText("1:29 recorded")).toBeVisible();
   act(() => vi.advanceTimersByTime(1000));
-  expect(screen.getByText("1:00 recorded")).toBeVisible();
+  expect(screen.getByText("1:30 recorded")).toBeVisible();
   expect(capture.entries).toHaveBeenLastCalledWith("w", {
     memberId: "m",
     from: "2026-03-07T00:00:00Z",
     to: "2026-03-10T00:00:00Z",
   });
-  capture.entries.mockReturnValue({ data: [{ ...ongoing, end_at: "2026-03-08T07:30:00Z" }] });
+  capture.entries.mockReturnValue({
+    data: [finished, { ...ongoing, end_at: "2026-03-08T07:30:00Z" }],
+  });
   rerender(view());
   expect(vi.getTimerCount()).toBe(idleTimers);
   act(() => vi.advanceTimersByTime(120_000));
-  expect(screen.getByText("1:00 recorded")).toBeVisible();
+  expect(screen.getByText("1:30 recorded")).toBeVisible();
 });
 
 it("lists off-plan work separately and clips running records at the end of the selected date", () => {
@@ -286,6 +300,7 @@ it("lists off-plan work separately and clips running records at the end of the s
   ]);
   show(<TrackingTodayRecords slices={slices} data={workspace} now={now} scale={false} />);
   expect(screen.getByRole("heading", { name: "Off plan · 1" })).toBeVisible();
+  expect(screen.getAllByRole("heading")).toHaveLength(1);
   expect(screen.getByText("Off-plan work")).toBeVisible();
   expect(screen.getByText(/23:30–00:00/)).toBeVisible();
   expect(screen.getByTitle("1800 seconds")).toHaveTextContent("0:30");
@@ -362,6 +377,8 @@ it("drags an owned boundary, discards canceled drag and leaves other members rea
 
 it("edits a running session through the timer while preserving the original participant", async () => {
   const ongoing = record({ end_at: null });
+  const finished = record({ id: "earlier", task_title_snapshot: "Earlier work" });
+  capture.entries.mockReturnValue({ data: [finished] });
   const timestamp = Date.parse("2026-03-08T07:50:00Z");
   vi.setSystemTime(timestamp);
   capture.timer.mockReturnValue({
@@ -371,7 +388,7 @@ it("edits a running session through the timer while preserving the original part
       clockOffset: 0,
     },
   });
-  const slices = trackingDaySlices([ongoing], date, timestamp);
+  const slices = trackingDaySlices([ongoing, finished], date, timestamp);
   const scale = (
     <TrackingActualScale
       slices={slices}
@@ -384,6 +401,10 @@ it("edits a running session through the timer while preserving the original part
   const { user, rerender } = show(scale);
   expect(screen.getByRole("button", { name: "Logged work" })).toBeDisabled();
   rerender(<TrackingTimerProvider data={workspace}>{scale}</TrackingTimerProvider>);
+  await user.click(screen.getByRole("button", { name: "Earlier work" }));
+  const recordEditor = within(screen.getByRole("dialog", { name: "Edit time record" }));
+  expect(recordEditor.getByLabelText("End")).toHaveValue("03:30");
+  await user.click(recordEditor.getByRole("button", { name: "Cancel" }));
   await user.click(screen.getByRole("button", { name: "Logged work" }));
   const dialog = within(screen.getByRole("dialog", { name: "Edit start time" }));
   expect(dialog.getByLabelText("Date and time")).toHaveValue("2026-03-08T01:30");
@@ -393,6 +414,15 @@ it("edits a running session through the timer while preserving the original part
     revision: 6,
     action: { type: "edit_start", at: "2026-03-08T06:30:00.000Z", session_id: "session" },
   });
+});
+
+it("keeps the recorded-time column aligned with all 24 hours when there are no intervals", () => {
+  show(<TrackingActualScale slices={[]} data={workspace} date={date} now={now} hourHeight={68} />);
+
+  const scale = screen.getByLabelText(messages.time.tracking.actual);
+  expect(Array.from(scale.children, (guide) => (guide as HTMLElement).style.height)).toEqual(
+    Array.from({ length: 24 }, () => "68px"),
+  );
 });
 
 it("preserves elapsed placement across a repeated hour and rejects future or overlong resizes", () => {
@@ -449,6 +479,7 @@ it("keeps a resize attached to the original pointer, interval and edge", () => {
   const start = screen.getByRole("button", { name: "Adjust start · Logged work" });
   const end = screen.getByRole("button", { name: "Adjust end · Logged work" });
   const second = screen.getByRole("button", { name: "Adjust end · Second" });
+  const secondStart = screen.getByRole("button", { name: "Adjust start · Second" });
   const firstBar = screen.getByRole("button", { name: "Logged work" }).parentElement!;
   const secondBar = screen.getByRole("button", { name: "Second" }).parentElement!;
   expect(start).toHaveClass("top-0");
@@ -469,6 +500,8 @@ it("keeps a resize attached to the original pointer, interval and edge", () => {
   fireEvent.pointerMove(start, { pointerId: 2, clientY: 200 });
   fireEvent.pointerCancel(start, { pointerId: 2 });
   fireEvent.pointerDown(second, { button: 0, pointerId: 2, clientY: 190 });
+  fireEvent.pointerMove(secondStart, { pointerId: 1, clientY: 220 });
+  fireEvent.pointerUp(secondStart, { pointerId: 1 });
   fireEvent.pointerMove(second, { pointerId: 1, clientY: 210 });
   fireEvent.pointerUp(end, { pointerId: 1 });
   expect(capture.mutate).not.toHaveBeenCalled();
@@ -485,7 +518,8 @@ it("keeps a resize attached to the original pointer, interval and edge", () => {
   });
 });
 
-it("limits previews to the visible day and never saves a click or right-button drag", () => {
+it("limits previews to the visible day and ignores clicks and right-button drags", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   const slices = trackingDaySlices([record({})], date, now);
   show(
     <TrackingActualScale slices={slices} data={workspace} date={date} now={now} hourHeight={60} />,
@@ -497,9 +531,11 @@ it("limits previews to the visible day and never saves a click or right-button d
   fireEvent.pointerDown(start, { button: 2, clientY: 80 });
   fireEvent.pointerMove(start, { clientY: 40 });
   fireEvent.pointerUp(start);
-  fireEvent.pointerDown(start, { button: 0, clientY: 50 });
-  fireEvent.pointerUp(start);
+  fireEvent.pointerDown(start, { button: 0, pointerId: 7, clientY: 50 });
+  fireEvent.pointerUp(start, { pointerId: 7, clientY: 50 });
+  await act(async () => vi.advanceTimersByTimeAsync(100));
   expect(capture.mutate).not.toHaveBeenCalled();
+  expect(screen.queryByText(messages.time.tracking.invalidRange)).toBeNull();
   fireEvent.pointerDown(start, { button: 0, clientY: 120 });
   fireEvent.pointerMove(start, { clientY: 0 });
   expect(bar.style.top).toBe("0px");
@@ -540,6 +576,11 @@ it("keeps running work read-only while the timer snapshot is unavailable", () =>
   const { rerender } = show(view());
   expect(screen.getByRole("button", { name: "Logged work" })).toBeDisabled();
   capture.timer.mockReturnValue({ data: { state: null, intervals: [], clockOffset: 0 } });
+  rerender(view());
+  expect(screen.getByRole("button", { name: "Logged work" })).toBeDisabled();
+  capture.timer.mockReturnValue({
+    data: { state: { status: "paused" }, intervals: [], clockOffset: 0 },
+  });
   rerender(view());
   expect(screen.getByRole("button", { name: "Logged work" })).toBeDisabled();
   expect(screen.queryAllByRole("button", { name: /Adjust/ })).toHaveLength(0);
