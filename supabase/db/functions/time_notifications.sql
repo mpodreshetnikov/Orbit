@@ -64,20 +64,14 @@ $$;
 CREATE OR REPLACE FUNCTION public.time_queue_notification_delivery(p_notice public.time_notifications,p_due timestamptz)
 RETURNS void LANGUAGE plpgsql SET search_path = '' AS $$
 DECLARE
-  v_delivery_id uuid;
-  v_digest_id uuid;
   v_can_push boolean := public.time_notification_push_enabled(p_notice);
 BEGIN
+  -- Pending Time deliveries belong to this queue. Earlier versions of the
+  -- shared worker fetch every unsent digest, including types they do not know.
   INSERT INTO public.time_notification_deliveries(notification_id,scheduled_at,next_attempt_at,finished_at,suppressed_reason)
   VALUES (p_notice.id,p_due,p_due,CASE WHEN NOT v_can_push THEN p_due END,
     CASE WHEN NOT v_can_push THEN 'settings' END)
-  ON CONFLICT (notification_id,scheduled_at) DO NOTHING RETURNING id INTO v_delivery_id;
-  IF v_delivery_id IS NULL OR NOT v_can_push THEN RETURN; END IF;
-  INSERT INTO public.notification_digests(auth_user_id,type,scheduled_at,payload_json)
-  SELECT m.auth_user_id,'time',p_due,jsonb_build_object('notification_id',p_notice.id)
-  FROM public.time_members m WHERE m.id = p_notice.recipient_member_id AND m.auth_user_id IS NOT NULL
-  RETURNING id INTO v_digest_id;
-  UPDATE public.time_notification_deliveries SET digest_id = v_digest_id WHERE id = v_delivery_id;
+  ON CONFLICT (notification_id,scheduled_at) DO NOTHING;
 END;
 $$;
 
@@ -386,19 +380,31 @@ BEGIN
   IF p_outcome IS NULL OR p_outcome NOT IN ('sent','failed','no_subscription','expired') THEN
     RAISE invalid_parameter_value USING MESSAGE = 'Invalid delivery outcome';
   END IF;
+  IF p_now IS NULL THEN
+    RAISE invalid_parameter_value USING MESSAGE = 'Invalid delivery completion time';
+  END IF;
   SELECT * INTO v_delivery FROM public.time_notification_deliveries WHERE id = p_delivery_id
     AND finished_at IS NULL AND attempt_count = p_attempt AND lease_until IS NOT NULL FOR UPDATE;
   IF NOT FOUND THEN RETURN; END IF;
   v_retry := p_outcome = 'failed' AND p_attempt < 3
     AND p_now + make_interval(mins => p_attempt) < v_delivery.scheduled_at + interval '10 minutes';
+  IF p_outcome = 'sent' THEN
+    IF v_delivery.digest_id IS NULL THEN
+      INSERT INTO public.notification_digests(auth_user_id,type,scheduled_at,payload_json,sent_at)
+      SELECT m.auth_user_id,'time',v_delivery.scheduled_at,jsonb_build_object('notification_id',n.id),p_now
+      FROM public.time_notifications n JOIN public.time_members m ON m.id = n.recipient_member_id
+      WHERE n.id = v_delivery.notification_id AND m.auth_user_id IS NOT NULL
+      RETURNING id INTO v_delivery.digest_id;
+    ELSE
+      UPDATE public.notification_digests SET sent_at = p_now WHERE id = v_delivery.digest_id;
+    END IF;
+  END IF;
   UPDATE public.time_notification_deliveries SET next_attempt_at = p_now + make_interval(mins => p_attempt),
     finished_at = CASE WHEN NOT v_retry THEN p_now END,lease_until = NULL,
     suppressed_reason = CASE WHEN NOT v_retry AND p_outcome <> 'sent' THEN p_outcome END,
-    attempt_log = attempt_log || jsonb_build_array(jsonb_build_object('at',p_now,'outcome',p_outcome,'attempt',p_attempt))
+    attempt_log = attempt_log || jsonb_build_array(jsonb_build_object('at',p_now,'outcome',p_outcome,'attempt',p_attempt)),
+    digest_id = v_delivery.digest_id
   WHERE id = p_delivery_id;
-  IF p_outcome = 'sent' THEN
-    UPDATE public.notification_digests SET sent_at = p_now WHERE id = v_delivery.digest_id;
-  END IF;
 END;
 $$;
 

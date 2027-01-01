@@ -96,9 +96,31 @@ on its allowlist, then retry with the approved email.
 
 If the failure is recoverable, keep public promotion and new memberships on hold, fix the failure,
 and rerun the same deployment. Check the migration history, SQL deploy phase and worker version
-separately. A web or worker rollback leaves the database migrations in place. If you must return
-the database to its pre-release state, pause writes and assess data created since the recovery
-point before authorizing a restore. On self-hosted, use the previous release checkout with the
+separately. A web or worker rollback leaves the database migrations in place. The previous
+notification worker can continue its existing deliveries. Time pushes resume when the Time-capable
+worker returns, subject to the usual expiry and retry limits. Pending deliveries stay in
+`time_notification_deliveries`, and confirmed pushes record receipts in `notification_digests`
+with `sent_at` already set.
+
+If the database previously ran a Time build that wrote unsent transport digests, pause notification
+delivery while you apply the updated SQL and remove those pending transport pointers as a database
+operator. The foreign key clears the pointer on the Time delivery row and preserves its lease and
+retry state. Start the previous worker after both steps finish.
+
+```sql
+DELETE FROM public.notification_digests AS digest
+USING public.time_notification_deliveries AS delivery
+WHERE delivery.digest_id = digest.id
+  AND digest.type = 'time' AND digest.sent_at IS NULL;
+```
+
+Keep Time MCP disabled during initial verification. If Time clients have already connected,
+keep the Time-aware OAuth token endpoint in service during rollback. The previous token endpoint
+cannot transfer the team grant when refreshing a Time token. If it has handled a refresh, revoke
+that connection and reconnect with the intended team after restoring the Time-aware endpoint.
+
+If you must return the database to its pre-release state, pause writes and assess data created since
+the recovery point before authorizing a restore. On self-hosted, use the previous release checkout with the
 [documented restore procedure](./SELF_HOSTING.md#checking-and-restoring), since `deploy/orbit restore`
 runs migrations from the current checkout. For hosted Supabase, restore the selected database
 recovery point and coordinate the matching Vercel and Edge Functions versions. Recheck sign-in,

@@ -11,6 +11,11 @@ $$;
 CREATE FUNCTION pg_temp.tn_notice(label text) RETURNS uuid LANGUAGE sql STABLE AS $$
   SELECT id FROM public.time_notifications WHERE entity_id = pg_temp.tnid(label) AND type = 'plan.reminder'
 $$;
+CREATE FUNCTION pg_temp.tn_legacy_pending(label text) RETURNS SETOF text LANGUAGE sql STABLE AS $$
+  SELECT type FROM public.notification_digests
+  WHERE auth_user_id = pg_temp.tnid('user-' || label) AND sent_at IS NULL
+  ORDER BY scheduled_at LIMIT 1000
+$$;
 
 INSERT INTO auth.users(id,email,aud,role)
 SELECT pg_temp.tnid('user-' || label),'tn-' || label || '@example.test','authenticated','authenticated'
@@ -31,6 +36,8 @@ FROM unnest(ARRAY['owner','reader']) label;
 INSERT INTO public.push_subscriptions(auth_user_id,endpoint,p256dh,auth)
 SELECT pg_temp.tnid('user-' || label),'https://example.test/no-send/' || label,'fixture','fixture'
 FROM unnest(ARRAY['owner','reader']) label;
+INSERT INTO public.notification_digests(auth_user_id,type,scheduled_at,payload_json)
+VALUES (pg_temp.tnid('user-owner'),'checkup','2099-01-02 09:59:00+00','{"title":"Checkup"}');
 
 INSERT INTO public.time_plans(id,workspace_id,team_id,member_id,kind,title,plan_date,time_zone,time_mode,
   starts_at,duration_minutes,sort_order,canceled_at,reminder_schedule_changed_at)
@@ -76,14 +83,14 @@ SELECT is((SELECT payload->>'planned' FROM public.time_notifications WHERE entit
   AND type = 'plan.morning_digest'),'7','morning digest is generated in the owner zone');
 SELECT is((SELECT payload->>'offset_minutes' FROM public.time_notifications WHERE id = pg_temp.tn_notice('custom')),'7',
   'owner-specific offset controls dispatch');
-SELECT is((SELECT d.payload_json FROM public.notification_digests d JOIN public.time_notification_deliveries td ON td.digest_id = d.id
-  WHERE td.notification_id = pg_temp.tn_notice('due')),jsonb_build_object('notification_id',pg_temp.tn_notice('due')),
-  'transport stores an opaque reference instead of inbox content');
+SELECT is((SELECT digest_id FROM public.time_notification_deliveries WHERE notification_id = pg_temp.tn_notice('send')),
+  NULL::uuid,'a pending Time delivery has no transport digest');
+SELECT results_eq($$SELECT * FROM pg_temp.tn_legacy_pending('owner')$$,$$VALUES ('checkup'::text)$$,
+  'the previous notification worker sees the checkup while Time deliveries are pending');
 
 SET LOCAL ROLE authenticated;
 SELECT pg_temp.tn_sign_in('reader');
 SELECT is((SELECT count(*) FROM public.time_notifications),1::bigint,'inbox is scoped to the recipient');
-SELECT is((SELECT count(*) FROM public.notification_digests WHERE type = 'time'),0::bigint,'Time transport is private');
 SELECT throws_ok(format('SELECT public.time_apply_notification_action(%L,%L::uuid[],%L)',pg_temp.tnid('ws'),
   ARRAY[(SELECT n.id FROM public.time_notifications n LIMIT 1),gen_random_uuid()],'read'),
   '42501',NULL,'a bulk action including an unavailable notification fails atomically');
@@ -118,17 +125,56 @@ SELECT is((SELECT count(*) FROM public.time_claim_notification_deliveries('2099-
   0::bigint,'a second worker cannot claim a leased delivery');
 SELECT public.time_finish_notification_delivery(delivery_id,attempt,'failed','2099-01-02 10:00:30+00')
 FROM tn_claim WHERE entity_id = pg_temp.tnid('send');
+
+RESET ROLE;
+SELECT results_eq($$SELECT * FROM pg_temp.tn_legacy_pending('owner')$$,$$VALUES ('checkup'::text)$$,
+  'a failed attempt awaiting retry stays out of the previous worker queue');
+INSERT INTO public.notification_digests(id,auth_user_id,type,scheduled_at,payload_json)
+VALUES (pg_temp.tnid('legacy-digest'),pg_temp.tnid('user-reader'),'time','2099-01-02 10:00:00+00',
+  jsonb_build_object('notification_id',pg_temp.tn_notice('custom')));
+UPDATE public.time_notification_deliveries SET digest_id = pg_temp.tnid('legacy-digest')
+WHERE notification_id = pg_temp.tn_notice('custom');
+
+SET LOCAL ROLE service_role;
+SELECT public.time_finish_notification_delivery(delivery_id,attempt,'sent','2099-01-02 10:00:31+00')
+FROM tn_claim WHERE entity_id = pg_temp.tnid('custom');
 SELECT is((SELECT attempt FROM public.time_claim_notification_deliveries('2099-01-02 10:01:31+00')
   WHERE entity_id=pg_temp.tnid('send')),2,'failed delivery is retried once the backoff passes');
+SELECT throws_ok(format('SELECT public.time_finish_notification_delivery(%L,2,%L,NULL)',delivery_id,'sent'),
+  '22023','Invalid delivery completion time','delivery confirmation requires a receipt timestamp')
+FROM tn_claim WHERE entity_id = pg_temp.tnid('send');
 SELECT public.time_finish_notification_delivery(delivery_id,2,'sent','2099-01-02 10:01:31+00')
+FROM tn_claim WHERE entity_id = pg_temp.tnid('send');
+SELECT public.time_finish_notification_delivery(delivery_id,2,'sent','2099-01-02 10:01:32+00')
 FROM tn_claim WHERE entity_id = pg_temp.tnid('send');
 
 RESET ROLE;
 SELECT is((SELECT attempt_count FROM public.time_notification_deliveries
   WHERE notification_id = pg_temp.tn_notice('send')),2,'delivery attempts are recorded');
-SELECT ok((SELECT nd.sent_at IS NOT NULL FROM public.notification_digests nd JOIN public.time_notification_deliveries d
-  ON d.digest_id = nd.id WHERE d.notification_id = pg_temp.tn_notice('send')),
-  'successful Time delivery marks the existing transport digest sent');
+SELECT results_eq(
+  $$SELECT nd.scheduled_at,nd.sent_at,nd.payload_json FROM public.notification_digests nd
+    JOIN public.time_notification_deliveries d ON d.digest_id = nd.id WHERE d.notification_id = pg_temp.tn_notice('send')$$,
+  $$VALUES ('2099-01-02 10:00:00+00'::timestamptz,'2099-01-02 10:01:31+00'::timestamptz,
+    jsonb_build_object('notification_id',pg_temp.tn_notice('send')))$$,
+  'delivery success records an opaque digest with the original schedule and confirmation time');
+SELECT is((SELECT count(*) FROM public.notification_digests
+  WHERE payload_json = jsonb_build_object('notification_id',pg_temp.tn_notice('send'))),1::bigint,
+  'repeated completion leaves one transport receipt');
+SELECT results_eq(
+  $$SELECT nd.id,nd.sent_at FROM public.notification_digests nd
+    WHERE nd.payload_json = jsonb_build_object('notification_id',pg_temp.tn_notice('custom'))$$,
+  $$VALUES (pg_temp.tnid('legacy-digest'),'2099-01-02 10:00:31+00'::timestamptz)$$,
+  'successful delivery reuses an existing transport digest');
+SELECT results_eq($$SELECT * FROM pg_temp.tn_legacy_pending('owner')$$,$$VALUES ('checkup'::text)$$,
+  'the previous notification worker can still see the checkup after Time delivery');
+SELECT is_empty($$SELECT * FROM pg_temp.tn_legacy_pending('reader')$$,
+  'the previous notification worker omits the completed legacy digest');
+
+SET LOCAL ROLE authenticated;
+SELECT pg_temp.tn_sign_in('reader');
+SELECT is((SELECT count(*) FROM public.notification_digests WHERE type = 'time'),0::bigint,
+  'the confirmed Time transport receipt is private');
+RESET ROLE;
 SELECT public.time_dispatch_plan_reminders('2099-01-02 10:05:01+00');
 SELECT ok((SELECT snoozed_until IS NULL AND read_at IS NULL FROM public.time_notifications
   WHERE entity_id = pg_temp.tnid('owner') AND type = 'plan.morning_digest'),'a due snooze returns unread');
