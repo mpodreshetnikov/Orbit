@@ -74,11 +74,8 @@ export function WeekPlanEditor(props: EditorProps) {
   const effective =
     occurrence.data && plan ? { ...occurrence.data, calendar: plan.calendar } : plan;
   const name = target.intent === "move" ? "move" : target.plan ? "edit" : "add";
-  const pending =
-    tasks.isPending ||
-    catalog.isPending ||
-    preferences.isPending ||
-    (needsTask && occurrence.isPending);
+  const pendingDetails = preferences.isPending || (needsTask && occurrence.isPending);
+  const pending = tasks.isPending || catalog.isPending || pendingDetails;
   const failed = tasks.isError || catalog.isError || preferences.isError || occurrence.isError;
   if (recurring && effective)
     return (
@@ -103,20 +100,18 @@ export function WeekPlanEditor(props: EditorProps) {
             </p>
             <Button
               variant="outline"
-              onClick={() =>
-                void Promise.all([
-                  tasks.refetch(),
-                  catalog.refetch(),
-                  preferences.refetch(),
-                  ...(needsTask ? [occurrence.refetch()] : []),
-                ])
-              }
+              onClick={() => {
+                void tasks.refetch();
+                void catalog.refetch();
+                void preferences.refetch();
+                if (needsTask) void occurrence.refetch();
+              }}
             >
               {common("retry")}
             </Button>
           </div>
         )}
-        {tasks.data && catalog.data && !pending && !failed && (
+        {tasks.data && catalog.data && !pendingDetails && !failed && (
           <PlanForm
             {...props}
             target={{ ...target, plan: effective }}
@@ -136,15 +131,13 @@ export function WeekPlanEditor(props: EditorProps) {
             preferences={preferences.data ?? plannerDefaults}
           />
         )}
-        {effective &&
-          effective.member_id === data.me.id &&
-          (calendarEnabled || effective.calendar || effective.source === "calendar") && (
-            <CalendarSlotControls
-              plan={effective}
-              providerEnabled={calendarEnabled}
-              onReview={props.onCalendarReview}
-            />
-          )}
+        {effective && effective.member_id === data.me.id && (
+          <CalendarSlotControls
+            plan={effective}
+            providerEnabled={calendarEnabled}
+            onReview={props.onCalendarReview}
+          />
+        )}
       </DialogContent>
     </Dialog>
   );

@@ -845,6 +845,10 @@ it("retries materializing a recurrence task and edits the new revision alongside
   expect(screen.queryByRole("button", { name: "Save" })).not.toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: "Retry" }));
   expect(await screen.findByText("HOME-42 · Finish budget")).toBeVisible();
+  expect(attempts.mock.calls).toEqual([
+    [{ p_workspace_id: "w", p_plan_id: native.id, p_expected_revision: native.revision }],
+    [{ p_workspace_id: "w", p_plan_id: native.id, p_expected_revision: native.revision }],
+  ]);
   expect(screen.getByText("Google Calendar · Synced")).toBeVisible();
   expect(screen.getByRole("button", { name: "Edit this and future" })).toBeVisible();
   await user.type(
@@ -1115,6 +1119,32 @@ it("keeps a linked calendar on a peer slot out of the editor controls", async ()
     screen.queryByRole("button", { name: messages.time.repeat.repeat }),
   ).not.toBeInTheDocument();
   expect(accounts).not.toHaveBeenCalled();
+});
+
+it("keeps an unlinked Orbit slot editable without requesting disabled Calendar data", async () => {
+  const roster = googleCalendars();
+  const accounts = vi.fn<Override>(roster.time_calendar_list_accounts);
+  const calendars = vi.fn<Override>(roster.time_calendar_list_calendars);
+  const attention = vi.fn<Override>(roster.time_calendar_attention);
+  const writes = backend({
+    time_calendar_list_accounts: accounts,
+    time_calendar_list_calendars: calendars,
+    time_calendar_attention: attention,
+  });
+  show({ date: day, plan: native }, { calendarEnabled: false });
+  const title = await screen.findByRole("textbox", { name: "Title" });
+  expect(
+    screen.queryByRole("group", { name: messages.time.googleCalendar.title }),
+  ).not.toBeInTheDocument();
+  fireEvent.change(title, { target: { value: "Updated Orbit review" } });
+  fireEvent.click(save());
+  expect(await screen.findByRole("status")).toHaveTextContent(`Plan saved on ${day}`);
+  expect(writes.map(({ body }) => body.p_action)).toEqual([
+    expect.objectContaining({ type: "update", title: "Updated Orbit review" }),
+  ]);
+  expect(accounts).not.toHaveBeenCalled();
+  expect(calendars).not.toHaveBeenCalled();
+  expect(attention).not.toHaveBeenCalled();
 });
 
 it.each([false, undefined])(
