@@ -42,6 +42,17 @@ async function post(body: Record<string, string>) {
   return { response, body: await response.json().catch(() => null) };
 }
 
+async function postJson(body: Record<string, unknown>) {
+  const { POST } = await import("./route");
+  return POST(
+    new Request("https://app.test/api/oauth/token", {
+      method: "POST",
+      headers: { "content-type": "application/json; charset=utf-8" },
+      body: JSON.stringify(body),
+    }),
+  );
+}
+
 function codeGrantBody(overrides: Record<string, string> = {}) {
   return {
     grant_type: "authorization_code",
@@ -73,6 +84,7 @@ describe("POST /api/oauth/token", () => {
   });
 
   afterEach(() => {
+    vi.useRealTimers();
     vi.unstubAllEnvs();
   });
 
@@ -152,6 +164,21 @@ describe("POST /api/oauth/token", () => {
     expect(store.issueGrant).not.toHaveBeenCalled();
   });
 
+  it("rejects a replayed code without revocation when no grant was issued", async () => {
+    store.consumeAuthorizationCode.mockResolvedValue({ status: "replayed", issuedGrantId: null });
+
+    const { response, body } = await post(codeGrantBody());
+
+    expect(response.status).toBe(400);
+    expect(body).toMatchObject({
+      error: "invalid_grant",
+      error_description: expect.stringMatching(/^Authorization code has already been used\./),
+    });
+    expect(store.revokeGrantChain).not.toHaveBeenCalled();
+    expect(store.revokeTimeMcpGrantChain).not.toHaveBeenCalled();
+    expect(store.issueGrant).not.toHaveBeenCalled();
+  });
+
   it("rejects an unknown or expired code", async () => {
     store.consumeAuthorizationCode.mockResolvedValue({ status: "not_found" });
 
@@ -209,16 +236,17 @@ describe("POST /api/oauth/token", () => {
   });
 
   it("accepts JSON requests with a charset and string OAuth parameters", async () => {
-    const { POST } = await import("./route");
-    const response = await POST(
-      new Request("https://app.test/api/oauth/token", {
-        method: "POST",
-        headers: { "content-type": "application/json; charset=utf-8" },
-        body: JSON.stringify({ ...codeGrantBody(), extension_number: 1 }),
-      }),
-    );
+    const response = await postJson({ ...codeGrantBody(), extension_number: 1 });
     expect(response.status).toBe(200);
     expect(await response.json()).toMatchObject({ access_token: "access-1" });
+  });
+
+  it("rejects a numeric JSON code verifier before consuming the authorization code", async () => {
+    const response = await postJson({ ...codeGrantBody(), code_verifier: 42 });
+
+    expect(response.status).toBe(400);
+    await expect(response.json()).resolves.toMatchObject({ error: "invalid_request" });
+    expect(store.consumeAuthorizationCode).not.toHaveBeenCalled();
   });
 
   it("returns the CORS contract for preflight", async () => {
@@ -415,9 +443,35 @@ describe("POST /api/oauth/token", () => {
         refresh_token_expires_at: new Date(Date.now() - 1000).toISOString(),
       });
 
-      const { body } = await post({ grant_type: "refresh_token", refresh_token: "refresh-1" });
-      expect(body.error).toBe("invalid_grant");
+      const { response, body } = await post({
+        grant_type: "refresh_token",
+        refresh_token: "refresh-1",
+      });
+      expect(response.status).toBe(400);
+      expect(body).toEqual({
+        error: "invalid_grant",
+        error_description: "Refresh token has expired.",
+      });
+      expect(store.claimGrantForRotation).not.toHaveBeenCalled();
       expect(store.issueGrant).not.toHaveBeenCalled();
+      expect(store.revokeGrantChain).not.toHaveBeenCalled();
+    });
+
+    it("permits rotation on the exact refresh expiry timestamp", async () => {
+      const boundary = new Date("2030-01-02T03:04:05.000Z");
+      vi.setSystemTime(boundary);
+      const atExpiry = { ...grant, refresh_token_expires_at: boundary.toISOString() };
+      store.findGrantByRefreshToken.mockResolvedValue(atExpiry);
+      store.claimGrantForRotation.mockResolvedValue(atExpiry);
+
+      const { response, body } = await post({
+        grant_type: "refresh_token",
+        refresh_token: "refresh-1",
+      });
+
+      expect(response.status).toBe(200);
+      expect(body).toMatchObject({ access_token: "access-1", token_type: "Bearer" });
+      expect(store.claimGrantForRotation).toHaveBeenCalledExactlyOnceWith(grant.id);
     });
 
     it("rejects an unknown refresh token", async () => {
@@ -430,14 +484,20 @@ describe("POST /api/oauth/token", () => {
     it("rejects a refresh token presented by a different client", async () => {
       store.findGrantByRefreshToken.mockResolvedValue(grant);
 
-      const { body } = await post({
+      const { response, body } = await post({
         grant_type: "refresh_token",
         refresh_token: "refresh-1",
         client_id: "mcp_other",
       });
 
-      expect(body.error).toBe("invalid_grant");
+      expect(response.status).toBe(400);
+      expect(body).toEqual({
+        error: "invalid_grant",
+        error_description: "Refresh token was not issued to this client.",
+      });
+      expect(store.claimGrantForRotation).not.toHaveBeenCalled();
       expect(store.issueGrant).not.toHaveBeenCalled();
+      expect(store.revokeGrantChain).not.toHaveBeenCalled();
     });
   });
 });
