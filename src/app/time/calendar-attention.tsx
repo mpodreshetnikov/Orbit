@@ -11,6 +11,7 @@ import type {
   CalendarGroup,
   GoogleCalendar,
 } from "@/hooks/use-time-calendar";
+import { isCalendarDay } from "./time-day";
 
 function ConflictFields({
   entry,
@@ -32,13 +33,12 @@ function ConflictFields({
       return typeof remote?.[group] === "string" ? remote[group] : t("emptyValue");
     const range = [remote?.start, remote?.end].flatMap((value) => {
       if (typeof value !== "string") return [];
-      const allDay = /^\d{4}-\d{2}-\d{2}$/.test(value);
-      const date = new Date(allDay ? `${value}T00:00:00Z` : value);
-      if (Number.isNaN(date.getTime())) return [];
-      if (allDay) {
-        if (date.toISOString().slice(0, 10) !== value) return [];
-        return [format.dateTime(date, { dateStyle: "medium", timeZone: "UTC" })];
+      if (!value.includes("T")) {
+        if (!isCalendarDay(value)) return [];
+        return [format.dateTime(new Date(value), { dateStyle: "medium", timeZone: "UTC" })];
       }
+      const date = new Date(value);
+      if (Number.isNaN(date.getTime())) return [];
       return [format.dateTime(date, { dateStyle: "medium", timeStyle: "short" })];
     });
     return range.join(" – ") || t("emptyValue");

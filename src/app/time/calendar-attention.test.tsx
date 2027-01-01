@@ -52,6 +52,7 @@ it("shows only the unresolved groups and keeps a civil all-day date in its own d
     [{ ...calendar, id: "earlier", access_role: "reader" }, calendar],
     [{ ...account, id: "unrelated", access_mode: "read_only" }, account],
   );
+  expect(screen.queryByText(text.slotSyncErrorHint)).not.toBeInTheDocument();
   expect(screen.getByText("Orbit: Budget review")).toBeVisible();
   expect(screen.getByText("Google: Review moved")).toBeVisible();
   expect(screen.getByText(/Google: Feb 29, 2028 – Mar 1, 2028.*12:00 AM/)).toBeVisible();
@@ -101,6 +102,17 @@ it.each([
   expect(screen.getByRole("button", { name: text.useGoogle })).toBeEnabled();
 });
 
+it("does not interpret a malformed all-day value as a local timestamp", () => {
+  show([
+    {
+      ...base,
+      conflict: { groups: ["time"], remote: { start: "02/29/2028", end: "2028-03-01" } },
+    },
+  ]);
+  expect(screen.getByText("Google: Mar 1, 2028")).toBeVisible();
+  expect(screen.getByRole("button", { name: text.useGoogle })).toBeEnabled();
+});
+
 it("keeps conflict review readable with missing or non-text remote values", () => {
   const run = show([
     { ...base, title: null, conflict: { groups: ["time", "location"] } },
@@ -108,7 +120,7 @@ it("keeps conflict review readable with missing or non-text remote values", () =
       ...base,
       id: "invalid-values",
       title: "Unavailable dates",
-      conflict: { groups: ["time"], remote: { start: 17, end: false } },
+      conflict: { groups: ["time"], remote: { start: 17, end: "2028-03-01T99:00:00Z" } },
     },
     { ...base, id: "missing-details", title: "Unavailable details", conflict: null },
   ]);
