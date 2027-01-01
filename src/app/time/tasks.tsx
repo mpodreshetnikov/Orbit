@@ -1,8 +1,8 @@
 "use client";
 
-import React, { useRef, useState } from "react";
+import React, { useRef, useState, useSyncExternalStore } from "react";
 import { useLocale, useTranslations } from "next-intl";
-import { CheckCircle2, Circle, Plus, X } from "lucide-react";
+import { CheckCircle2, Circle, Folder, GitBranch, List, Plus, Tags, User, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { SelectItem } from "@/components/ui/select";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
@@ -36,20 +36,28 @@ import {
   isClosedTask,
   localDay,
   localizedState,
+  taskByReference,
   taskGroups,
   taskChildren,
   taskDepth,
   taskDescendants,
+  taskDirectionPath,
   taskIdentifier,
   taskSorts,
-  taskViews,
+  type TaskDueFilter,
   type TaskGroup,
   type TaskSort,
   type TaskView,
 } from "./task-views";
 import { TaskLabelChip, TaskLabelManager, TaskLabels } from "./task-labels";
 import { TaskRowMenu } from "./task-row-menu";
-import { TaskFilterSelect, TaskFilters } from "./task-filters";
+import {
+  TaskDueDateFilter,
+  TaskFilterSelect,
+  TaskFilters,
+  TaskListToday,
+  TaskQuickViews,
+} from "./task-filters";
 import { TaskDate } from "./task-date";
 import { TaskGoalDialog, TaskWeekPanel, taskCanJoinGoal, type OpenTaskGoal } from "./task-week";
 import { WeekPlanEditor, type PlanEditorTarget } from "./week-plan-editor";
@@ -70,7 +78,7 @@ type ProjectContext = { id: string; create: boolean; directionId?: string };
 type TaskOverlay = { taskId: string; onClose: () => void; edit?: boolean };
 export type TaskListSettings = {
   view: TaskView;
-  group: TaskGroup;
+  group?: TaskGroup;
   sort: TaskSort;
   search: string;
   teamFilter: string;
@@ -80,6 +88,7 @@ export type TaskListSettings = {
   assigneeFilter: string;
   priorityFilter: string;
   labelFilter: string;
+  due?: TaskDueFilter;
 };
 const sevenDays = 7 * 24 * 60 * 60 * 1000;
 
@@ -87,6 +96,20 @@ function accessDenied(error: unknown) {
   return (
     (error instanceof TimeTaskError || error instanceof TimeCatalogError) && error.code === "42501"
   );
+}
+
+function subscribeTaskGrouping(onChange: () => void) {
+  window.addEventListener("storage", onChange);
+  return () => window.removeEventListener("storage", onChange);
+}
+
+function rememberedGrouping(key: string): TaskGroup {
+  try {
+    const saved = localStorage.getItem(key);
+    return taskGroups.find((group) => group === saved) ?? "project";
+  } catch {
+    return "project";
+  }
 }
 
 export function TimeTasks({
@@ -134,9 +157,14 @@ export function TimeTasks({
     projectContext && !projectContext.create ? projectContext.id || null : undefined;
   const scoped = scopeProjectId !== undefined;
   const noProject = scopeProjectId === null;
+  const groupingKey = `time.task-group:${workspaceId}:${data.me.id}`;
+  const rememberedGroup = useSyncExternalStore(
+    subscribeTaskGrouping,
+    () => rememberedGrouping(groupingKey),
+    () => "project" as const,
+  );
   const [localList, setLocalList] = useState<TaskListSettings>({
     view: noProject ? "noProject" : scoped ? "all" : "active",
-    group: "state",
     sort: "order",
     search: "",
     teamFilter: "",
@@ -150,7 +178,7 @@ export function TimeTasks({
   const list = mainListState?.[0] ?? localList;
   const {
     view,
-    group,
+    group = rememberedGroup,
     sort,
     search,
     teamFilter,
@@ -159,15 +187,27 @@ export function TimeTasks({
     assigneeFilter,
     priorityFilter,
     labelFilter,
+    due,
   } = list;
   const projectFilter = scoped ? (scopeProjectId ?? "") : list.projectFilter;
   function updateList(patch: Partial<TaskListSettings>) {
+    selection.clear();
     const update = (current: TaskListSettings | undefined) => ({ ...(current ?? list), ...patch });
     if (mainListState) mainListState[1](update);
     else setLocalList(update);
   }
+  function changeGrouping(group: TaskGroup) {
+    updateList({ group });
+    if (scoped) return;
+    try {
+      localStorage.setItem(groupingKey, group);
+    } catch {
+      /* Browser storage is optional. */
+    }
+  }
   const [lastTeam, setLastTeam] = useState(data.settings.default_team_id);
   const [selectedId, setSelectedId] = useState(taskOverlay?.taskId);
+  const taskOrigin = useRef<HTMLElement | null>(null);
   const [planTarget, setPlanTarget] = useState<PlanEditorTarget>();
   const [repeatTarget, setRepeatTarget] = useState<RepeatTarget>();
   const [goalTasks, setGoalTasks] = useState<TimeTask[]>();
@@ -211,6 +251,14 @@ export function TimeTasks({
     if (!id && taskOverlay) {
       taskOverlay.onClose();
       return;
+    }
+    if (id && !selectedId && document.activeElement instanceof HTMLElement) {
+      taskOrigin.current = document.activeElement;
+    } else if (!id && taskOrigin.current) {
+      const element = taskOrigin.current;
+      requestAnimationFrame(() => {
+        if (element.isConnected) element.focus({ preventScroll: true });
+      });
     }
     mutation.reset();
     features?.mutation.reset();
@@ -359,6 +407,7 @@ export function TimeTasks({
     id ? (projectById.get(id)?.name ?? t("unavailableProject")) : t("noProject");
   const directionName = (id: string | null) =>
     id ? (directionById.get(id)?.name ?? t("unavailableDirection")) : t("noDirection");
+  const directionPath = (id: string | null) => taskDirectionPath(id, directionById);
   const assigneeName = (id: string | null) =>
     id ? (peopleById.get(id)?.display_name ?? t("unavailableMember")) : t("unassigned");
   const today = localDay(new Date(), data.settings.time_zone ?? data.workspace.time_zone);
@@ -524,7 +573,8 @@ export function TimeTasks({
         assigneeId: assigneeFilter,
         priority: priorityFilter,
         labelId: activeLabelFilter || undefined,
-        keepFamilies: Boolean(features),
+        due,
+        keepFamilies: true,
         referenceId: reference.data,
         memberId: data.me.id,
         today,
@@ -538,6 +588,7 @@ export function TimeTasks({
         stateName,
         projectName,
         directionName,
+        directionPath,
         assigneeName,
         unknownState: t("unknownStatus"),
         labelsByTask,
@@ -546,6 +597,14 @@ export function TimeTasks({
     );
   const sections = taskOverlay ? [] : buildSections();
   const visible = sections.flatMap((section) => section.tasks);
+  const foundByReference =
+    scoped || taskOverlay || reference.isError
+      ? undefined
+      : taskByReference(tasks, search, locale, { identifier: shownId, aliases }, reference.data);
+  const outsideResults =
+    foundByReference && !visible.some((task) => task.id === foundByReference.id)
+      ? foundByReference
+      : undefined;
   const selectable = visible.filter(writableTeam);
   const targets = selection
     .items(selectable)
@@ -988,8 +1047,6 @@ export function TimeTasks({
   const detailEstimateUnit = selected && settingsById.get(selected.team_id)?.estimate_unit;
   const canPlanSelected = selected && canSchedule(selected) && !detail.isError && !writesPaused;
   const activeFilters = [
-    view !== (noProject ? "noProject" : scoped ? "all" : "active"),
-    group !== "state",
     sort !== "order",
     teamFilter,
     !scoped && projectFilter,
@@ -998,7 +1055,297 @@ export function TimeTasks({
     assigneeFilter,
     priorityFilter,
     activeLabelFilter,
+    due,
   ].filter(Boolean).length;
+  const GroupIcon =
+    group === "project"
+      ? Folder
+      : group === "direction"
+        ? GitBranch
+        : group === "assignee"
+          ? User
+          : List;
+
+  function resetFilters() {
+    updateList({
+      sort: "order",
+      teamFilter: "",
+      projectFilter: "",
+      directionFilter: "",
+      stateFilter: "",
+      assigneeFilter: "",
+      priorityFilter: "",
+      labelFilter: "",
+      due: undefined,
+    });
+  }
+
+  function projectMatchesTeam(projectId: string, teamId: string) {
+    return (
+      !teamId ||
+      projectTeamLinks.some((link) => link.project_id === projectId && link.team_id === teamId)
+    );
+  }
+
+  function changeTeamFilter(teamId: string) {
+    const labelTeamId = labelsById.get(labelFilter)?.team_id;
+    const keepProject = scoped || !projectFilter || projectMatchesTeam(projectFilter, teamId);
+    const keepAssignee =
+      !teamId ||
+      assigneeFilter === "none" ||
+      eligiblePeople(teamId, "human").some(({ id }) => id === assigneeFilter);
+    updateList({
+      teamFilter: teamId,
+      projectFilter: keepProject ? projectFilter : "",
+      directionFilter: keepProject ? directionFilter : "",
+      stateFilter: "",
+      assigneeFilter: keepAssignee ? assigneeFilter : "",
+      labelFilter: teamId && labelTeamId && labelTeamId !== teamId ? "" : labelFilter,
+    });
+  }
+
+  const listHeading = () => (
+    <div className="col-span-2 min-w-0">
+      <div className="flex items-baseline gap-2">
+        <h2 className="text-xl font-semibold tracking-tight">{t("heading")}</h2>
+        <span
+          className="text-sm tabular-nums text-muted-foreground"
+          aria-label={t("resultCount", { count: visible.length })}
+        >
+          {visible.length}
+        </span>
+      </div>
+      {scoped ? (
+        <p className="mt-1 break-words text-sm text-muted-foreground">
+          {noProject ? t("noProject") : projectName(scopeProjectId)}
+        </p>
+      ) : (
+        projectScope && (
+          <Button
+            variant="ghost"
+            size="sm"
+            className="mt-1 h-auto max-w-full whitespace-normal px-0 text-left"
+            onClick={clearProject}
+          >
+            {projectScope.name}
+            <X aria-label={t("clearProject")} />
+          </Button>
+        )
+      )}
+      {noProject && <p className="mt-1 text-sm text-muted-foreground">{t("assignProjectHint")}</p>}
+    </div>
+  );
+
+  const listActions = () => (
+    <>
+      {labelManager && (
+        <Button
+          className="col-start-1 row-start-2 max-sm:size-9"
+          title={t("manageLabels")}
+          variant="outline"
+          disabled={writesPaused}
+          onClick={() => {
+            labelManager.mutation.reset();
+            setManagingLabels(true);
+          }}
+        >
+          <Tags className="sm:hidden" aria-hidden />
+          <span className="max-sm:sr-only">{t("manageLabels")}</span>
+        </Button>
+      )}
+      {tracking?.show && (
+        <>
+          <TaskListToday workspaceId={workspaceId} memberId={data.me.id} date={today} />
+          <div className="col-start-2 row-start-2">
+            <TrackingAddTimeButton data={data} date={today} />
+          </div>
+        </>
+      )}
+    </>
+  );
+
+  const listCreateAction = () =>
+    canWrite &&
+    activeTeams.length > 0 && (
+      <Button
+        size="icon"
+        className="col-start-4 row-start-1 size-9"
+        title={t("newTask")}
+        aria-label={t("newTask")}
+        disabled={writesPaused}
+        onClick={() =>
+          openCreate({
+            projectId: projectFilter || undefined,
+            directionId: directionFilter || undefined,
+          })
+        }
+      >
+        <Plus aria-hidden />
+      </Button>
+    );
+
+  const renderFilters = () => (
+    <TaskFilters
+      search={search}
+      setSearch={(search) => updateList({ search })}
+      count={activeFilters}
+      heading={listHeading()}
+      actions={listActions()}
+      createAction={listCreateAction()}
+      onReset={resetFilters}
+      primary={
+        <>
+          <TaskQuickViews
+            view={view}
+            setView={(view) => updateList({ view })}
+            disabled={noProject}
+            showBlocked={Boolean(features)}
+            onOpenTrash={onOpenTrash}
+          />
+          <TaskFilterSelect
+            compact
+            label={t("groupBy")}
+            value={group}
+            onValueChange={(value) => changeGrouping(value as TaskGroup)}
+          >
+            {taskGroups.map((item) => (
+              <SelectItem value={item} key={item}>
+                {t(`groups.${item}`)}
+              </SelectItem>
+            ))}
+          </TaskFilterSelect>
+        </>
+      }
+      advanced={
+        <>
+          {teams.length > 1 && (
+            <TaskFilterSelect
+              label={t("teamFilter")}
+              value={teamFilter}
+              emptyLabel={t("allTeams")}
+              onValueChange={changeTeamFilter}
+            >
+              {teams.map((team) => (
+                <SelectItem value={team.id} key={team.id}>
+                  {team.name}
+                </SelectItem>
+              ))}
+            </TaskFilterSelect>
+          )}
+          <TaskFilterSelect
+            label={t("sort")}
+            value={sort}
+            onValueChange={(value) => updateList({ sort: value as TaskSort })}
+          >
+            {taskSorts.map((item) => (
+              <SelectItem value={item} key={item}>
+                {t(`sorts.${item}`)}
+              </SelectItem>
+            ))}
+          </TaskFilterSelect>
+          <TaskFilterSelect
+            label={t("projectFilter")}
+            value={projectFilter}
+            disabled={scoped}
+            emptyLabel={t("any")}
+            onValueChange={(projectFilter) => updateList({ projectFilter, directionFilter: "" })}
+          >
+            {projects
+              .filter((project) => scoped || projectMatchesTeam(project.id, teamFilter))
+              .map((project) => (
+                <SelectItem value={project.id} key={project.id}>
+                  {project.name}
+                </SelectItem>
+              ))}
+          </TaskFilterSelect>
+          <TaskFilterSelect
+            label={t("directionFilter")}
+            value={directionFilter}
+            emptyLabel={t("any")}
+            disabled={!projectFilter}
+            onValueChange={(directionFilter) => updateList({ directionFilter })}
+          >
+            {directions
+              .filter((direction) => direction.project_id === projectFilter)
+              .map((direction) => (
+                <SelectItem value={direction.id} key={direction.id}>
+                  {direction.name}
+                </SelectItem>
+              ))}
+          </TaskFilterSelect>
+          <TaskFilterSelect
+            label={t("stateFilter")}
+            value={stateFilter}
+            emptyLabel={t("any")}
+            onValueChange={(stateFilter) => updateList({ stateFilter })}
+          >
+            {states
+              .filter((state) => !teamFilter || state.team_id === teamFilter)
+              .map((state) => {
+                const key =
+                  !teamFilter && teams.length > 1 ? teamById.get(state.team_id)?.key : undefined;
+                return (
+                  <SelectItem value={state.id} key={state.id}>
+                    {key ? `${stateName(state)} · ${key}` : stateName(state)}
+                  </SelectItem>
+                );
+              })}
+          </TaskFilterSelect>
+          <TaskFilterSelect
+            label={t("assigneeFilter")}
+            value={assigneeFilter}
+            emptyLabel={t("any")}
+            onValueChange={(assigneeFilter) => updateList({ assigneeFilter })}
+          >
+            <SelectItem value="none">{t("unassigned")}</SelectItem>
+            {data.members
+              .filter(
+                (person) =>
+                  person.kind === "human" &&
+                  (!teamFilter ||
+                    links.some(
+                      (link) => link.team_id === teamFilter && link.member_id === person.id,
+                    )),
+              )
+              .map((person) => (
+                <SelectItem key={person.id} value={person.id}>
+                  {person.display_name}
+                </SelectItem>
+              ))}
+          </TaskFilterSelect>
+          <TaskFilterSelect
+            label={t("priorityFilter")}
+            value={priorityFilter}
+            emptyLabel={t("any")}
+            onValueChange={(priorityFilter) => updateList({ priorityFilter })}
+          >
+            {[0, 1, 2, 3, 4].map((priority) => (
+              <SelectItem value={String(priority)} key={priority}>
+                {t(`priorities.p${priority}`)}
+              </SelectItem>
+            ))}
+          </TaskFilterSelect>
+          <TaskDueDateFilter value={due} onChange={(due) => updateList({ due })} />
+          {featureData && (
+            <TaskFilterSelect
+              label={t("labelFilter")}
+              value={activeLabelFilter}
+              emptyLabel={t("any")}
+              onValueChange={(labelFilter) => updateList({ labelFilter })}
+            >
+              {[...labelsById.values()]
+                .filter((label) => !teamFilter || !label.team_id || label.team_id === teamFilter)
+                .map((label) => (
+                  <SelectItem key={label.id} value={label.id}>
+                    {`${label.name} · ${labelScope(label)}`}
+                  </SelectItem>
+                ))}
+            </TaskFilterSelect>
+          )}
+        </>
+      }
+    />
+  );
 
   const featureLoadFeedback = features?.query.isError && !offline && (
     <div
@@ -1014,60 +1361,7 @@ export function TimeTasks({
 
   const renderList = () => (
     <>
-      <div className="flex min-w-0 flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0">
-          <h2 className="text-xl font-semibold tracking-tight">{t("heading")}</h2>
-          {scoped ? (
-            <p className="mt-1 break-words text-sm text-muted-foreground">
-              {noProject ? t("noProject") : projectName(scopeProjectId)}
-            </p>
-          ) : (
-            projectScope && (
-              <Button
-                variant="ghost"
-                size="sm"
-                className="mt-1 h-auto max-w-full whitespace-normal px-0 text-left"
-                onClick={clearProject}
-              >
-                {projectScope.name}
-                <X aria-label={t("clearProject")} />
-              </Button>
-            )
-          )}
-          {noProject && (
-            <p className="mt-1 text-sm text-muted-foreground">{t("assignProjectHint")}</p>
-          )}
-        </div>
-        <div className="flex flex-wrap gap-2">
-          {labelManager && (
-            <Button
-              variant="outline"
-              disabled={writesPaused}
-              onClick={() => {
-                labelManager.mutation.reset();
-                setManagingLabels(true);
-              }}
-            >
-              {t("manageLabels")}
-            </Button>
-          )}
-          {tracking?.show && <TrackingAddTimeButton data={data} date={today} />}
-          {canWrite && activeTeams.length > 0 && (
-            <Button
-              disabled={writesPaused}
-              onClick={() =>
-                openCreate({
-                  projectId: projectFilter || undefined,
-                  directionId: directionFilter || undefined,
-                })
-              }
-            >
-              <Plus aria-hidden />
-              {t("newTask")}
-            </Button>
-          )}
-        </div>
-      </div>
+      {renderFilters()}
       {offline && (
         <p role="status" className="rounded-lg border p-3 text-sm">
           {t("offline")}
@@ -1175,190 +1469,34 @@ export function TimeTasks({
           <TaskSortPreview preview={drag.preview} />
         </>
       )}
-      <TaskFilters
-        search={search}
-        setSearch={(search) => updateList({ search })}
-        count={activeFilters}
-        primary={
-          <>
-            <TaskFilterSelect
-              label={t("view")}
-              value={view}
-              disabled={noProject}
-              onValueChange={(value) => {
-                selection.clear();
-                if (value === "deleted") {
-                  // Stryker disable next-line OptionalChaining: the select only offers Deleted when this callback is present.
-                  onOpenTrash?.();
-                  return;
-                }
-                updateList({ view: value as TaskView });
-              }}
-            >
-              {taskViews
-                .filter((item) => features || item !== "blocked")
-                .map((item) => (
-                  <SelectItem value={item} key={item}>
-                    {t(`views.${item}`)}
-                  </SelectItem>
-                ))}
-              {onOpenTrash && <SelectItem value="deleted">{bt("deleted")}</SelectItem>}
-            </TaskFilterSelect>
-            <TaskFilterSelect
-              label={t("groupBy")}
-              value={group}
-              onValueChange={(value) => updateList({ group: value as TaskGroup })}
-            >
-              {taskGroups.map((item) => (
-                <SelectItem value={item} key={item}>
-                  {t(`groups.${item}`)}
-                </SelectItem>
-              ))}
-            </TaskFilterSelect>
-            {teams.length > 1 && (
-              <TaskFilterSelect
-                label={t("teamFilter")}
-                value={teamFilter}
-                emptyLabel={t("allTeams")}
-                onValueChange={(teamId) => {
-                  const labelTeamId = labelsById.get(labelFilter)?.team_id;
-                  updateList({
-                    teamFilter: teamId,
-                    stateFilter: "",
-                    labelFilter: teamId && labelTeamId && labelTeamId !== teamId ? "" : labelFilter,
-                  });
-                }}
-              >
-                {teams.map((team) => (
-                  <SelectItem value={team.id} key={team.id}>
-                    {team.name}
-                  </SelectItem>
-                ))}
-              </TaskFilterSelect>
-            )}
-            <TaskFilterSelect
-              label={t("sort")}
-              value={sort}
-              onValueChange={(value) => updateList({ sort: value as TaskSort })}
-            >
-              {taskSorts.map((item) => (
-                <SelectItem value={item} key={item}>
-                  {t(`sorts.${item}`)}
-                </SelectItem>
-              ))}
-            </TaskFilterSelect>
-          </>
-        }
-        advanced={
-          <>
-            <TaskFilterSelect
-              label={t("projectFilter")}
-              value={projectFilter}
-              disabled={scoped}
-              emptyLabel={t("any")}
-              onValueChange={(projectFilter) => updateList({ projectFilter, directionFilter: "" })}
-            >
-              {projects.map((project) => (
-                <SelectItem value={project.id} key={project.id}>
-                  {project.name}
-                </SelectItem>
-              ))}
-            </TaskFilterSelect>
-            <TaskFilterSelect
-              label={t("directionFilter")}
-              value={directionFilter}
-              emptyLabel={t("any")}
-              disabled={!projectFilter}
-              onValueChange={(directionFilter) => updateList({ directionFilter })}
-            >
-              {directions
-                .filter((direction) => direction.project_id === projectFilter)
-                .map((direction) => (
-                  <SelectItem value={direction.id} key={direction.id}>
-                    {direction.name}
-                  </SelectItem>
-                ))}
-            </TaskFilterSelect>
-            <TaskFilterSelect
-              label={t("stateFilter")}
-              value={stateFilter}
-              emptyLabel={t("any")}
-              onValueChange={(stateFilter) => updateList({ stateFilter })}
-            >
-              {states
-                .filter((state) => !teamFilter || state.team_id === teamFilter)
-                .map((state) => {
-                  const key =
-                    !teamFilter && teams.length > 1 ? teamById.get(state.team_id)?.key : undefined;
-                  return (
-                    <SelectItem value={state.id} key={state.id}>
-                      {key ? `${stateName(state)} · ${key}` : stateName(state)}
-                    </SelectItem>
-                  );
-                })}
-            </TaskFilterSelect>
-            <TaskFilterSelect
-              label={t("assigneeFilter")}
-              value={assigneeFilter}
-              emptyLabel={t("any")}
-              onValueChange={(assigneeFilter) => updateList({ assigneeFilter })}
-            >
-              <SelectItem value="none">{t("unassigned")}</SelectItem>
-              {data.members
-                .filter((person) => person.kind === "human")
-                .map((person) => (
-                  <SelectItem key={person.id} value={person.id}>
-                    {person.display_name}
-                  </SelectItem>
-                ))}
-            </TaskFilterSelect>
-            <TaskFilterSelect
-              label={t("priorityFilter")}
-              value={priorityFilter}
-              emptyLabel={t("any")}
-              onValueChange={(priorityFilter) => updateList({ priorityFilter })}
-            >
-              {[0, 1, 2, 3, 4].map((priority) => (
-                <SelectItem value={String(priority)} key={priority}>
-                  {t(`priorities.p${priority}`)}
-                </SelectItem>
-              ))}
-            </TaskFilterSelect>
-            {featureData && (
-              <TaskFilterSelect
-                label={t("labelFilter")}
-                value={activeLabelFilter}
-                emptyLabel={t("any")}
-                onValueChange={(labelFilter) => updateList({ labelFilter })}
-              >
-                {[...labelsById.values()]
-                  .filter((label) => !teamFilter || !label.team_id || label.team_id === teamFilter)
-                  .map((label) => (
-                    <SelectItem key={label.id} value={label.id}>
-                      {`${label.name} · ${labelScope(label)}`}
-                    </SelectItem>
-                  ))}
-              </TaskFilterSelect>
-            )}
-          </>
-        }
-      />
+
       {!sections.length && (
         <p className="rounded-xl border p-5 text-sm text-muted-foreground" role="status">
           {reference.isFetching ? common("loading") : t("empty")}
         </p>
       )}
+      {outsideResults && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-1 text-sm">
+          <span>
+            {shownId(outsideResults)} · {outsideResults.title}
+          </span>
+          <Button size="sm" variant="ghost" onClick={() => selectTask(outsideResults.id)}>
+            {t("openById")}
+          </Button>
+        </div>
+      )}
       {sections.map((section) => (
-        <section key={section.id} className="space-y-2">
+        <section key={section.id} className="space-y-1">
           {section.heading && (
-            <h3 className="break-words px-1 text-sm font-semibold">
-              {section.heading}{" "}
+            <h3 className="flex min-h-8 flex-wrap items-center gap-2 break-words px-1 text-sm font-semibold">
+              <GroupIcon aria-hidden className="size-4 shrink-0 text-muted-foreground" />
+              {section.heading}
               <span className="font-normal tabular-nums text-muted-foreground">
                 {section.tasks.length}
               </span>
             </h3>
           )}
-          <ul className="rounded-xl border bg-card">{section.tasks.map(renderTask)}</ul>
+          <ul>{section.tasks.map(renderTask)}</ul>
         </section>
       ))}
       {batchIntent && (

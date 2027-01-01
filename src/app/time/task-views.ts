@@ -8,6 +8,7 @@ import type {
 
 export const taskViews = [
   "active",
+  "done",
   "mine",
   "created",
   "all",
@@ -82,6 +83,8 @@ export function matchesTaskView(
       return true;
     case "active":
       return state?.type === "unstarted" || state?.type === "started";
+    case "done":
+      return state?.type === "completed";
     case "backlog":
       return state?.type === "backlog";
     case "overdue":
@@ -148,6 +151,7 @@ export type TaskCriteria = {
   assigneeId?: string;
   priority?: string;
   labelId?: string;
+  due?: TaskDueFilter;
   keepFamilies?: boolean;
   referenceId?: string | null;
   memberId: string;
@@ -163,11 +167,74 @@ type TaskDisplay = {
   stateName: (state: TimeTaskState) => string;
   projectName: (id: string | null) => string;
   directionName: (id: string | null) => string;
+  directionPath?: (id: string | null) => string;
   assigneeName: (id: string | null) => string;
   unknownState: string;
   labelsByTask?: ReadonlyMap<string, ReadonlySet<string>>;
   blocked?: ReadonlySet<string>;
 };
+
+export type TaskDueFilter = {
+  mode: "none" | "overdue" | "today" | "range";
+  from?: string;
+  to?: string;
+};
+
+function matchesDueDate(date: string | null, today: string, filter?: TaskDueFilter) {
+  if (!filter) return true;
+  if (filter.mode === "none") return date === null;
+  if (filter.mode === "range" && !filter.from && !filter.to) return true;
+  if (!date) return false;
+  if (filter.mode === "today") return date === today;
+  if (filter.mode === "overdue") return date < today;
+  return (!filter.from || date >= filter.from) && (!filter.to || date <= filter.to);
+}
+
+export function taskDirectionPath(
+  id: string | null,
+  directions: ReadonlyMap<string, CatalogDirection>,
+) {
+  const path: string[] = [];
+  let direction = id ? directions.get(id) : undefined;
+  while (direction) {
+    path.unshift(direction.name);
+    direction = direction.parent_id ? directions.get(direction.parent_id) : undefined;
+  }
+  return path.join(" / ");
+}
+
+function matchesReference(
+  task: TimeTask,
+  needle: string,
+  locale: string,
+  display: Pick<TaskDisplay, "identifier" | "aliases">,
+  referenceId?: string | null,
+) {
+  return (
+    Boolean(needle) &&
+    (referenceId === task.id ||
+      task.id === needle ||
+      display.identifier(task).toLocaleLowerCase(locale) === needle ||
+      Boolean(
+        display.aliases
+          .get(task.id)
+          ?.some((alias) => alias.identifier.toLocaleLowerCase(locale) === needle),
+      ))
+  );
+}
+
+export function taskByReference(
+  tasks: readonly TimeTask[],
+  search: string,
+  locale: string,
+  display: Pick<TaskDisplay, "identifier" | "aliases">,
+  referenceId?: string | null,
+) {
+  const needle = search.trim().toLocaleLowerCase(locale);
+  return needle
+    ? tasks.find((task) => matchesReference(task, needle, locale, display, referenceId))
+    : undefined;
+}
 
 export function buildTaskSections(
   tasks: readonly TimeTask[],
@@ -184,13 +251,6 @@ export function buildTaskSections(
       if (criteria.scopeProjectId === null && !isOpenTask(state)) return false;
       const identifier = display.identifier(task).toLocaleLowerCase(locale);
       const aliases = display.aliases.get(task.id);
-      const exact =
-        Boolean(needle) &&
-        (criteria.referenceId === task.id ||
-          task.id === needle ||
-          identifier === needle ||
-          aliases?.some((alias) => alias.identifier.toLocaleLowerCase(locale) === needle));
-      if (exact && criteria.scopeProjectId === undefined) return true;
       if (
         !matchesTaskView(
           task,
@@ -210,14 +270,19 @@ export function buildTaskSections(
         (criteria.stateId && task.state_id !== criteria.stateId) ||
         (criteria.assigneeId && (task.assignee_member_id ?? "none") !== criteria.assigneeId) ||
         (criteria.priority && String(task.priority) !== criteria.priority) ||
-        (criteria.labelId && !display.labelsByTask?.get(task.id)?.has(criteria.labelId))
+        (criteria.labelId && !display.labelsByTask?.get(task.id)?.has(criteria.labelId)) ||
+        !matchesDueDate(task.due_date, criteria.today, criteria.due)
       )
         return false;
       return (
         !needle ||
-        exact ||
+        matchesReference(task, needle, locale, display, criteria.referenceId) ||
         task.title.toLocaleLowerCase(locale).includes(needle) ||
         identifier.includes(needle) ||
+        display.projectName(task.project_id).toLocaleLowerCase(locale).includes(needle) ||
+        (display.directionPath?.(task.direction_id) ?? display.directionName(task.direction_id))
+          .toLocaleLowerCase(locale)
+          .includes(needle) ||
         aliases?.some((alias) => alias.identifier.toLocaleLowerCase(locale).includes(needle))
       );
     })
@@ -243,17 +308,23 @@ export function buildTaskSections(
       case "state": {
         const state = display.states.get(task.state_id);
         heading = state ? display.stateName(state) : display.unknownState;
-        id = heading;
+        id = task.state_id;
         position = state?.position ?? Infinity;
         break;
       }
       case "project":
         id = task.project_id ?? "";
         heading = display.projectName(task.project_id);
+        position = task.project_id ? 0 : 1;
         break;
       case "direction":
         id = task.direction_id ?? "";
-        heading = display.directionName(task.direction_id);
+        heading =
+          display.directionPath?.(task.direction_id) || display.directionName(task.direction_id);
+        if (task.direction_id && task.project_id && display.directionPath) {
+          heading = `${display.projectName(task.project_id)} / ${heading}`;
+        }
+        position = task.direction_id ? 0 : 1;
         break;
       case "assignee":
         id = task.assignee_member_id ?? "";

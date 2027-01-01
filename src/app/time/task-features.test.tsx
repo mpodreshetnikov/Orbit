@@ -262,9 +262,10 @@ describe("Time task feature UI", () => {
       stateId: "done",
       mode: "parent",
     });
-    screen.getByLabelText("View", { selector: "button" }).focus();
+    within(screen.getByRole("group", { name: "View" }))
+      .getByRole("button", { name: "All tasks" })
+      .focus();
     await user.keyboard("{Enter}");
-    await user.click(screen.getByRole("option", { name: "All tasks" }));
     await user.click(screen.getByText(child.title, { exact: true }).closest("button")!);
     const childCard = within(screen.getByRole("dialog"));
     const childStatus = childCard.getByRole("combobox", { name: "Status" });

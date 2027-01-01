@@ -220,17 +220,14 @@ test("Time tasks support editing, subtasks, status, filters, reload, and a 390px
   const editedTitle = `E2E task edited ${nonce}`;
   const childTitle = `E2E subtask ${nonce}`;
   const dialog = page.getByRole("dialog");
-  const search = page.getByRole("searchbox", { name: "Search by title or identifier" });
+  const search = page.getByRole("searchbox", { name: "Search tasks and projects" });
   const button = (name: string) => page.getByRole("button", { name, exact: true });
-  async function selectMobileView(label: string) {
-    const filters = page.getByRole("button", { name: /^Filters( · \d+)?$/ });
-    await expect(filters).toBeVisible();
-    if ((await filters.getAttribute("aria-expanded")) !== "true") await filters.click();
-    const view = page.getByRole("combobox", { name: "View", exact: true });
-    await view.click();
-    await page.getByRole("option", { name: label, exact: true }).click();
-    if (label !== "Deleted") await expect(view).toHaveText(label);
-    if (label !== "Deleted") await filters.click();
+  async function selectMobileView(label: "All tasks" | "Deleted") {
+    const quick = page
+      .getByRole("group", { name: "View", exact: true })
+      .getByRole("button", { name: label, exact: true });
+    await quick.click();
+    if (label !== "Deleted") await expect(quick).toHaveAttribute("aria-pressed", "true");
   }
   const taskIds: string[] = [];
   let taskWorkspaceId = "";
