@@ -142,6 +142,7 @@ describe("use-ensure-push-subscription", () => {
     expect(request.method).toBe("POST");
     expect(request.headers.get("Content-Type")).toBe("application/json");
     await expect(request.json()).resolves.toEqual(subscriptionPayload);
+    expect(browser.requestPermission).not.toHaveBeenCalled();
     expect(browser.register).toHaveBeenCalledWith("/sw.js", {
       scope: "/",
       updateViaCache: "none",

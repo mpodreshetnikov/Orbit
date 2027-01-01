@@ -40,6 +40,7 @@ export function UserMenu() {
     });
 
     return () => subscription.unsubscribe();
+    // Stryker disable next-line ArrayDeclaration: both [] and one constant string subscribe only on mount.
   }, []);
 
   const setSelectedPersonId = useUIStore((state) => state.setSelectedPersonId);

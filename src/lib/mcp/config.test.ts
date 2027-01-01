@@ -1,5 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  ACCESS_TOKEN_TTL_SECONDS,
+  REFRESH_TOKEN_TTL_SECONDS,
+  UNUSED_CLIENT_TTL_MS,
   getIssuer,
   getResourceIdentifier,
   getSupabaseUrl,
@@ -61,4 +64,15 @@ describe("MCP deployment configuration", () => {
       expect(getResourceIdentifier(request)).toBe("https://app.example.test/api/mcp");
     },
   );
+});
+
+it("expires access after 30 days, refresh after 180 days and unused client registrations after one day", () => {
+  const issued = Date.parse("2026-01-01T00:00:00Z");
+  expect(new Date(issued + ACCESS_TOKEN_TTL_SECONDS * 1000).toISOString()).toBe(
+    "2026-01-31T00:00:00.000Z",
+  );
+  expect(new Date(issued + REFRESH_TOKEN_TTL_SECONDS * 1000).toISOString()).toBe(
+    "2026-06-30T00:00:00.000Z",
+  );
+  expect(new Date(issued + UNUSED_CLIENT_TTL_MS).toISOString()).toBe("2026-01-02T00:00:00.000Z");
 });

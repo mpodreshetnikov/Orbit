@@ -199,6 +199,15 @@ describe("POST /api/oauth/authorize/decision", () => {
     expect(store.createAuthorizationCode).not.toHaveBeenCalled();
   });
 
+  it("rejects Time consent if the signed team choices are omitted", async () => {
+    vi.stubEnv("MCP_TIME_ENABLED", "1");
+    const response = await post(formBody({ scope: "time:read", time_team_id: "team-1" }));
+
+    expect(response.status).toBe(400);
+    await expect(response.text()).resolves.toBe("Time consent is unavailable.");
+    expect(store.createAuthorizationCode).not.toHaveBeenCalled();
+  });
+
   it("requires the chosen Time team to appear in the signed choices", async () => {
     vi.stubEnv("MCP_TIME_ENABLED", "1");
     const rpc = vi.fn();
@@ -218,6 +227,35 @@ describe("POST /api/oauth/authorize/decision", () => {
     expect(rpc).not.toHaveBeenCalled();
     expect(store.createAuthorizationCode).not.toHaveBeenCalled();
   });
+
+  it.each([{ data: null }, { data: [{ team_id: "team-2" }] }])(
+    "rejects a signed Time team with current membership $data",
+    async ({ data }) => {
+      vi.stubEnv("MCP_TIME_ENABLED", "1");
+      const rpc = vi.fn().mockResolvedValue({ data, error: null });
+      supabaseMocks.createServerSupabaseClient.mockResolvedValue({
+        auth: {
+          getUser: vi
+            .fn()
+            .mockResolvedValue({ data: { user: { id: "user-1", email: "u@example.com" } } }),
+        },
+        rpc,
+      });
+
+      const response = await post(
+        formBody({
+          scope: "time:read",
+          time_team_options: "team-1,team-2",
+          time_team_id: "team-1",
+        }),
+      );
+
+      expect(response.status).toBe(400);
+      await expect(response.text()).resolves.toBe("Choose a team you can still access.");
+      expect(rpc).toHaveBeenCalledExactlyOnceWith("time_mcp_consent_teams");
+      expect(store.createAuthorizationCode).not.toHaveBeenCalled();
+    },
+  );
 
   it("keeps ordinary consent independent of fields from a Time form", async () => {
     const response = await post(formBody({ time_team_options: "team-1", time_team_id: "team-1" }));

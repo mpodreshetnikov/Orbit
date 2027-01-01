@@ -155,3 +155,7 @@ describe("Time MCP database authority", () => {
     );
   });
 });
+
+it("rejects a callable even if it carries the expected grant properties", () => {
+  expect(asTimeMcpAuthority(Object.assign(() => undefined, timeAuthority))).toBeUndefined();
+});

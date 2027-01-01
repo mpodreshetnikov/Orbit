@@ -43,7 +43,7 @@ export async function POST(request: Request) {
   const state = field("state");
   const resource = field("resource");
   const decision = field("decision");
-  const teams = field("time_team_options");
+  const teams = field("time_team_options") ?? "";
   const selectedTeam = field("time_team_id");
 
   if (!clientId || !redirectUri || !scope || !codeChallenge || !consentToken) {
@@ -101,7 +101,7 @@ export async function POST(request: Request) {
   }
   if (time) {
     const available =
-      selectedTeam && teams?.split(",").includes(selectedTeam)
+      selectedTeam && teams.split(",").includes(selectedTeam)
         ? await supabase.rpc("time_mcp_consent_teams")
         : null;
     if (available?.error || !available?.data?.some((team) => team.team_id === selectedTeam)) {

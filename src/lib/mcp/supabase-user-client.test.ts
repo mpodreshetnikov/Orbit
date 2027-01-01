@@ -40,6 +40,7 @@ describe("user-scoped Supabase clients", () => {
       "fixture-anon-key",
       expect.objectContaining({
         global: { headers: { Authorization: "Bearer fixture-user-token" } },
+        auth: { persistSession: false, autoRefreshToken: false },
       }),
     );
   });
