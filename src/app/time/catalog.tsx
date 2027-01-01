@@ -9,8 +9,8 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  Flag,
   Folder,
-  FolderOpen,
   GripVertical,
   Heart,
   House,
@@ -46,7 +46,8 @@ import {
   type CatalogItem,
 } from "./catalog-dialog";
 import { ProjectTaskDialog } from "./project-task-dialog";
-import { projectCounts, type Direction } from "./project-tree";
+import { ProjectTaskRow, ProjectTaskRowsProvider } from "./project-task-row";
+import { projectCounts, projectTree, type Branch, type Direction } from "./project-tree";
 import { achievedInGoalWeek, goalWeekRange, goalWeekStart } from "./week-goal-model";
 
 const colors = [
@@ -56,6 +57,17 @@ const colors = [
   "bg-rose-100 text-rose-900 dark:bg-rose-950 dark:text-rose-200",
   "bg-indigo-100 text-indigo-900 dark:bg-indigo-950 dark:text-indigo-200",
 ];
+const directionColors = [
+  { fill: "bg-teal-700/[0.065] dark:bg-teal-300/10", mark: "text-teal-700 dark:text-teal-300" },
+  { fill: "bg-blue-700/[0.065] dark:bg-blue-300/10", mark: "text-blue-700 dark:text-blue-300" },
+  { fill: "bg-amber-700/[0.065] dark:bg-amber-300/10", mark: "text-amber-700 dark:text-amber-300" },
+  { fill: "bg-rose-700/[0.065] dark:bg-rose-300/10", mark: "text-rose-700 dark:text-rose-300" },
+  {
+    fill: "bg-indigo-700/[0.065] dark:bg-indigo-300/10",
+    mark: "text-indigo-700 dark:text-indigo-300",
+  },
+];
+const defaultDirectionColors = [2, 0, 1, 4, 3];
 const icons = {
   home: House,
   briefcase: BriefcaseBusiness,
@@ -65,16 +77,37 @@ const icons = {
 };
 type Project = Extract<CatalogItem, { kind: "project" }>;
 type Goal = Extract<CatalogItem, { kind: "goal" }>;
-type MenuAction = { label: string; run: () => void };
+type MenuAction = { label: string; run: () => void; mobileOnly?: boolean };
 type DropZone = "before" | "after" | "inside";
-type Position = { ids?: string[]; scrollTop: number };
-type TaskDialog = { projectId: string; taskId?: string };
+type Position = { ids?: string[]; scrollTop: number; reveal?: string };
+type TaskDialog = { projectId: string; directionId?: string; taskId?: string; edit?: boolean };
+const closedSection = "closed-directions";
+
+function storedBranches(key: string) {
+  try {
+    const values: unknown = JSON.parse(localStorage.getItem(key) ?? "[]");
+    if (Array.isArray(values)) return new Set(values.filter((value) => typeof value === "string"));
+  } catch {
+    // Keep using the view state when browser storage is unavailable.
+  }
+  return new Set<string>();
+}
+
+function containsTask(branches: Branch[], id: string): boolean {
+  return branches.some(
+    ({ tasks, children }) => tasks.some((task) => task.id === id) || containsTask(children, id),
+  );
+}
+
+function branchIds(branches: Branch[]): string[] {
+  return branches.flatMap(({ direction, children }) => [direction.id, ...branchIds(children)]);
+}
 
 function isClosed(project: Project) {
   return project.status === "completed" || project.status === "canceled";
 }
 
-function ProjectMark({ project }: { project: Project }) {
+function ProjectMark({ project, className }: { project: Project; className?: string }) {
   const Icon =
     project.icon && Object.hasOwn(icons, project.icon)
       ? icons[project.icon as keyof typeof icons]
@@ -82,14 +115,28 @@ function ProjectMark({ project }: { project: Project }) {
   return (
     <span
       aria-hidden
-      className={cn("grid size-10 shrink-0 place-items-center rounded-lg", colors[project.color])}
+      className={cn(
+        "grid size-10 shrink-0 place-items-center rounded-lg",
+        colors[project.color],
+        className,
+      )}
     >
       <Icon className="size-5" />
     </span>
   );
 }
 
-function RowMenu({ name, actions, busy }: { name: string; actions: MenuAction[]; busy: boolean }) {
+function RowMenu({
+  name,
+  actions,
+  busy,
+  focusId,
+}: {
+  name: string;
+  actions: MenuAction[];
+  busy: boolean;
+  focusId?: string;
+}) {
   const t = useTranslations("time.catalog");
   if (!actions.length) return null;
   return (
@@ -98,7 +145,11 @@ function RowMenu({ name, actions, busy }: { name: string; actions: MenuAction[];
         <Button
           size="icon"
           variant="ghost"
-          className="size-9 shrink-0"
+          className={cn(
+            "size-11 shrink-0 sm:size-9",
+            actions.every(({ mobileOnly }) => mobileOnly) && "sm:hidden",
+          )}
+          data-catalog-focus={focusId}
           aria-label={t("actions", { name })}
           disabled={busy}
         >
@@ -106,8 +157,12 @@ function RowMenu({ name, actions, busy }: { name: string; actions: MenuAction[];
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end">
-        {actions.map(({ label, run }) => (
-          <DropdownMenuItem key={label} onSelect={run}>
+        {actions.map(({ label, run, mobileOnly }) => (
+          <DropdownMenuItem
+            key={label}
+            className={cn("min-h-11 sm:min-h-9", mobileOnly && "sm:hidden")}
+            onSelect={run}
+          >
             {label}
           </DropdownMenuItem>
         ))}
@@ -143,8 +198,12 @@ export function TimeCatalog({
   const mutation = useTimeCatalogMutation(workspace.id);
   const [projectId, setProjectId] = useState<string>();
   const [catalogSearch, setCatalogSearch] = useState("");
+  const [projectSearch, setProjectSearch] = useState("");
   const [closedProjectsOpen, setClosedProjectsOpen] = useState(false);
+  const [showClosed, setShowClosed] = useState(false);
+  const [expanded, setExpanded] = useState(new Set<string>());
   const [taskDialog, setTaskDialog] = useState<TaskDialog>();
+  const [createdTask, setCreatedTask] = useState<string>();
   const surface = useRef<HTMLElement>(null);
   const searchInput = useRef<HTMLInputElement>(null);
   const catalogPosition = useRef<Position>(null);
@@ -158,7 +217,9 @@ export function TimeCatalog({
   const [drop, setDrop] = useState<{ id: string; zone: DropZone }>();
   const busy = mutation.isPending;
   const catalogQuery = catalogSearch.trim().toLocaleLowerCase(locale);
+  const projectQuery = projectSearch.trim();
   const noProject = t("noProject");
+  const noDirection = t("noDirection");
   const catalogData = useMemo(() => {
     if (!catalog.data) return undefined;
     return {
@@ -183,18 +244,39 @@ export function TimeCatalog({
         : undefined,
     [catalogData, tasks.data, tasks.isError],
   );
+  const tree = useMemo(
+    () =>
+      catalogData && projectId && tasks.data && !tasks.isError
+        ? projectTree(
+            catalogData.directions,
+            tasks.data,
+            projectId,
+            projectQuery,
+            showClosed,
+            noDirection,
+          )
+        : undefined,
+    [catalogData, tasks.data, tasks.isError, projectId, projectQuery, showClosed, noDirection],
+  );
+  const branchStorage = (id: string) => `time:projects:${workspace.id}:${me.id}:${id}:branches`;
   const currentProjectVisible = catalog.data?.projects.some(
     (item) => item.id === projectId && !item.deleted_at,
   );
 
   function rememberPosition(id: string) {
-    const ids = [...surface.current!.querySelectorAll<HTMLElement>("[data-catalog-focus]")].map(
+    const nodes = [...surface.current!.querySelectorAll<HTMLElement>("[data-catalog-focus]")];
+    const scope = nodes
+      .find((node) => node.dataset.catalogFocus === id)
+      ?.closest<HTMLElement>("[data-catalog-restore-scope]");
+    const ids = (scope ? nodes.filter((node) => scope.contains(node)) : nodes).map(
       (node) => node.dataset.catalogFocus!,
     );
     const following = ids.splice(ids.indexOf(id) + 1);
     ids.pop();
+    const candidates = [id, ...following, ...ids.reverse()];
+    if (scope?.dataset.catalogRestoreScope) candidates.push(scope.dataset.catalogRestoreScope);
     return {
-      ids: [id, ...following, ...ids.reverse()],
+      ids: candidates,
       scrollTop: document.scrollingElement?.scrollTop ?? 0,
     };
   }
@@ -214,9 +296,14 @@ export function TimeCatalog({
         ]),
       );
       const row = nodes.get(position.ids?.find((id) => nodes.has(id)));
-      const target = row ?? section.querySelector<HTMLElement>("[data-catalog-heading]")!;
+      const target =
+        row?.querySelector<HTMLElement>("[data-project-task-title]") ??
+        row ??
+        section.querySelector<HTMLElement>("[data-catalog-heading]")!;
       target.focus({ preventScroll: true });
       if (document.scrollingElement) document.scrollingElement.scrollTop = position.scrollTop;
+      if (row?.dataset.catalogFocus === position.reveal)
+        row?.scrollIntoView?.({ block: "nearest" });
     });
     return () => cancelAnimationFrame(frame);
   }, [
@@ -239,10 +326,47 @@ export function TimeCatalog({
     }
   }, [projectId, currentProjectVisible, catalog.data]);
 
-  function openProject(id: string, position: Position | null = rememberPosition(id)) {
+  function openProject(
+    id: string,
+    position: Position | null = rememberPosition(id),
+    revealDirectionId?: string,
+  ) {
     catalogPosition.current = position;
     setProjectId(id);
+    setProjectSearch("");
+    setShowClosed(false);
+    setCreatedTask(undefined);
+    const saved = storedBranches(branchStorage(id));
+    if (revealDirectionId) changeExpansion(expandThrough(revealDirectionId, saved), id);
+    else setExpanded(saved);
     restorePosition.current = { scrollTop: 0 };
+  }
+
+  function changeExpansion(next: Set<string>, id = projectId) {
+    setExpanded(next);
+    if (!id) return;
+    try {
+      localStorage.setItem(branchStorage(id), JSON.stringify([...next]));
+    } catch {
+      // The current view still keeps the expanded branches.
+    }
+  }
+
+  function expandThrough(directionId: string, branches: Set<string>) {
+    const next = new Set(branches);
+    let direction = directionsById.get(directionId);
+    while (direction) {
+      next.add(direction.id);
+      direction = directionsById.get(direction.parentId ?? "");
+    }
+    return next;
+  }
+
+  function toggleBranch(id: string) {
+    const next = new Set(expanded);
+    if (next.has(id)) next.delete(id);
+    else next.add(id);
+    changeExpansion(next);
   }
 
   function openTask(next: TaskDialog, origin: string) {
@@ -251,8 +375,9 @@ export function TimeCatalog({
   }
 
   function open(next: CatalogDialogState) {
-    if (!current)
-      restorePosition.current = rememberPosition("item" in next ? next.item.id : next.type);
+    const origin =
+      "item" in next ? (next.item.id === projectId ? "project-name" : next.item.id) : next.type;
+    restorePosition.current = rememberPosition(origin);
     mutation.reset();
     setDialog(next);
   }
@@ -336,6 +461,17 @@ export function TimeCatalog({
   const projectDirections = directions.filter(
     (direction) => direction.projectId === current?.id && !direction.deletedAt,
   );
+  const directionSiblings = new Map<string | null, Direction[]>();
+  const directionStyles = new Map<string, (typeof directionColors)[number]>();
+  let defaultColor = 0;
+  for (const direction of projectDirections) {
+    const siblings = directionSiblings.get(direction.parentId);
+    if (siblings) siblings.push(direction);
+    else directionSiblings.set(direction.parentId, [direction]);
+    const color =
+      direction.color || defaultDirectionColors[defaultColor++ % defaultDirectionColors.length];
+    directionStyles.set(direction.id, directionColors[color]);
+  }
   const projectGoals = goals.filter(
     (goal) => goal.projectId === current?.id && goal.weekStart === week && !goal.deletedAt,
   );
@@ -343,6 +479,7 @@ export function TimeCatalog({
     achievedInGoalWeek(goal.completedAt ?? null, week, workspace.time_zone),
   ).length;
   const currentWritable = Boolean(member && current && editableProjects.has(current.id));
+  const currentOpen = Boolean(current && !isClosed(current));
   const error =
     mutation.error instanceof TimeCatalogError && mutation.error.code === "PT409"
       ? t("stale")
@@ -356,14 +493,13 @@ export function TimeCatalog({
 
   function canReorder(item: CatalogItem) {
     if (!canEdit(item) || busy) return false;
-    const openProject = Boolean(current && !isClosed(current));
     switch (item.kind) {
       case "project":
-        return !catalogQuery;
+        return !catalogQuery && !projectQuery;
       case "direction":
-        return openProject && !hasClosedAncestor(item, true);
+        return currentOpen && !projectQuery && !hasClosedAncestor(item, true);
       case "goal":
-        return openProject;
+        return currentOpen;
     }
   }
 
@@ -408,9 +544,26 @@ export function TimeCatalog({
   }
 
   function menu(item: CatalogItem, siblings?: CatalogItem[]): MenuAction[] {
-    if (!canEdit(item)) return [];
-    const edit = { label: t("edit"), run: () => open({ type: "edit", item }) };
     const actions: MenuAction[] = [];
+    if (item.kind === "project" && current?.id === item.id) {
+      if (onShowTasks) {
+        actions.push({
+          label: task("projectTasks"),
+          run: () => {
+            restorePosition.current = rememberPosition("project-menu");
+            onShowTasks(item.id, false);
+          },
+        });
+      }
+      if (onOpenTrash)
+        actions.push({
+          label: t("trash"),
+          run: () => openTrash("project-menu", () => onOpenTrash(week)),
+          mobileOnly: true,
+        });
+    }
+    if (!canEdit(item)) return actions;
+    const edit = { label: t("edit"), run: () => open({ type: "edit", item }) };
     if (item.kind === "goal") {
       if (!item.periodClosed) actions.push(edit);
     } else {
@@ -422,10 +575,10 @@ export function TimeCatalog({
     }
     if (item.kind === "direction") {
       actions.push({ label: t("move"), run: () => open({ type: "move", item }) });
-      if (onShowTasks && !hasClosedAncestor(item, true) && current && !isClosed(current)) {
+      if (!hasClosedAncestor(item, true) && currentOpen) {
         actions.push({
           label: task("newTask"),
-          run: () => onShowTasks(item.projectId, true, item.id),
+          run: () => openTask({ projectId: item.projectId, directionId: item.id }, item.id),
         });
       }
     }
@@ -467,7 +620,9 @@ export function TimeCatalog({
     return (
       <div
         className={cn(
-          "relative flex min-w-0 items-center gap-2 rounded-md px-2 py-1.5 sm:gap-3 sm:px-3",
+          "relative flex min-w-0 items-center gap-2 rounded-md px-2 sm:gap-3 sm:px-3",
+          item.kind === "project" && "py-1.5",
+          item.kind === "direction" && directionStyles.get(item.id)?.fill,
           drop?.id === item.id &&
             (drop.zone === "inside"
               ? "bg-teal-200/50 dark:bg-teal-900/50"
@@ -546,38 +701,112 @@ export function TimeCatalog({
     );
   }
 
-  function directionNode(direction: Direction, depth: number, includeClosed: boolean): ReactNode {
-    const siblings = projectDirections.filter(
-      (candidate) => candidate.parentId === direction.parentId,
-    );
-    const children = projectDirections.filter(
-      (candidate) => candidate.parentId === direction.id && (includeClosed || !candidate.closed),
-    );
+  function renderTasks(rows: Branch["tasks"]) {
+    if (!current || !rows.length) return null;
     return (
-      <li key={direction.id} className="border-b last:border-b-0">
+      <ul className="divide-y" data-catalog-restore-scope={rows[0].direction_id ?? "no-direction"}>
+        {rows.map((entry) => (
+          <li key={entry.id} tabIndex={-1} data-catalog-focus={entry.id}>
+            <ProjectTaskRow
+              data={data}
+              task={entry}
+              onOpen={() => openTask({ projectId: current.id, taskId: entry.id }, entry.id)}
+              onEdit={() =>
+                openTask({ projectId: current.id, taskId: entry.id, edit: true }, entry.id)
+              }
+            />
+          </li>
+        ))}
+      </ul>
+    );
+  }
+
+  function directionPath(direction: Direction) {
+    const path = [direction.name];
+    let ancestor = directionsById.get(direction.parentId ?? "");
+    while (ancestor) {
+      path.unshift(ancestor.name);
+      ancestor = directionsById.get(ancestor.parentId ?? "");
+    }
+    return path.join(" / ");
+  }
+
+  function directionNode(branch: Branch, depth: number, detached = false): ReactNode {
+    const { direction, children, tasks: directTasks } = branch;
+    const siblings = directionSiblings.get(direction.parentId) ?? [];
+    const name = detached ? directionPath(direction) : direction.name;
+    const isExpanded = Boolean(projectQuery) || expanded.has(direction.id);
+    const addTask = currentWritable && currentOpen && !hasClosedAncestor(direction, true);
+    return (
+      <li key={direction.id} className="min-w-0">
         {row(
           direction,
           siblings,
           <>
-            {children.length ? (
-              <FolderOpen
-                aria-hidden
-                className={cn("size-7 shrink-0 rounded-md p-1.5", colors[direction.color])}
-              />
-            ) : (
-              <Folder
-                aria-hidden
-                className={cn("size-7 shrink-0 rounded-md p-1.5", colors[direction.color])}
-              />
+            <span
+              aria-hidden
+              className={cn(
+                "size-1.5 shrink-0 rounded-full bg-current before:absolute before:start-0 before:top-1/2 before:h-4 before:w-0.5 before:-translate-y-1/2 before:rounded-full before:bg-current before:opacity-70",
+                directionStyles.get(direction.id)?.mark,
+              )}
+            />
+            {canEdit(direction) && (
+              <button
+                type="button"
+                className="min-h-11 min-w-0 break-words text-left text-sm font-semibold hover:underline sm:min-h-9"
+                onClick={() => open({ type: "edit", item: direction })}
+              >
+                {name}
+              </button>
             )}
-            <span className="min-w-0 flex-1 break-words text-sm font-medium">{direction.name}</span>
+            <button
+              type="button"
+              data-catalog-focus={direction.id}
+              onClick={projectQuery ? undefined : () => toggleBranch(direction.id)}
+              aria-expanded={isExpanded}
+              aria-label={t("toggleDirection", { name })}
+              aria-disabled={Boolean(projectQuery)}
+              className="flex min-h-11 min-w-0 flex-1 items-center gap-2 text-left text-sm sm:min-h-9"
+            >
+              {!canEdit(direction) && (
+                <span className="min-w-0 break-words font-medium">{name}</span>
+              )}
+              <span className="tabular-nums text-muted-foreground">{directTasks.length}</span>
+              <ChevronDown
+                aria-hidden
+                className={cn("size-3.5 shrink-0", !isExpanded && "-rotate-90")}
+              />
+            </button>
+            {addTask && (
+              <Button
+                variant="ghost"
+                size="icon"
+                className="size-11 shrink-0 sm:size-9"
+                aria-label={t("addTaskToDirection", { name })}
+                onClick={() =>
+                  openTask(
+                    { projectId: direction.projectId, directionId: direction.id },
+                    direction.id,
+                  )
+                }
+              >
+                <Plus aria-hidden />
+              </Button>
+            )}
           </>,
           depth,
         )}
-        {children.length > 0 && (
-          <ul className="bg-muted/25">
-            {children.map((child) => directionNode(child, depth + 1, includeClosed))}
-          </ul>
+        {isExpanded && (
+          <>
+            <div style={{ marginInlineStart: Math.min(depth + 1, 4) * 10 }}>
+              {renderTasks(directTasks)}
+            </div>
+            {children.length > 0 && (
+              <ul className="space-y-2 pt-2">
+                {children.map((child) => directionNode(child, depth + 1))}
+              </ul>
+            )}
+          </>
         )}
       </li>
     );
@@ -678,10 +907,11 @@ export function TimeCatalog({
   const visibleOpenProjects = openProjects.filter(matchesProject);
   const visibleClosedProjects = closedProjects.filter(matchesProject);
   const showNoProject = noProject.toLocaleLowerCase(locale).includes(catalogQuery);
-  const closedDirections = projectDirections.filter(
-    (item) => item.closed && !hasClosedAncestor(item, false),
-  );
-  const roots = projectDirections.filter((item) => !item.parentId && !item.closed);
+  const visibleBranches = tree
+    ? branchIds(expanded.has(closedSection) ? [...tree.open, ...tree.closed] : tree.open)
+    : [];
+  const allExpanded = visibleBranches.length > 0 && visibleBranches.every((id) => expanded.has(id));
+  const closedDirectionsOpen = Boolean(projectQuery) || expanded.has(closedSection);
   const blockedParents =
     dialog?.type === "move" ? directionBranchIds(dialog.item.id) : new Set<string>();
   const targetProjects = openProjects.filter(canEdit);
@@ -691,28 +921,57 @@ export function TimeCatalog({
       targets.has(item.projectId) && !hasClosedAncestor(item, true) && !blockedParents.has(item.id),
   );
 
-  function openTrash(focusId: "trash" | "goal-trash", navigate: () => void) {
+  function openTrash(focusId: "trash" | "goal-trash" | "project-menu", navigate: () => void) {
     restorePosition.current = rememberPosition(focusId);
     navigate();
   }
 
   return (
     <section ref={surface} className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
+      <header className={cn("flex items-center justify-between gap-2", !current && "flex-wrap")}>
         {current ? (
-          <Button
-            variant="ghost"
-            size="sm"
-            className="-ml-2 text-muted-foreground"
-            aria-label={t("back")}
-            onClick={() => {
-              restorePosition.current = catalogPosition.current;
-              setProjectId(undefined);
-            }}
-          >
-            <ChevronLeft aria-hidden />
-            {agenda("allProjects")}
-          </Button>
+          <div className="flex min-w-0 flex-1 items-center gap-1 sm:gap-2">
+            <Button
+              variant="ghost"
+              className="size-11 shrink-0 px-0 text-muted-foreground sm:-ms-2 sm:h-9 sm:w-auto sm:px-3"
+              aria-label={t("back")}
+              onClick={() => {
+                restorePosition.current = catalogPosition.current;
+                setProjectId(undefined);
+              }}
+            >
+              <ChevronLeft aria-hidden />
+              <span className="hidden sm:inline">{t("projects")}</span>
+            </Button>
+            <ProjectMark project={current} className="hidden sm:grid" />
+            <div className="relative min-w-0 flex-1">
+              <h2
+                tabIndex={-1}
+                data-catalog-heading
+                className="text-base font-semibold leading-5 tracking-tight sm:text-2xl"
+              >
+                {currentWritable ? (
+                  <button
+                    type="button"
+                    data-catalog-focus="project-name"
+                    className="block max-w-full text-start hover:underline after:absolute after:inset-0 after:min-h-11 sm:after:min-h-9"
+                    onClick={() => open({ type: "edit", item: current })}
+                  >
+                    <span className="line-clamp-2 break-words sm:line-clamp-none">
+                      {current.name}
+                    </span>
+                  </button>
+                ) : (
+                  <span className="line-clamp-2 break-words sm:line-clamp-none">
+                    {current.name}
+                  </span>
+                )}
+              </h2>
+              <p className="mt-0.5 truncate text-xs tabular-nums text-muted-foreground">
+                PRJ-{current.number} · {t(`status.${current.status}`)}
+              </p>
+            </div>
+          </div>
         ) : (
           <h2 tabIndex={-1} data-catalog-heading className="text-xl font-semibold tracking-tight">
             {t("projects")}{" "}
@@ -722,31 +981,55 @@ export function TimeCatalog({
           </h2>
         )}
         <div className="ms-auto flex shrink-0 items-center gap-0.5 sm:gap-1">
-          {!current && onOpenTrash && (
+          {onOpenTrash && (
             <Button
               variant="outline"
               aria-label={t("trash")}
               title={t("trash")}
               size="icon"
-              className="size-11 sm:size-9"
+              className={cn("size-11 sm:size-9", current && "hidden sm:inline-flex")}
               data-catalog-focus="trash"
               onClick={() => openTrash("trash", () => onOpenTrash(week))}
             >
               <Trash2 aria-hidden />
             </Button>
           )}
-          {!current && member && joined.length > 0 && (
-            <Button
-              className="min-h-11"
-              data-catalog-focus="createProject"
-              onClick={() => open({ type: "createProject" })}
-            >
-              <Plus aria-hidden />
-              {t("newProject")}
-            </Button>
+          {current ? (
+            <>
+              {currentWritable && currentOpen && (
+                <Button
+                  className="size-11 px-0 sm:h-9 sm:w-auto sm:px-4"
+                  aria-label={task("newTask")}
+                  title={task("newTask")}
+                  data-catalog-focus="create-task"
+                  onClick={() => openTask({ projectId: current.id }, "create-task")}
+                >
+                  <Plus aria-hidden />
+                  <span className="hidden sm:inline">{task("newTask")}</span>
+                </Button>
+              )}
+              <RowMenu
+                name={current.name}
+                actions={menu(current, canReorder(current) ? activeProjects : undefined)}
+                busy={busy}
+                focusId="project-menu"
+              />
+            </>
+          ) : (
+            member &&
+            joined.length > 0 && (
+              <Button
+                className="min-h-11"
+                data-catalog-focus="createProject"
+                onClick={() => open({ type: "createProject" })}
+              >
+                <Plus aria-hidden />
+                {t("newProject")}
+              </Button>
+            )
           )}
         </div>
-      </div>
+      </header>
       {error && !dialog && (
         <p
           role="alert"
@@ -768,164 +1051,132 @@ export function TimeCatalog({
       )}
       {current ? (
         <>
-          <header className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2 border-b pb-4">
-            <ProjectMark project={current} />
-            <div className="min-w-0 flex-[1_1_10rem]">
-              <p className="text-xs tabular-nums text-muted-foreground">
-                PRJ-{current.number} · {t(`status.${current.status}`)}
-              </p>
-              <h2
-                tabIndex={-1}
-                data-catalog-heading
-                className="break-words text-xl font-semibold tracking-tight sm:text-2xl"
-              >
-                {current.name}
-              </h2>
-            </div>
-            <div className="ml-auto flex flex-wrap items-center gap-1.5 max-[359px]:flex-nowrap max-[359px]:gap-1">
-              {onShowTasks && (
-                <>
-                  {currentWritable && !isClosed(current) && (
-                    <Button
-                      size="sm"
-                      className="max-[359px]:px-2"
-                      data-catalog-focus="project-new-task"
-                      onClick={() => {
-                        restorePosition.current = rememberPosition("project-new-task");
-                        onShowTasks(current.id, true);
-                      }}
-                    >
-                      <Plus aria-hidden className="max-[359px]:hidden" />
-                      {task("newTask")}
-                    </Button>
-                  )}
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    className="max-[359px]:px-2"
-                    data-catalog-focus="project-tasks"
-                    onClick={() => {
-                      restorePosition.current = rememberPosition("project-tasks");
-                      onShowTasks(current.id, false);
-                    }}
-                  >
-                    {task("projectTasks")}
-                  </Button>
-                </>
-              )}
-              <RowMenu name={current.name} actions={menu(current, activeProjects)} busy={busy} />
-            </div>
-          </header>
-          <div className="space-y-7">
-            <section className="min-w-0 space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <h3 className="font-semibold">{t("weeklyGoals")}</h3>
-                <div className="flex items-center gap-1">
-                  {currentWritable && !isClosed(current) && (
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      className="size-8 px-0 text-teal-700 sm:w-auto sm:px-2 dark:text-teal-400"
-                      aria-label={t("newGoal")}
-                      title={t("newGoal")}
-                      onClick={() =>
-                        open({ type: "createGoal", projectId: current.id, weekStart: week })
-                      }
-                    >
-                      <Plus aria-hidden />
-                      <span className="hidden sm:inline">{t("newGoal")}</span>
-                    </Button>
-                  )}
-                  {onOpenTrash && (
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      className="size-8 text-muted-foreground"
-                      aria-label={trash("deletedGoals")}
-                      title={trash("deletedGoals")}
-                      data-catalog-focus="goal-trash"
-                      onClick={() => openTrash("goal-trash", () => onOpenTrash(week, "goal"))}
-                    >
-                      <Trash2 aria-hidden />
-                    </Button>
-                  )}
-                </div>
-              </div>
-              <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 border-b pb-2 sm:gap-x-6">
-                <div className="flex min-w-0 items-center gap-0.5">
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    className="size-7 shrink-0"
-                    aria-label={t("previousWeek")}
-                    onClick={() => setWeek(mondayFor(week, -7))}
-                  >
-                    <ChevronLeft aria-hidden />
-                  </Button>
-                  <div className="relative flex min-w-0 items-center gap-1.5 px-1 text-sm font-medium tabular-nums">
-                    <CalendarDays
-                      className="hidden size-4 shrink-0 text-muted-foreground sm:block"
-                      aria-hidden
-                    />
-                    <span
-                      aria-current={week === currentWeek ? "date" : undefined}
-                      title={goalWeekRange(week, locale)}
-                    >
-                      <span className="whitespace-nowrap sm:hidden" aria-hidden>
-                        {goalWeekRange(week, locale, false)}
-                      </span>
-                      <span className="sr-only sm:not-sr-only">{goalWeekRange(week, locale)}</span>
-                    </span>
-                    <Input
-                      aria-label={t("weekStart")}
-                      className="absolute inset-0 h-full cursor-pointer opacity-0 focus-visible:opacity-100"
-                      type="date"
-                      value={week}
-                      onChange={(event) => {
-                        if (event.target.value) setWeek(mondayFor(event.target.value));
-                      }}
-                    />
-                  </div>
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    className="size-7 shrink-0"
-                    aria-label={t("nextWeek")}
-                    onClick={() => setWeek(mondayFor(week, 7))}
-                  >
-                    <ChevronRight aria-hidden />
-                  </Button>
-                  {week === currentWeek && (
-                    <span className="hidden whitespace-nowrap px-1 text-xs font-medium text-teal-700 sm:inline dark:text-teal-400">
-                      {agenda("currentWeek")}
-                    </span>
-                  )}
-                </div>
+          <section
+            aria-label={t("weeklyGoals")}
+            className="min-w-0 rounded-xl border bg-card p-2 sm:space-y-2 sm:p-3"
+          >
+            <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center sm:grid-cols-[minmax(0,1fr)_auto_auto] sm:gap-1">
+              <div className="flex min-w-0 items-center gap-2 ps-2 text-sm font-semibold sm:ps-0">
+                <h3
+                  tabIndex={-1}
+                  data-catalog-focus="goal-heading"
+                  className="flex items-center gap-2"
+                >
+                  <Flag className="size-4 text-muted-foreground" aria-hidden />
+                  {t("weeklyGoals")}
+                </h3>
                 {projectGoals.length > 0 && (
-                  <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
-                    <progress
-                      aria-label={agenda("goalCountProgress", {
-                        done: goalsDone,
-                        total: projectGoals.length,
-                      })}
-                      value={goalsDone}
-                      max={projectGoals.length}
-                      className="h-1 w-10 overflow-hidden rounded-full bg-muted sm:w-32 [&::-moz-progress-bar]:bg-teal-600 [&::-webkit-progress-bar]:bg-muted [&::-webkit-progress-value]:bg-teal-600"
-                    />
-                    <span aria-hidden className="text-xs tabular-nums text-muted-foreground">
-                      {goalsDone}/{projectGoals.length}
+                  <progress
+                    className="sr-only"
+                    aria-label={agenda("goalCountProgress", {
+                      done: goalsDone,
+                      total: projectGoals.length,
+                    })}
+                    value={goalsDone}
+                    max={projectGoals.length}
+                  />
+                )}
+                <span
+                  aria-hidden={projectGoals.length > 0}
+                  className="tabular-nums text-muted-foreground"
+                >
+                  {goalsDone}/{projectGoals.length}
+                </span>
+              </div>
+              <div className="col-span-2 row-start-2 grid min-w-0 grid-cols-[auto_minmax(0,1fr)_auto] items-center sm:col-span-1 sm:col-start-2 sm:row-start-1 sm:flex sm:gap-0.5">
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="size-11 shrink-0 sm:size-9"
+                  aria-label={t("previousWeek")}
+                  onClick={() => setWeek(mondayFor(week, -7))}
+                >
+                  <ChevronLeft aria-hidden />
+                </Button>
+                <div className="relative flex min-h-11 min-w-0 items-center justify-center gap-1.5 px-1 text-sm font-medium tabular-nums sm:min-h-9">
+                  <CalendarDays
+                    className="hidden size-4 shrink-0 text-muted-foreground sm:block"
+                    aria-hidden
+                  />
+                  <span
+                    aria-current={week === currentWeek ? "date" : undefined}
+                    title={goalWeekRange(week, locale)}
+                  >
+                    <span className="whitespace-nowrap sm:hidden" aria-hidden>
+                      {goalWeekRange(week, locale, false)}
                     </span>
-                  </div>
+                    <span className="sr-only sm:not-sr-only">{goalWeekRange(week, locale)}</span>
+                  </span>
+                  <Input
+                    aria-label={t("weekStart")}
+                    className="absolute inset-0 h-full cursor-pointer opacity-0 focus-visible:opacity-100"
+                    type="date"
+                    value={week}
+                    onChange={(event) => {
+                      if (event.target.value) setWeek(mondayFor(event.target.value));
+                    }}
+                  />
+                </div>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="size-11 shrink-0 sm:size-9"
+                  aria-label={t("nextWeek")}
+                  onClick={() => setWeek(mondayFor(week, 7))}
+                >
+                  <ChevronRight aria-hidden />
+                </Button>
+                {week !== currentWeek && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="col-span-3 min-h-11 justify-self-center sm:min-h-9"
+                    onClick={() => setWeek(currentWeek)}
+                  >
+                    {agenda("currentWeek")}
+                  </Button>
                 )}
               </div>
-              {projectGoals.length ? (
-                <ul className="divide-y rounded-lg border bg-card">
-                  {projectGoals.map((goal) => (
-                    <li key={goal.id}>
-                      {row(
-                        goal,
-                        projectGoals,
-                        <div className="flex min-h-9 min-w-0 flex-1 items-center gap-3 text-sm font-medium">
+              <div className="col-start-2 row-start-1 flex items-center justify-end sm:col-start-3">
+                {currentWritable && currentOpen && (
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    className="size-11 shrink-0 text-teal-700 sm:size-9 dark:text-teal-400"
+                    aria-label={t("newGoal")}
+                    title={t("newGoal")}
+                    data-catalog-focus="createGoal"
+                    onClick={() =>
+                      open({ type: "createGoal", projectId: current.id, weekStart: week })
+                    }
+                  >
+                    <Plus aria-hidden />
+                  </Button>
+                )}
+                {onOpenTrash && (
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    className="size-11 shrink-0 text-muted-foreground sm:size-9"
+                    aria-label={trash("deletedGoals")}
+                    title={trash("deletedGoals")}
+                    data-catalog-focus="goal-trash"
+                    onClick={() => openTrash("goal-trash", () => onOpenTrash(week, "goal"))}
+                  >
+                    <Trash2 aria-hidden />
+                  </Button>
+                )}
+              </div>
+            </div>
+            {projectGoals.length ? (
+              <ul className="divide-y" data-catalog-restore-scope="goal-heading">
+                {projectGoals.map((goal) => (
+                  <li key={goal.id}>
+                    {row(
+                      goal,
+                      projectGoals,
+                      <div className="flex min-h-9 min-w-0 flex-1 items-center gap-1 text-sm font-medium sm:gap-2">
+                        <label className="grid size-11 shrink-0 place-items-center sm:size-7">
                           <input
                             type="checkbox"
                             aria-label={goal.name}
@@ -942,64 +1193,186 @@ export function TimeCatalog({
                               })
                             }
                           />
-                          {onOpenGoal ? (
-                            <button
-                              type="button"
-                              className="min-h-9 min-w-0 flex-1 break-words rounded text-left hover:underline focus-visible:outline-2 focus-visible:outline-ring"
-                              onClick={() => onOpenGoal(goal.id, week, current.id)}
-                            >
-                              {goal.name}
-                            </button>
-                          ) : (
-                            <span className="min-w-0 flex-1 break-words">{goal.name}</span>
-                          )}
-                        </div>,
-                      )}
-                    </li>
-                  ))}
-                </ul>
-              ) : (
-                <p className="rounded-xl border p-4 text-sm text-muted-foreground">
-                  {t("emptyGoals")}
-                </p>
-              )}
-            </section>
-            <section className="min-w-0 space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <h3 className="font-semibold">{t("directions")}</h3>
-                {currentWritable && !isClosed(current) && (
+                        </label>
+                        {onOpenGoal ? (
+                          <button
+                            type="button"
+                            className="min-h-11 min-w-0 flex-1 break-words rounded text-left hover:underline focus-visible:outline-2 focus-visible:outline-ring sm:min-h-9"
+                            data-catalog-focus={goal.id}
+                            onClick={() => {
+                              restorePosition.current = rememberPosition(goal.id);
+                              onOpenGoal(goal.id, week, current.id);
+                            }}
+                          >
+                            {goal.name}
+                          </button>
+                        ) : (
+                          <span className="min-w-0 flex-1 break-words">{goal.name}</span>
+                        )}
+                      </div>,
+                    )}
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <div className="flex flex-wrap items-center justify-between gap-2 px-2 text-sm text-muted-foreground sm:px-0">
+                <p>{t(currentWritable && currentOpen ? "goalPrompt" : "emptyGoals")}</p>
+                {currentWritable && currentOpen && (
                   <Button
                     variant="ghost"
                     size="sm"
-                    className="text-teal-700 dark:text-teal-400"
-                    onClick={() => open({ type: "createDirection", projectId: current.id })}
+                    className="min-h-11 sm:min-h-9"
+                    onClick={() =>
+                      open({ type: "createGoal", projectId: current.id, weekStart: week })
+                    }
                   >
-                    <Plus aria-hidden />
-                    {t("newDirection")}
+                    {t("addGoal")}
                   </Button>
                 )}
               </div>
-              {roots.length ? (
-                <ul className="rounded-lg border bg-card">
-                  {roots.map((item) => directionNode(item, 0, false))}
-                </ul>
-              ) : (
-                <p className="rounded-xl border p-4 text-sm text-muted-foreground">
-                  {t("emptyDirections")}
+            )}
+          </section>
+          <ProjectTaskRowsProvider data={data}>
+            <section aria-label={t("directions")} className="min-w-0 space-y-3">
+              <div className="flex flex-wrap items-center gap-2 [&>div:first-child]:basis-full sm:[&>div:first-child]:basis-auto">
+                {searchField(projectSearch, setProjectSearch, t("findTaskOrDirection"))}
+                <Button
+                  variant="outline"
+                  className="min-h-11 px-3 text-xs sm:min-h-9 sm:text-sm"
+                  disabled={Boolean(projectQuery) || !visibleBranches.length}
+                  onClick={() => {
+                    const next = new Set(expanded);
+                    for (const id of visibleBranches) {
+                      if (allExpanded) next.delete(id);
+                      else next.add(id);
+                    }
+                    changeExpansion(next);
+                  }}
+                >
+                  {t(allExpanded ? "collapseAll" : "expandAll")}
+                </Button>
+                <label className="flex min-h-11 cursor-pointer items-center gap-2 text-xs font-medium sm:min-h-9 sm:text-sm">
+                  {t("showClosed")}
+                  <input
+                    type="checkbox"
+                    role="switch"
+                    className="peer sr-only"
+                    checked={showClosed}
+                    onChange={(event) => setShowClosed(event.target.checked)}
+                  />
+                  <span
+                    aria-hidden
+                    className="relative h-5 w-9 shrink-0 rounded-full bg-muted-foreground/30 peer-checked:bg-teal-700 peer-focus-visible:outline peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-ring dark:peer-checked:bg-teal-600"
+                  >
+                    <span
+                      className={cn(
+                        "absolute start-0.5 top-0.5 size-4 rounded-full bg-white shadow-sm",
+                        showClosed && "translate-x-4",
+                      )}
+                    />
+                  </span>
+                </label>
+              </div>
+              {tasks.isError && (
+                <div role="alert" className="flex flex-wrap items-center gap-2 text-sm">
+                  {t("taskLoadError")}{" "}
+                  <Button variant="outline" onClick={() => void tasks.refetch()}>
+                    {common("retry")}
+                  </Button>
+                </div>
+              )}
+              {!tree && !tasks.isError && (
+                <p role="status" className="text-sm text-muted-foreground">
+                  {common("loading")}
                 </p>
               )}
-              {closedDirections.length > 0 && (
-                <details className="rounded-xl border bg-card">
-                  <summary className="cursor-pointer p-3 text-sm font-medium">
-                    {t("closedDirections")}
-                  </summary>
-                  <ul className="border-t">
-                    {closedDirections.map((item) => directionNode(item, 0, true))}
-                  </ul>
-                </details>
+              {tree && (
+                <>
+                  {projectQuery &&
+                    !tree.open.length &&
+                    !tree.closed.length &&
+                    !tree.showUnassigned &&
+                    noResults(() => setProjectSearch(""))}
+                  {tree.open.length > 0 && (
+                    <ul className="space-y-2">
+                      {tree.open.map((branch) => directionNode(branch, 0))}
+                    </ul>
+                  )}
+                  {tree.showUnassigned && (
+                    <section className="space-y-1">
+                      <h3
+                        tabIndex={-1}
+                        data-catalog-focus="no-direction"
+                        className="px-2 pt-2 text-sm font-semibold"
+                      >
+                        {noDirection}{" "}
+                        <span className="tabular-nums text-muted-foreground">
+                          {tree.unassigned.length}
+                        </span>
+                      </h3>
+                      {renderTasks(tree.unassigned)}
+                    </section>
+                  )}
+                  {currentWritable && currentOpen && (
+                    <Button
+                      variant="outline"
+                      className="min-h-11 w-full justify-start"
+                      data-catalog-focus="createDirection"
+                      onClick={() => open({ type: "createDirection", projectId: current.id })}
+                    >
+                      <Plus aria-hidden />
+                      {t("newDirection")}
+                    </Button>
+                  )}
+                  {tree.closed.length > 0 && (
+                    <section>
+                      <Button
+                        variant="ghost"
+                        className="min-h-11"
+                        aria-expanded={closedDirectionsOpen}
+                        disabled={Boolean(projectQuery)}
+                        onClick={() => toggleBranch(closedSection)}
+                      >
+                        <ChevronDown
+                          aria-hidden
+                          className={cn(!closedDirectionsOpen && "-rotate-90")}
+                        />
+                        {t("closedDirections")}
+                        <span className="tabular-nums text-muted-foreground">
+                          {tree.closed.length}
+                        </span>
+                      </Button>
+                      {closedDirectionsOpen && (
+                        <ul className="space-y-2">
+                          {tree.closed.map((branch) => directionNode(branch, 0, true))}
+                        </ul>
+                      )}
+                    </section>
+                  )}
+                  {createdTask &&
+                    !tree.unassigned.some((entry) => entry.id === createdTask) &&
+                    !containsTask([...tree.open, ...tree.closed], createdTask) && (
+                      <div
+                        role="status"
+                        className="flex items-center gap-2 rounded-lg border px-3 py-1 text-sm"
+                      >
+                        {t("createdHidden")}
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          data-catalog-focus="created-task"
+                          onClick={() =>
+                            openTask({ projectId: current.id, taskId: createdTask }, "created-task")
+                          }
+                        >
+                          {t("openTask")}
+                        </Button>
+                      </div>
+                    )}
+                </>
               )}
             </section>
-          </div>
+          </ProjectTaskRowsProvider>
         </>
       ) : (
         <>
@@ -1062,10 +1435,23 @@ export function TimeCatalog({
       )}
       {taskDialog && (
         <ProjectTaskDialog
+          key={
+            taskDialog.taskId ?? `create:${taskDialog.projectId}:${taskDialog.directionId ?? ""}`
+          }
           {...taskDialog}
           data={data}
-          onCreated={(taskId) => setTaskDialog({ projectId: taskDialog.projectId, taskId })}
-          onClose={() => setTaskDialog((current) => (current === taskDialog ? undefined : current))}
+          onClose={() => setTaskDialog(undefined)}
+          onCreated={(id, directionId) => {
+            if (!current) openProject(taskDialog.projectId, restorePosition.current, directionId);
+            else if (directionId && !projectQuery)
+              changeExpansion(expandThrough(directionId, expanded));
+            setCreatedTask(id);
+            const position = restorePosition.current;
+            if (position) {
+              position.ids = position.ids ? [id, ...position.ids] : [id];
+              position.reveal = id;
+            }
+          }}
         />
       )}
       {dialog && (
