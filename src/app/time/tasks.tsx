@@ -4,6 +4,7 @@ import React, { useRef, useState } from "react";
 import { useLocale, useTranslations } from "next-intl";
 import { CheckCircle2, Circle, Plus, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { SelectItem } from "@/components/ui/select";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { TimeCatalogError, useTimeCatalog } from "@/hooks/use-time-catalog";
 import {
@@ -26,13 +27,7 @@ import {
 import { useTimeTaskBatch, type TaskBatchAction } from "@/hooks/use-time-task-batch";
 import type { TimeWorkspace } from "@/hooks/use-time-workspace";
 import { cn } from "@/lib/utils";
-import {
-  TaskCard,
-  TaskCreateDialog,
-  TaskSelect,
-  useTaskOffline,
-  type TaskCreateContext,
-} from "./task-dialog";
+import { TaskCard, TaskCreateDialog, useTaskOffline, type TaskCreateContext } from "./task-dialog";
 import type { TaskDescriptionDraft } from "./task-description";
 import {
   aliasesByTask,
@@ -54,7 +49,7 @@ import {
 } from "./task-views";
 import { TaskLabelChip, TaskLabelManager, TaskLabels } from "./task-labels";
 import { TaskRowMenu } from "./task-row-menu";
-import { TaskFilters } from "./task-filters";
+import { TaskFilterSelect, TaskFilters } from "./task-filters";
 import { TaskDate } from "./task-date";
 import { TaskGoalDialog, TaskWeekPanel, taskCanJoinGoal, type OpenTaskGoal } from "./task-week";
 import { WeekPlanEditor, type PlanEditorTarget } from "./week-plan-editor";
@@ -1184,46 +1179,46 @@ export function TimeTasks({
         count={activeFilters}
         primary={
           <>
-            <TaskSelect
+            <TaskFilterSelect
               label={t("view")}
               value={view}
               disabled={noProject}
-              onChange={(event) => {
+              onValueChange={(value) => {
                 selection.clear();
-                if (event.target.value === "deleted") {
-                  // Stryker disable next-line OptionalChaining: the native select only offers Deleted when this callback is present.
+                if (value === "deleted") {
+                  // Stryker disable next-line OptionalChaining: the select only offers Deleted when this callback is present.
                   onOpenTrash?.();
                   return;
                 }
-                updateList({ view: event.target.value as TaskView });
+                updateList({ view: value as TaskView });
               }}
             >
               {taskViews
                 .filter((item) => features || item !== "blocked")
                 .map((item) => (
-                  <option value={item} key={item}>
+                  <SelectItem value={item} key={item}>
                     {t(`views.${item}`)}
-                  </option>
+                  </SelectItem>
                 ))}
-              {onOpenTrash && <option value="deleted">{bt("deleted")}</option>}
-            </TaskSelect>
-            <TaskSelect
+              {onOpenTrash && <SelectItem value="deleted">{bt("deleted")}</SelectItem>}
+            </TaskFilterSelect>
+            <TaskFilterSelect
               label={t("groupBy")}
               value={group}
-              onChange={(event) => updateList({ group: event.target.value as TaskGroup })}
+              onValueChange={(value) => updateList({ group: value as TaskGroup })}
             >
               {taskGroups.map((item) => (
-                <option value={item} key={item}>
+                <SelectItem value={item} key={item}>
                   {t(`groups.${item}`)}
-                </option>
+                </SelectItem>
               ))}
-            </TaskSelect>
+            </TaskFilterSelect>
             {teams.length > 1 && (
-              <TaskSelect
+              <TaskFilterSelect
                 label={t("teamFilter")}
                 value={teamFilter}
-                onChange={(event) => {
-                  const teamId = event.target.value;
+                emptyLabel={t("allTeams")}
+                onValueChange={(teamId) => {
                   const labelTeamId = labelsById.get(labelFilter)?.team_id;
                   updateList({
                     teamFilter: teamId,
@@ -1232,119 +1227,116 @@ export function TimeTasks({
                   });
                 }}
               >
-                <option value="">{t("allTeams")}</option>
                 {teams.map((team) => (
-                  <option value={team.id} key={team.id}>
+                  <SelectItem value={team.id} key={team.id}>
                     {team.name}
-                  </option>
+                  </SelectItem>
                 ))}
-              </TaskSelect>
+              </TaskFilterSelect>
             )}
-            <TaskSelect
+            <TaskFilterSelect
               label={t("sort")}
               value={sort}
-              onChange={(event) => updateList({ sort: event.target.value as TaskSort })}
+              onValueChange={(value) => updateList({ sort: value as TaskSort })}
             >
               {taskSorts.map((item) => (
-                <option value={item} key={item}>
+                <SelectItem value={item} key={item}>
                   {t(`sorts.${item}`)}
-                </option>
+                </SelectItem>
               ))}
-            </TaskSelect>
+            </TaskFilterSelect>
           </>
         }
         advanced={
           <>
-            <TaskSelect
+            <TaskFilterSelect
               label={t("projectFilter")}
               value={projectFilter}
               disabled={scoped}
-              onChange={(event) =>
-                updateList({ projectFilter: event.target.value, directionFilter: "" })
-              }
+              emptyLabel={t("any")}
+              onValueChange={(projectFilter) => updateList({ projectFilter, directionFilter: "" })}
             >
-              <option value="">{t("any")}</option>
               {projects.map((project) => (
-                <option value={project.id} key={project.id}>
+                <SelectItem value={project.id} key={project.id}>
                   {project.name}
-                </option>
+                </SelectItem>
               ))}
-            </TaskSelect>
-            <TaskSelect
+            </TaskFilterSelect>
+            <TaskFilterSelect
               label={t("directionFilter")}
               value={directionFilter}
+              emptyLabel={t("any")}
               disabled={!projectFilter}
-              onChange={(event) => updateList({ directionFilter: event.target.value })}
+              onValueChange={(directionFilter) => updateList({ directionFilter })}
             >
-              <option value="">{t("any")}</option>
               {directions
                 .filter((direction) => direction.project_id === projectFilter)
                 .map((direction) => (
-                  <option value={direction.id} key={direction.id}>
+                  <SelectItem value={direction.id} key={direction.id}>
                     {direction.name}
-                  </option>
+                  </SelectItem>
                 ))}
-            </TaskSelect>
-            <TaskSelect
+            </TaskFilterSelect>
+            <TaskFilterSelect
               label={t("stateFilter")}
               value={stateFilter}
-              onChange={(event) => updateList({ stateFilter: event.target.value })}
+              emptyLabel={t("any")}
+              onValueChange={(stateFilter) => updateList({ stateFilter })}
             >
-              <option value="">{t("any")}</option>
               {states
                 .filter((state) => !teamFilter || state.team_id === teamFilter)
                 .map((state) => {
                   const key =
                     !teamFilter && teams.length > 1 ? teamById.get(state.team_id)?.key : undefined;
                   return (
-                    <option value={state.id} key={state.id}>
+                    <SelectItem value={state.id} key={state.id}>
                       {key ? `${stateName(state)} · ${key}` : stateName(state)}
-                    </option>
+                    </SelectItem>
                   );
                 })}
-            </TaskSelect>
-            <TaskSelect
+            </TaskFilterSelect>
+            <TaskFilterSelect
               label={t("assigneeFilter")}
               value={assigneeFilter}
-              onChange={(event) => updateList({ assigneeFilter: event.target.value })}
+              emptyLabel={t("any")}
+              onValueChange={(assigneeFilter) => updateList({ assigneeFilter })}
             >
-              <option value="">{t("any")}</option>
-              <option value="none">{t("unassigned")}</option>
+              <SelectItem value="none">{t("unassigned")}</SelectItem>
               {data.members
                 .filter((person) => person.kind === "human")
                 .map((person) => (
-                  <option key={person.id} value={person.id}>
+                  <SelectItem key={person.id} value={person.id}>
                     {person.display_name}
-                  </option>
+                  </SelectItem>
                 ))}
-            </TaskSelect>
-            <TaskSelect
+            </TaskFilterSelect>
+            <TaskFilterSelect
               label={t("priorityFilter")}
               value={priorityFilter}
-              onChange={(event) => updateList({ priorityFilter: event.target.value })}
+              emptyLabel={t("any")}
+              onValueChange={(priorityFilter) => updateList({ priorityFilter })}
             >
-              <option value="">{t("any")}</option>
               {[0, 1, 2, 3, 4].map((priority) => (
-                <option value={priority} key={priority}>
+                <SelectItem value={String(priority)} key={priority}>
                   {t(`priorities.p${priority}`)}
-                </option>
+                </SelectItem>
               ))}
-            </TaskSelect>
+            </TaskFilterSelect>
             {featureData && (
-              <TaskSelect
+              <TaskFilterSelect
                 label={t("labelFilter")}
                 value={activeLabelFilter}
-                onChange={(event) => updateList({ labelFilter: event.target.value })}
+                emptyLabel={t("any")}
+                onValueChange={(labelFilter) => updateList({ labelFilter })}
               >
-                <option value="">{t("any")}</option>
                 {[...labelsById.values()]
                   .filter((label) => !teamFilter || !label.team_id || label.team_id === teamFilter)
                   .map((label) => (
-                    <option key={label.id} value={label.id}>
-                      {label.name} · {labelScope(label)}
-                    </option>
+                    <SelectItem key={label.id} value={label.id}>
+                      {`${label.name} · ${labelScope(label)}`}
+                    </SelectItem>
                   ))}
-              </TaskSelect>
+              </TaskFilterSelect>
             )}
           </>
         }
